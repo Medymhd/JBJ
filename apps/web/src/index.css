@@ -1,0 +1,121 @@
+@import "tailwindcss";
+
+@font-face {
+  font-family: 'Cormorant Garamond';
+  src: url('/fonts/cormorant-garamond-500-latin.woff2') format('woff2');
+  font-weight: 500; font-display: swap; font-style: normal;
+}
+@font-face {
+  font-family: 'Cormorant Garamond';
+  src: url('/fonts/cormorant-garamond-600-latin.woff2') format('woff2');
+  font-weight: 600; font-display: swap; font-style: normal;
+}
+@font-face {
+  font-family: 'Cormorant Garamond';
+  src: url('/fonts/cormorant-garamond-700-latin.woff2') format('woff2');
+  font-weight: 700; font-display: swap; font-style: normal;
+}
+@font-face {
+  font-family: 'Manrope';
+  src: url('/fonts/manrope-400-latin.woff2') format('woff2');
+  font-weight: 400; font-display: swap; font-style: normal;
+}
+@font-face {
+  font-family: 'Manrope';
+  src: url('/fonts/manrope-500-latin.woff2') format('woff2');
+  font-weight: 500; font-display: swap; font-style: normal;
+}
+@font-face {
+  font-family: 'Manrope';
+  src: url('/fonts/manrope-600-latin.woff2') format('woff2');
+  font-weight: 600; font-display: swap; font-style: normal;
+}
+@font-face {
+  font-family: 'Manrope';
+  src: url('/fonts/manrope-700-latin.woff2') format('woff2');
+  font-weight: 700; font-display: swap; font-style: normal;
+}
+@font-face {
+  font-family: 'Amiri';
+  src: url('/fonts/amiri-400-latin.woff2') format('woff2');
+  font-weight: 400; font-display: swap; font-style: normal;
+}
+@font-face {
+  font-family: 'Amiri';
+  src: url('/fonts/amiri-400-arabic.woff2') format('woff2');
+  font-weight: 400; font-display: swap; font-style: normal;
+  unicode-range: U+0600-06FF, U+0750-077F, U+FB50-FDFF, U+FE70-FEFF;
+}
+@font-face {
+  font-family: 'Amiri';
+  src: url('/fonts/amiri-700-latin.woff2') format('woff2');
+  font-weight: 700; font-display: swap; font-style: normal;
+}
+
+@theme {
+  --color-jbj-emerald: #174c3c;
+  --color-jbj-deep: #0f392d;
+  --color-jbj-forest: #245b46;
+  --color-jbj-ivory: #f8f1e6;
+  --color-jbj-sand: #d9bd91;
+  --color-jbj-gold: #d99b52;
+  --color-jbj-terracotta: #a85d43;
+  --color-jbj-charcoal: #252820;
+  --color-jbj-bronze: #947447;
+  --color-jbj-surface: #fffdf8;
+  --color-jbj-soft: #fbf4e8;
+  --color-jbj-muted: #6c6a5c;
+
+  --font-sans: 'Manrope', system-ui, sans-serif;
+  --font-display: 'Cormorant Garamond', Georgia, serif;
+  --font-arabic: 'Amiri', serif;
+
+  --radius-card: 20px;
+  --radius-card-sm: 12px;
+
+  --shadow-card: 0 1px 2px rgba(37, 40, 32, 0.04), 0 18px 40px rgba(37, 40, 32, 0.06);
+  --shadow-pop: 0 24px 60px rgba(15, 57, 45, 0.18);
+
+  --animate-page-in: page-in 0.45s cubic-bezier(0.22, 0.68, 0.24, 1) both;
+  --animate-sheet-up: sheet-up 0.35s cubic-bezier(0.22, 0.68, 0.24, 1) both;
+
+  @keyframes page-in {
+    from { opacity: 0; transform: translateY(8px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+  @keyframes sheet-up {
+    from { opacity: 0; transform: translateY(18px) scale(0.98); }
+    to { opacity: 1; transform: translateY(0) scale(1); }
+  }
+}
+
+html { -webkit-text-size-adjust: 100%; }
+
+body {
+  margin: 0;
+  font-family: var(--font-sans);
+  font-size: 15px;
+  line-height: 1.5;
+  background-color: var(--color-jbj-ivory);
+  background-image:
+    radial-gradient(85% 55% at 14% -10%, rgba(255, 251, 243, 0.7), transparent 60%),
+    linear-gradient(180deg, #f9f2e6 0%, #f3e8d5 100%);
+  color: var(--color-jbj-charcoal);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+/* Plain ivory: one soft light wash, no pattern. Emerald surfaces stay clean. */
+
+::selection { background: rgba(217, 155, 82, 0.35); }
+
+* { scrollbar-width: thin; scrollbar-color: rgba(148, 116, 71, 0.45) transparent; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

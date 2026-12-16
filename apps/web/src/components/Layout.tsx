@@ -1,0 +1,217 @@
+import { NavLink, Outlet, useNavigate } from 'react-router-dom';
+import {
+  Bell,
+  CalendarDays,
+  ChevronRight,
+  Folder,
+  Gift,
+  Heart,
+  Home,
+  LayoutGrid,
+  MessageCircle,
+  Search,
+  Shield,
+  Users
+} from 'lucide-react';
+import { currentMember } from '../data/mock';
+import { Avatar, Button, Emblem, IconButton, cn } from './ui';
+
+const mainNav = [
+  { to: '/', label: 'Home', icon: Home, end: true },
+  { to: '/community', label: 'Community', icon: Users },
+  { to: '/directory', label: 'Directory', icon: LayoutGrid },
+  { to: '/projects', label: 'Projects', icon: Folder },
+  { to: '/events', label: 'Events', icon: CalendarDays },
+  { to: '/give', label: 'Give', icon: Heart }
+];
+
+const connectNav = [
+  { to: '/messages', label: 'Messages', icon: MessageCircle, badge: '3' },
+  { to: '/notifications', label: 'Notifications', icon: Bell }
+];
+
+function NavItems({ items }: { items: typeof mainNav }) {
+  return (
+    <>
+      {items.map((item) => {
+        const Icon = item.icon;
+        const badge = 'badge' in item ? (item as { badge?: string }).badge : undefined;
+        return (
+          <NavLink
+            key={item.to}
+            to={item.to}
+            end={'end' in item ? item.end : undefined}
+            className={({ isActive }) =>
+              cn(
+                'flex items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-[13px] font-semibold transition',
+                isActive
+                  ? 'bg-jbj-ivory/10 text-jbj-ivory shadow-[inset_0_0_0_1px_rgba(217,189,145,0.16)]'
+                  : 'text-jbj-ivory/70 hover:bg-jbj-ivory/5 hover:text-jbj-ivory'
+              )
+            }
+          >
+            {({ isActive }) => (
+              <>
+                <Icon className={cn('h-[15px] w-[15px]', isActive && 'text-jbj-gold')} strokeWidth={1.7} />
+                {item.label}
+                {badge ? (
+                  <span className="ml-auto rounded-full bg-jbj-gold px-1.5 py-px text-[11.5px] font-extrabold text-[#3a2613]">{badge}</span>
+                ) : null}
+              </>
+            )}
+          </NavLink>
+        );
+      })}
+    </>
+  );
+}
+
+function Sidebar() {
+  const navigate = useNavigate();
+  void navigate;
+  return (
+    <aside className="relative hidden w-[204px] shrink-0 flex-col overflow-hidden bg-jbj-deep px-3.5 pt-[22px] pb-4 text-jbj-ivory min-[900px]:flex">
+      <div className="relative z-10 flex items-center gap-2.5 px-1.5 pb-6">
+        <Emblem className="h-[30px] w-[30px] shrink-0 text-jbj-gold" />
+        <div>
+          <div className="font-display text-[28px] leading-none font-bold tracking-wide">JBJ</div>
+          <div className="mt-1 text-[10.5px] tracking-[0.16em] text-jbj-ivory/60 uppercase">Jamnagar Baloch Jammat</div>
+        </div>
+      </div>
+
+      <nav className="relative z-10 grid gap-1" aria-label="Main">
+        <div className="px-2.5 pt-1 pb-1.5 text-[10.5px] font-bold tracking-[0.17em] text-jbj-ivory/45 uppercase">Your Jammat</div>
+        <NavItems items={mainNav} />
+        <div className="px-2.5 pt-4 pb-1.5 text-[10.5px] font-bold tracking-[0.17em] text-jbj-ivory/45 uppercase">Connect</div>
+        <NavItems items={connectNav} />
+        <div className="px-2.5 pt-4 pb-1.5 text-[10.5px] font-bold tracking-[0.17em] text-jbj-ivory/45 uppercase">Committee</div>
+        <NavLink
+          to="/admin"
+          className={({ isActive }) =>
+            cn(
+              'flex items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-[13px] font-semibold transition',
+              isActive
+                ? 'bg-jbj-ivory/10 text-jbj-ivory shadow-[inset_0_0_0_1px_rgba(217,189,145,0.16)]'
+                : 'text-jbj-ivory/70 hover:bg-jbj-ivory/5 hover:text-jbj-ivory'
+            )
+          }
+        >
+          {({ isActive }) => (
+            <>
+              <Shield className={cn('h-[15px] w-[15px]', isActive && 'text-jbj-gold')} strokeWidth={1.7} />
+              Administration
+            </>
+          )}
+        </NavLink>
+      </nav>
+
+      <NavLink
+        to="/profile"
+        className="relative z-10 mt-auto flex items-center gap-2.5 border-t border-jbj-ivory/12 pt-3 transition hover:opacity-90"
+      >
+        <Avatar initials={currentMember.initials} tone="bg-jbj-gold text-[#3a2613]" size="sm" />
+        <span className="min-w-0">
+          <span className="block truncate text-[14px] leading-tight font-bold">{currentMember.name}</span>
+          <span className="mt-0.5 block text-[11.5px] text-jbj-ivory/55">{currentMember.branch} · {currentMember.role}</span>
+        </span>
+        <ChevronRight className="ml-auto h-3 w-3 text-jbj-ivory/50" />
+      </NavLink>
+    </aside>
+  );
+}
+
+function Topbar() {
+  const navigate = useNavigate();
+  return (
+    <header className="h-[60px] shrink-0 border-b border-jbj-charcoal/10 bg-jbj-surface/75 backdrop-blur-md">
+      <div className="mx-auto flex h-full w-full max-w-[1180px] items-center gap-3 px-4 sm:px-6">
+      <NavLink to="/" className="flex items-center gap-2 min-[900px]:hidden" aria-label="JBJ home">
+        <Emblem className="h-6 w-6 text-jbj-emerald" />
+        <span className="font-display text-[24px] leading-none font-bold tracking-wide text-jbj-charcoal">JBJ</span>
+      </NavLink>
+      <label className="hidden h-[34px] max-w-[330px] flex-1 items-center gap-2 rounded-full border border-jbj-charcoal/10 bg-jbj-surface px-3.5 text-jbj-muted sm:flex">
+        <Search className="h-[13px] w-[13px] shrink-0 text-jbj-bronze" strokeWidth={1.7} />
+        <input
+          className="w-full bg-transparent text-[14px] outline-none placeholder:text-jbj-muted"
+          placeholder="Search people, projects, notices…"
+          aria-label="Search people, projects, notices"
+          onFocus={(e) => e.currentTarget.parentElement?.classList.add('ring-2', 'ring-jbj-gold/50')}
+          onBlur={(e) => e.currentTarget.parentElement?.classList.remove('ring-2', 'ring-jbj-gold/50')}
+        />
+        <kbd className="shrink-0 rounded-[5px] border border-jbj-charcoal/10 px-1 text-[11.5px] text-jbj-bronze">⌘K</kbd>
+      </label>
+      <div className="ml-auto flex items-center gap-2 sm:gap-2.5">
+        <Button variant="ghost" size="sm" className="hidden sm:inline-flex" onClick={() => navigate('/give')}>
+          <Gift className="h-3 w-3" strokeWidth={1.7} /> Give
+        </Button>
+        <IconButton label="Notifications, 3 unread" onClick={() => navigate('/notifications')}>
+          <Bell className="h-[15px] w-[15px]" strokeWidth={1.7} />
+          <span className="absolute top-[5px] right-[5px] h-1.5 w-1.5 rounded-full border border-jbj-surface bg-jbj-terracotta" />
+        </IconButton>
+        <button onClick={() => navigate('/profile')} aria-label="Your profile" className="cursor-pointer rounded-full transition hover:scale-105">
+          <Avatar initials={currentMember.initials} />
+        </button>
+      </div>
+      </div>
+    </header>
+  );
+}
+
+const bottomNav = [
+  { to: '/', label: 'Home', icon: Home, end: true },
+  { to: '/community', label: 'Community', icon: Users },
+  { to: '/give', label: 'Give', icon: Heart },
+  { to: '/events', label: 'Events', icon: CalendarDays },
+  { to: '/messages', label: 'Messages', icon: MessageCircle }
+];
+
+function BottomNav() {
+  return (
+    <nav
+      aria-label="Main"
+      className="fixed right-0 bottom-0 left-0 z-40 flex items-center justify-around border-t border-jbj-bronze/25 bg-jbj-ivory/95 px-2 pt-1.5 pb-[max(8px,env(safe-area-inset-bottom))] shadow-[0_-8px_26px_rgba(37,40,32,0.08)] backdrop-blur-md min-[900px]:hidden"
+    >
+      {bottomNav.map((item) => {
+        const Icon = item.icon;
+        return (
+          <NavLink
+            key={item.to}
+            to={item.to}
+            end={item.end}
+            className={({ isActive }) =>
+              cn(
+                'relative flex flex-1 flex-col items-center gap-1 py-1 text-[12.5px] font-bold transition',
+                isActive ? 'text-jbj-emerald' : 'text-[#8b8a7c]'
+              )
+            }
+          >
+            {({ isActive }) => (
+              <>
+                <Icon className={cn('h-5 w-5', isActive && 'text-jbj-emerald')} strokeWidth={1.7} />
+                {item.label}
+                {isActive ? <span className="absolute -bottom-0.5 h-[2px] w-4 rounded-full bg-jbj-gold" /> : null}
+              </>
+            )}
+          </NavLink>
+        );
+      })}
+    </nav>
+  );
+}
+
+export default function Layout() {
+  return (
+    <div className="relative z-10 flex min-h-dvh">
+      <Sidebar />
+      <div className="flex min-w-0 flex-1 flex-col">
+        <Topbar />
+        <main className="min-w-0 flex-1 pb-24 min-[900px]:pb-0">
+          <div className="animate-page-in mx-auto w-full max-w-[1180px] p-4 sm:p-5 lg:px-6 lg:py-[22px]">
+            <Outlet />
+          </div>
+        </main>
+      </div>
+      <BottomNav />
+    </div>
+  );
+}

@@ -1,0 +1,28 @@
+# Dependencies and build output
+node_modules/
+dist/
+.vite/
+.turbo/
+coverage/
+*.tsbuildinfo
+
+# Environment — never commit real values
+.env
+.env.*
+!.env.example
+
+# Logs and editor / OS noise
+*.log
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json
+
+# Notes and working documents stay out of the repo — the README is the only
+# Markdown that ships. Root README only; any nested .md is ignored too.
+*.md
+!/README.md
+
+# Local QA evidence: screenshots, pattern studies, source backups
+qa/

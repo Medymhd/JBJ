@@ -1,0 +1,15 @@
+{
+  "name": "jbj-platform",
+  "version": "0.1.0",
+  "private": true,
+  "packageManager": "pnpm@10.17.1",
+  "scripts": {
+    "dev:web": "pnpm --filter @jbj/web dev",
+    "build:web": "pnpm --filter @jbj/web build",
+    "preview:web": "pnpm --filter @jbj/web preview",
+    "typecheck:web": "pnpm --filter @jbj/web typecheck"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": ["esbuild"]
+  }
+}
