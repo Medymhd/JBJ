@@ -15,8 +15,9 @@
 
 services:
   - type: web
-    # The service name is the onrender.com subdomain: jbj -> https://jbj.onrender.com.
-    name: jbj
+    # The service name is the onrender.com subdomain: jbj-concept -> https://jbj-concept.onrender.com.
+    # Plain `jbj` was tried; that onrender.com name is already held elsewhere, so it stays as is.
+    name: jbj-concept
     runtime: node
     plan: free
     region: frankfurt
@@ -61,7 +62,7 @@ services:
       - key: CONCEPT_AUTH_CODES
         value: "true"
       # WEB_ORIGIN is left unset: on Render the API uses RENDER_EXTERNAL_URL
-      # (https://jbj.onrender.com) automatically. Uncomment and set it
+      # (https://jbj-concept.onrender.com) automatically. Uncomment and set it
       # when a custom domain is attached, comma-separating any extra origins.
       # - key: WEB_ORIGIN
       #   value: https://jbj.example.org
