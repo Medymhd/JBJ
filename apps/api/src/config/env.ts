@@ -19,6 +19,7 @@ const envSchema = z
     OTP_TTL_MINUTES: z.coerce.number().int().positive().default(10),
     SMS_DRIVER: z.enum(['console']).default('console'),
     JOBS_DRIVER: z.enum(['inline', 'bullmq']).default('inline'),
+    THROTTLE_STORAGE: z.enum(['memory', 'redis']).default('memory'),
     REDIS_URL: z.string().optional(),
     COOKIE_DOMAIN: z.string().optional(),
     TRUST_PROXY: z.coerce.number().int().min(0).default(0),
@@ -33,6 +34,13 @@ const envSchema = z
         code: 'custom',
         path: ['REDIS_URL'],
         message: 'REDIS_URL is required when JOBS_DRIVER=bullmq.'
+      });
+    }
+    if (env.THROTTLE_STORAGE === 'redis' && !env.REDIS_URL) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['REDIS_URL'],
+        message: 'REDIS_URL is required when THROTTLE_STORAGE=redis.'
       });
     }
     if (env.NODE_ENV === 'production' && env.AUTH_SECRET.includes('replace-me')) {

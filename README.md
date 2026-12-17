@@ -19,11 +19,12 @@ It is not a brochure with a login. It carries identity, money and private family
 5. [What is built today](#what-is-built-today)
 6. [Design language](#design-language)
 7. [Architecture](#architecture)
-8. [Repository layout](#repository-layout)
-9. [Getting started](#getting-started)
-10. [Roadmap](#roadmap)
-11. [Trust, safety and privacy](#trust-safety-and-privacy)
-12. [Working agreements](#working-agreements)
+8. [Decisions and divergences](#decisions-and-divergences)
+9. [Repository layout](#repository-layout)
+10. [Getting started](#getting-started)
+11. [Roadmap](#roadmap)
+12. [Trust, safety and privacy](#trust-safety-and-privacy)
+13. [Working agreements](#working-agreements)
 
 ---
 
@@ -101,12 +102,16 @@ The rule for every screen: **calm, private, unmistakably JBJ.** If a screen coul
 
 **Android is the pocket.** The morning check, the quick gift, the RSVP and the message from a cousin. Five tabs, one clear action per screen, built for one hand.
 
+Until the native Android app ships, the web app installs to the home screen on both iPhone and Android as a PWA: full screen, JBJ icon, and an app shell that still opens when the connection drops. Member data is never cached — every API call goes live to the server.
+
 Both surfaces share one backend, one database and one typed contract. There is no second system to maintain.
 
 ### Product map
 
 | Web route | Screen | What it answers |
 |---|---|---|
+| `/join?invite=…` | **Join** (public) | I have an invitation link: confirm my phone, choose a password, submit my profile for approval |
+| `/signin` | **Sign in** (public) | Let me in with my phone and password, or a one-time code |
 | `/` | **Home** | What is happening now, when is the next prayer and event, and what can I do next? |
 | `/community` | **Community** | The private family room: notices, posts, photos and polls |
 | `/directory` | **Directory** | Who is in the family, which branch and household, and how to reach them if they choose |
@@ -116,8 +121,8 @@ Both surfaces share one backend, one database and one typed contract. There is n
 | `/give` | **Give** | Zakat with a clear calculator, Sadaqah causes and project giving |
 | `/messages` | **Messages** | One-to-one and group conversations within the family |
 | `/notifications` | **Notifications** | Everything the Jammat has shared with you, in one centre |
-| `/profile` | **Profile** | A member's identity, household, giving history and privacy |
-| `/admin` | **Administration** | The committee's desk: approvals, reports, finance and audit |
+| `/profile` | **Profile** | A member's real identity, household, branch, role and privacy (giving history arrives with the ledger) |
+| `/admin` | **Administration** | The committee's real desk: approvals, invitations and the audit trail |
 
 Three journeys hold the product together:
 
@@ -125,31 +130,39 @@ Three journeys hold the product together:
 - **Giving:** project → amount → M-Pesa or card → receipt.
 - **Committee:** request → approval → audit.
 
+Everything except `/join` and `/signin` requires an active session; a visitor without one is sent to sign in and returned to the page they asked for.
+
 ---
 
 ## What is built today
 
-Two applications now live in the repository: a complete web shell running on local mock data, and the NestJS API foundation with invite-only authentication backed by PostgreSQL.
+The membership slice is real end to end: a committee member can invite someone from the browser, the invited person joins from the link on their phone, the committee approves them, and they sign in. The social and giving screens still run on local mock data.
 
 **Web (`apps/web`)**
 
 - Every route renders and is responsive from 390px to wide desktop.
-- Working in-browser interactions: Zakat calculator with silver and gold nisab, Sadaqah and project giving, Give review modal, RSVP state, calendar month navigation, directory search and filters, community post composer with likes and saves, message composer, admin approvals, notification read state.
-- The screens still read from mock data. They do not call the API yet, so mock members remain fictional and nothing typed in the browser is persisted.
+- **The shared monorepo is live.** pnpm workspaces driven by Turborepo; `@jbj/shared` holds the rules both sides obey (phone normalisation, password policy, roles, Zod form schemas) plus the typed OpenAPI client; `@jbj/ui` holds the JBJ primitives and Radix Dialog / Tabs restyled to JBJ.
+- **Real sign-in (`/signin`).** Phone + password or phone + one-time code, built with React Hook Form + Zod and TanStack Query. Pending, rejected and suspended members get a plain explanation instead of a generic failure; the local development code is shown on screen only when the API returns it (never in production).
+- **Real invitation flow (`/join?invite=…`).** Invitation preview (name, masked phone, branch, expiry) → phone code → password and profile → "You are on the list" waiting page. Used, withdrawn and expired links each explain themselves. Works on a phone in one column and on desktop in the emerald split layout.
+- **Session-aware shell.** Route guard on every member screen; the sidebar, top bar, greeting and profile show the signed-in member's real name, initials, branch and role. The committee section appears only for committee members and super admins. Sign-out is in the top bar and on the profile.
+- **Real committee desk (`/admin`).** Approvals (approve or decline), invitations (create in a Radix dialog with phone, role and branch; copy the one-time link; withdraw a pending invitation) and the audit trail for super admins. Totals at the top are live counts, not sample figures.
+- **Installable on the phone (PWA).** Web app manifest, 192/512 and maskable icons, a 180px `apple-touch-icon`, iOS standalone meta tags and a service worker. Navigations are network-first with the cached shell as the offline fallback; hashed assets are cached and refreshed quietly; `/api/*` and non-GET requests are never intercepted or cached. Registered only in production builds.
+- **Still on mock data:** community feed, directory, projects, events, Zakat/Give calculator, messages and notifications. They are interactive in the browser (and the Give screen still shows sample pound figures), but they do not call the API yet and nothing typed into them is persisted.
 
 **API (`apps/api`)**
 
 - NestJS modular monolith on port 4000 with a global `/api` prefix, strict environment validation, Helmet, CORS allowlist, request validation, per-route rate limits and an origin check on state-changing browser requests.
-- Swagger UI at `/api/docs` and the OpenAPI document at `/api/docs/openapi.json` (also `.yaml`).
+- Swagger UI at `/api/docs` and the OpenAPI document at `/api/docs/openapi.json` (also `.yaml`). `pnpm generate:api` exports that document to `packages/shared/openapi.json` and regenerates the typed client.
 - PostgreSQL schema and initial migration for branches, invitations, users, sessions, OTP challenges and the audit log.
 - **Invite-only membership.** A committee member or super admin creates an invitation; the invited person verifies their phone with a one-time code, sets a password hashed with Argon2id, and waits in `PENDING_APPROVAL`. Only after the committee approves does the account become `ACTIVE`.
-- **Sessions.** Phone + password or phone + one-time code sign-in issues an opaque session token in an HttpOnly, `SameSite=Lax` cookie (`Secure` in production). Tokens are stored hashed. Logout revokes the session server-side.
+- **Sessions in PostgreSQL.** Phone + password or phone + one-time code sign-in issues an opaque session token in an HttpOnly, `SameSite=Lax` cookie (`Secure` in production). Only the SHA-256 hash is stored, in the `Session` table. Logout revokes the session server-side.
 - **Roles.** `MEMBER`, `COMMITTEE`, `TREASURER` and `SUPER_ADMIN`, enforced by server-side guards. Only a super admin can invite above member, change roles or read the audit trail; nobody can change their own role. Treasurer is deliberately kept out of member approvals.
 - **Audit trail.** Privileged actions write an audit row in the same transaction as the change: invitation created or withdrawn, member approved or rejected, role changed, plus sign-in, sign-out and registration events.
+- **Rate limits.** In-process counters by default (one API node). Set `THROTTLE_STORAGE=redis` with `REDIS_URL` and every node shares the same counters through one atomic Redis script; if Redis becomes unreachable, limits fall back to the node's memory with a single warning instead of blocking sign-in.
 - **Ports for later work.** SMS goes through one service (the console adapter is local-only); background work goes through a `JobsService` that runs inline by default and switches to a BullMQ queue on Redis when configured.
 - **Tests.** An end-to-end suite runs against PostgreSQL and covers health and docs, the full invitation-to-approval lifecycle, password and OTP sign-in, logout, role enforcement, origin rejection, audit filters and validation.
 
-**Not wired yet:** the web app does not call the API, and the invite link returned by the API points at `/join?invite=…` on the web origin while the join and sign-in screens are still to be built. The rest of the backend domains (members, community, events, giving ledger, messages), media storage, real SMS delivery, payments, password recovery, 2FA, rotating mobile refresh tokens and the Android app are later milestones, not omissions.
+**Not built yet:** the backend domains behind the mock screens (members/directory, community, events, giving ledger, messages), media storage with Sharp, real SMS delivery, the manual Paybill / Till / bank giving flow with the "I have paid" reference, live payment gateways, password recovery, 2FA, Turnstile on auth, rotating mobile refresh tokens, Docker/Caddy/CI, and the Android app. The agreed friends-and-family scope is web-only with manual giving; none of the above is a silent omission.
 
 ---
 
@@ -210,6 +223,7 @@ Motion belongs to the interface, never to the background. The direction is restr
 - **Count-up (animation 1).** The three home figures and the project spotlight percentage count up from zero over 820ms on mount, ease-out, with the progress bar filling alongside.
 - **Gift seal (animation 2).** On a confirmed gift the emerald ring draws itself, the tick follows 250ms behind, and a soft echo ring fades outward.
 - **Emblem draw (animation 3).** On the first load of a session the JBJ emblem draws its four strokes in sequence, once. Hidden copies (sidebar on mobile, topbar on desktop) do not spend the draw.
+- **Join and sign-in.** The auth pages reuse the page rise and the directional step slide between invitation steps; the "profile received" tick echoes the gift seal's ring. No new motion was invented for them.
 - **Reduced motion.** `prefers-reduced-motion: reduce` collapses every animation and transition to an instant state change; the count-up skips straight to its final figures.
 
 All of the above ships in the current web app.
@@ -243,7 +257,7 @@ The infrastructure is deliberately boring so the product can be the interesting 
 
 ```
 People
-  Web app — Vite + React 19 (the desk)          Android — Expo, later (the pocket)
+  Web app — Vite + React 19 (the desk, installable PWA)   Android — Expo, later (the pocket)
         │                                             │
         └──────────── HTTPS · typed OpenAPI client · HttpOnly session ────────────┐
                                                                                    ▼
@@ -259,8 +273,8 @@ Application
         │
         ▼  Prisma · BullMQ · Socket.IO adapter
 Data and jobs
-  PostgreSQL 16 — source of truth, ledger integrity, full-text search
-  Redis 7 — rate limits, queues, sessions, socket adapter
+  PostgreSQL 16 — source of truth: identity, hashed sessions, ledger, FTS
+  Redis 7 — shared rate limits at multi-node, queues, socket adapter (not the session store)
   Worker — email, SMS, push, media jobs, reminders
   Media — local Docker volume + Sharp variants (R2 behind the same seam at growth)
         │
@@ -274,12 +288,12 @@ Providers
 
 | Layer | Decision | Why |
 |---|---|---|
-| **Repo** | pnpm workspaces + Turborepo-ready layout: `apps/web`, `apps/api`, `packages/shared`, `packages/ui` | One type-safe brain for web, API and later mobile |
-| **Web** | Vite + React 19 + TypeScript, React Router, Tailwind CSS v4. TanStack Query, React Hook Form and Zod join with the API | Static, fast, no SSR to maintain |
-| **Design** | Tailwind v4 `@theme` JBJ tokens, self-hosted Cormorant Garamond / Manrope / Amiri, accessible primitives restyled to JBJ | Exact palette and type, accessible by default |
-| **API** | NestJS modular monolith, OpenAPI → generated client, class-validator at the edge, Zod in shared packages | Guards, queues, sockets and payments stay organised as it grows |
-| **Data** | PostgreSQL 16 + Prisma (one pinned version), Redis 7, BullMQ, Sharp media variants | Ledger integrity, full-text search and jobs without heroics |
-| **Auth** | HttpOnly session cookie (web), rotating refresh token (mobile), Argon2id, phone OTP, 2FA for privileged roles, RBAC + audit | One authority. No tokens in localStorage |
+| **Repo** | pnpm workspaces + Turborepo: `apps/web`, `apps/api`, `packages/shared`, `packages/ui` | One type-safe brain for web, API and later mobile |
+| **Web** | Vite + React 19 + TypeScript, React Router, TanStack Query, React Hook Form + Zod; Tailwind CSS v4 | Static, fast, no SSR to maintain |
+| **Design** | Tailwind v4 `@theme` JBJ tokens, self-hosted Cormorant Garamond / Manrope / Amiri, Radix Dialog and Tabs restyled to JBJ | Exact palette and type, accessible by default |
+| **API** | NestJS modular monolith, OpenAPI → generated typed client, class-validator at the edge, Zod in `packages/shared` | Guards, queues, sockets and payments stay organised as it grows |
+| **Data** | PostgreSQL 16 + Prisma (one pinned version; sessions and audit included at v1), Redis 7 for queues and multi-node rate limits, BullMQ, Sharp media variants | Ledger integrity, full-text search and jobs without heroics |
+| **Auth** | HttpOnly session cookie with opaque sessions hashed in PostgreSQL (web), rotating refresh token (mobile, later), Argon2id, phone OTP, 2FA for privileged roles, RBAC + audit | One authority. No tokens in localStorage. Redis is not a second home for identity |
 | **Money** | Append-only ledger + outbox, channel ports for Daraja / Pesapal / Stripe, and a manual Paybill / Till / bank mode designed in from day one | Every gift traceable; Zakat never mixed with projects |
 | **Infra** | Docker Compose + Caddy on one VPS, Cloudflare in front, local media volume → R2 at scale, GHCR deploys, Sentry + uptime, nightly backup + tested restore | Boring ops: automated, recoverable, disposable |
 
@@ -311,13 +325,14 @@ Money is the most sensitive part of the product, so it is modelled first and dec
 
 - **Invite-only.** No public sign-up form. A committee member invites by phone or link.
 - **Phone OTP** confirms the number; the name is checked against the family list; committee approval completes the door.
-- **Web sessions** are HttpOnly, `Secure`, `SameSite` cookies. No tokens in localStorage, no tokens in URLs.
-- **Mobile sessions** use a rotating refresh token stored in the platform keystore.
-- **Passwords** are hashed with Argon2id; privileged roles can enable 2FA.
+- **Web sessions** are HttpOnly, `Secure`, `SameSite=Lax` cookies carrying an opaque random token. Only its SHA-256 hash is stored, in PostgreSQL, beside the member it belongs to. No tokens in localStorage, no tokens in URLs. Logout revokes the row; expiry is enforced on every request.
+- **Why PostgreSQL and not Redis for v1.** Sessions are identity data: they belong with the member record, inherit the same backups and the same transaction as sign-in and audit, and one datastore is one thing to secure. Redis is for what needs speed or fan-out across nodes — job queues, shared rate-limit counters once there is more than one API node, and the Socket.IO adapter. The architecture page and PDF say the same thing.
+- **Mobile sessions** will use a rotating refresh token stored in the platform keystore (later milestone).
+- **Passwords** are hashed with Argon2id; privileged roles will be able to enable 2FA.
 - **RBAC** is enforced server-side by guards on every route; the client only reflects what the API allows.
 - **Audit** records actor, action, target and time for every privileged change — who approved whom, who changed an amount, who published or deleted something.
 
-**In this milestone:** invite-only registration, phone OTP, Argon2id passwords, HttpOnly web sessions, password and OTP sign-in, role changes, member approvals and the audit trail are live in the API. **Still to come:** the join and sign-in screens in the web app, self-service recovery, 2FA for privileged roles, rotating refresh tokens for mobile, Turnstile on auth endpoints and a production SMS adapter. Local rate limits are in-process for now; they move to Redis when the API runs on more than one node.
+**In this milestone:** invite-only registration, phone OTP, Argon2id passwords, hashed PostgreSQL sessions, password and OTP sign-in, role changes, member approvals and the audit trail are live in the API — and the join, sign-in, profile and committee desk screens in the web app are wired to them. **Still to come:** self-service recovery, 2FA for privileged roles, rotating refresh tokens for mobile, Turnstile on auth endpoints and a production SMS adapter. Rate limits are in-process on one node by default and share a Redis counter when `THROTTLE_STORAGE=redis`.
 
 ### Media
 
@@ -349,52 +364,102 @@ Every part sits behind a seam that can be swapped without a rewrite: payment cha
 
 ---
 
+## Decisions and divergences
+
+The build follows the architecture documents. Where the implementation deliberately differs, where the documents were corrected, or where something superior was added, it is recorded here and mirrored in the architecture page/PDF. Each item says what the documents said, what ships, and why.
+
+1. **Sessions live in PostgreSQL, not Redis.** The original diagram listed sessions in the Redis box. That was wrong for v1: a session is identity data, so it belongs beside the member record, inherits the same backups and the same transaction as sign-in and its audit row, and leaves one datastore to secure. Sessions are opaque 256-bit tokens; only their SHA-256 hash is stored. Redis is kept for queues, the socket adapter and shared rate-limit counters once there is more than one API node. Both the architecture HTML/PDF and this README now say so.
+
+2. **Shared rate limits are an opt-in Redis mode, and they fail soft.** The single-node default keeps counters in memory (`THROTTLE_STORAGE=memory`), so local development needs no Redis. On more than one API node, set `THROTTLE_STORAGE=redis` with `REDIS_URL`: each request runs one atomic Lua script that increments the counter and applies the block window, so every node sees the same limits. If Redis is unreachable, `RedisThrottlerStorage` falls back to that node's in-memory counters and logs one warning — limits are briefly per-node rather than sign-in failing because a cache went down.
+
+3. **One rulebook in `packages/shared`; class-validator still guards the edge.** Zod lives in `@jbj/shared` (phone normalisation, password policy, roles, labels, and every form schema) and is used directly by the web forms, the API seed and the API DTO constants. The API's HTTP boundary stays on class-validator + `ValidationPipe` with whitelisting, so an unexpected field is rejected before it reaches a handler. The two layers now share the same constants instead of duplicating them.
+
+4. **The API contract is exported and the client is generated from it.** `pnpm generate:api` boots the real Nest application with its global prefix, writes the OpenAPI document to `packages/shared/openapi.json`, regenerates `packages/shared/src/generated/openapi.d.ts` with `openapi-typescript`, and rebuilds the package. The web talks to the API through `openapi-fetch` with those generated types, so a renamed field is a type error at build time.
+
+5. **Workspace packages are dual-built (ESM + CJS).** Nest 12 is ESM-only, the API compiles to CommonJS and relies on Node's `require(esm)`, and Vite/Expo consume ESM. `tsup` builds each package to `dist/index.js`, `dist/index.cjs` and matching `.d.ts` files, with React and Radix kept external. Both the API and the web can therefore `import` or `require` the same package.
+
+6. **Design primitives moved to `packages/ui` and grew Radix Dialog and Tabs.** `Emblem`, `Avatar`, `Pill`, `Button`, `IconButton`, `Card`, `CardHead`, `Progress`, `Eyebrow`, `PageHead`, `Chip`, the form fields (`Field`, `Input`, `PasswordInput`, `Select`, `FormAlert`) and `Dialog` / `Tabs` now live in `packages/ui`; `apps/web/src/components/ui.tsx` simply re-exports them. Radix supplies focus trapping, Escape handling, roving focus and ARIA wiring; the surface, type and motion rules stay JBJ. Tailwind scans the package through `@source` in `index.css`.
+
+7. **`PrismaService` connects lazily.** There is no `onModuleInit` `$connect()`. The app can boot, serve `/api/health` and export its OpenAPI document without a database running; `/api/health` reports PostgreSQL as `up` or `down` and returns 503 when it matters.
+
+8. **The OpenAPI export runs against the compiled app.** Nest 12's packages are ESM, and the API's TypeScript is CommonJS, so `tsx`/`ts-node` scripts importing `@nestjs/core` hit module-resolution errors. `apps/api/scripts/export-openapi.cjs` runs on Node after `tsc` (`dist/`), reuses `buildOpenApiDocument()` from `app.setup.ts`, and needs no database, Redis or open port.
+
+9. **PWA support for iPhone and Android was added before the native app.** The web app now ships `manifest.webmanifest` (standalone display, theme colour, 192/512 and maskable icons rendered from the emblem), a 180px `apple-touch-icon`, iOS standalone meta tags, and a versioned service worker (`public/sw.js`). Navigations are network-first with the cached shell as the offline fallback; hashed assets are served cache-first and refreshed quietly; `/api/*`, other origins and non-GET requests are never intercepted or cached. The worker registers only in production builds so Vite's dev server keeps hot reload. This gives the family a home-screen app on both phone platforms now, with the same API that native Android will use later. The product handbook's mobile page mentions it.
+
+10. **The development OTP hint only appears when the API sends it.** Outside production with the console SMS adapter, the API returns `devCode`; the join and sign-in screens show it in a clearly labelled "Local development only" box. In production the field is absent, the hint is absent, and codes are never logged.
+
+11. **What is deliberately not built in this scope.** The agreed friends-and-family scope is web-only, with manual giving via Paybill / Till / bank details and an "I have paid" reference that the treasurer confirms — no live payment gateway (Daraja, Pesapal, Stripe) and no credentials in the app. The content screens (feed, directory, projects, events, Give, messages, notifications) remain on mock data; the Give screen still shows sample pound figures. Turnstile, password recovery, 2FA, rotating mobile refresh tokens, media storage, a real SMS adapter, Docker Compose / Caddy / CI, and the Android app are later milestones. Live payments and gateways remain in the architecture as Phase 5.
+
+---
+
 ## Repository layout
 
 ```
 jbj-platform/
 ├─ apps/
-│  ├─ web/                  Vite + React 19 + TypeScript web application
-│  │  ├─ public/            Self-hosted fonts (woff2), imagery, favicon
+│  ├─ web/                  Vite + React 19 + TypeScript web application (installable PWA)
+│  │  ├─ public/            Self-hosted fonts (woff2), imagery, favicon, manifest.webmanifest,
+│  │  │                     sw.js, icons/ (192, 512, maskable, apple-touch-icon 180)
 │  │  ├─ src/
-│  │  │  ├─ components/     Layout (sidebar, topbar, bottom nav) and shared primitives
-│  │  │  ├─ data/           Mock domain data used until the web is wired to the API
-│  │  │  ├─ lib/            Motion helpers (count-up hook, reduced-motion check)
-│  │  │  ├─ pages/          One component per route
-│  │  │  ├─ App.tsx         Route table
-│  │  │  ├─ main.tsx        Entry point
-│  │  │  └─ index.css       Tailwind v4, @theme JBJ tokens, base typography and surface
-│  │  ├─ index.html
-│  │  └─ vite.config.ts
+│  │  │  ├─ components/     Layout (sidebar, topbar, bottom nav), AuthLayout, RequireAuth,
+│  │  │  │                  ui.tsx (re-exports @jbj/ui)
+│  │  │  ├─ data/           Mock domain data for the screens not yet backed by the API
+│  │  │  ├─ lib/            api (typed client), auth (session context), format, motion, types
+│  │  │  ├─ pages/          One component per route, incl. Join.tsx and SignIn.tsx
+│  │  │  ├─ App.tsx         Route table: public /join and /signin, guarded member shell
+│  │  │  ├─ main.tsx        QueryClient, AuthProvider, service worker registration
+│  │  │  └─ index.css       Tailwind v4, @source for packages/ui, @theme JBJ tokens, base surface
+│  │  ├─ index.html         iOS / PWA meta tags and manifest link
+│  │  └─ vite.config.ts     /api proxy to 127.0.0.1:4000 for dev and preview
 │  └─ api/                  NestJS modular monolith (TypeScript strict, CommonJS build)
 │     ├─ prisma/
 │     │  ├─ schema.prisma   Identity, branches, invitations, sessions, OTP, audit
 │     │  ├─ migrations/     Initial migration SQL
 │     │  └─ seed.ts         Branches + optional first super admin from env
+│     ├─ scripts/
+│     │  └─ export-openapi.cjs  Writes packages/shared/openapi.json from the compiled app
 │     ├─ src/
 │     │  ├─ admin/          Invitations, approvals, roles, audit endpoints
 │     │  ├─ audit/          Append-only audit writer
 │     │  ├─ auth/           Registration, OTP, login, sessions, guards, password hashing
-│     │  ├─ common/         Decorators, request types, phone normalization, origin guard
+│     │  ├─ common/         Decorators, request types, phone normalisation, origin guard,
+│     │  │                  throttler/ (optional Redis-backed rate-limit storage)
 │     │  ├─ config/         Zod environment schema
 │     │  ├─ health/         /api/health readiness report
 │     │  ├─ jobs/           Queue port: inline or BullMQ on Redis
 │     │  ├─ members/        Profile shape and mapper
-│     │  ├─ prisma/         PrismaService lifecycle
+│     │  ├─ prisma/         PrismaService lifecycle (lazy connection)
 │     │  ├─ sms/            SMS port; console adapter for local development
-│     │  ├─ app.module.ts   Modules and global guards
+│     │  ├─ app.module.ts   Modules, throttler storage choice and global guard order
 │     │  ├─ app.setup.ts    Shared HTTP, CORS, validation and Swagger setup
 │     │  └─ main.ts         Bootstrap
 │     ├─ test/app.e2e.ts    End-to-end suite (Node test runner + Supertest)
 │     ├─ .env.example       Local environment template — copy to .env
 │     ├─ tsconfig*.json
 │     └─ package.json
-├─ packages/                shared/ and ui/ arrive with generated client and Android app
+├─ packages/
+│  ├─ shared/               @jbj/shared — the rules and the contract
+│  │  ├─ openapi.json       Exported OpenAPI document (generated by `pnpm generate:api`)
+│  │  ├─ src/
+│  │  │  ├─ generated/openapi.d.ts  Typed paths from openapi-typescript
+│  │  │  ├─ client.ts       Typed openapi-fetch client + error helpers
+│  │  │  ├─ phone.ts        E.164 normalisation, masking, pretty printing, Zod schema
+│  │  │  ├─ password.ts     Password policy shared by forms, API and seed
+│  │  │  ├─ roles.ts        Roles, labels, `canManageMembers`
+│  │  │  ├─ schemas.ts      Zod schemas for join, sign-in and invitation forms
+│  │  │  └─ index.ts
+│  │  ├─ tsup.config.ts     Dual ESM + CJS build with declarations
+│  │  └─ package.json
+│  └─ ui/                   @jbj/ui — JBJ primitives and restyled Radix Dialog / Tabs
+│     ├─ src/               cn, primitives, form, dialog, tabs, index
+│     ├─ tsup.config.ts
+│     └─ package.json
 ├─ qa/                      Local QA evidence and screenshots — git-ignored
 ├─ .gitignore
-├─ package.json             Root scripts
+├─ package.json             Root scripts (Turborepo for dev/build/typecheck)
 ├─ pnpm-workspace.yaml
 ├─ pnpm-lock.yaml
+├─ turbo.json               Task graph: build, typecheck, dev, generate:types
 └─ README.md
 ```
 
@@ -402,10 +467,7 @@ Planned as the build progresses:
 
 ```
 apps/
-  mobile/                   Expo Android app (later)
-packages/
-  shared/                   Zod schemas, types, shared constants, generated OpenAPI client
-  ui/                       Shared design primitives
+  mobile/                   Expo Android app (later) — consumes @jbj/shared and the same API
 ```
 
 ---
@@ -415,26 +477,49 @@ packages/
 ### Requirements
 
 - **Node.js 22.12 or newer** (NestJS 12 and the OpenAPI package require it)
-- **Corepack** (ships with Node) — pnpm 10.17.1 is pinned in `package.json`, so no global pnpm install is needed
+- **Corepack** (ships with Node) — pnpm 10.17.1 is pinned in `package.json`, so no global pnpm install is needed. Run `corepack enable pnpm` once so `pnpm` is on your PATH: Turborepo launches each workspace's scripts with it
 - **PostgreSQL 16** for the API — a local server or the `postgres:16-alpine` Docker image
-- **Redis 7** only when `JOBS_DRIVER=bullmq`; the API defaults to the inline job driver and needs no Redis to start
+- **Redis 7** only when `JOBS_DRIVER=bullmq` or `THROTTLE_STORAGE=redis`; the defaults (inline jobs, in-process rate limits) need no Redis
 
 ### Run the web app
 
 ```bash
 corepack pnpm install
-corepack pnpm --filter @jbj/web dev        # http://127.0.0.1:5173
+corepack pnpm dev:web                      # build @jbj/shared and @jbj/ui, then Vite on http://127.0.0.1:5173
 ```
+
+The web app calls the API on its own origin at `/api`. Vite proxies `/api` to `http://127.0.0.1:4000` in both dev and preview, so the API must be running for sign-in, join, profile and the committee desk. Screens such as Home, Community, Projects, Events, Give and Messages still render their mock data without it.
 
 ### Build and preview the web app
 
 ```bash
-corepack pnpm --filter @jbj/web build      # type-check and build to apps/web/dist
-corepack pnpm --filter @jbj/web preview    # serves the build at http://127.0.0.1:4173
-corepack pnpm --filter @jbj/web typecheck  # TypeScript only
+corepack pnpm build:web                    # build the workspace packages, type-check, then build to apps/web/dist
+corepack pnpm preview:web                  # serve the build at http://127.0.0.1:4173 (also proxies /api)
+corepack pnpm typecheck:web                # TypeScript only
 ```
 
-The dev and preview servers bind to `127.0.0.1`. The web app reads only local assets and fonts and does not call the API yet.
+The dev and preview servers bind to `127.0.0.1`. The dev server uses plain HTTP on localhost, which the browser treats as a secure context, so the production bundle's service worker is registered on the preview origin too.
+
+### Walk the whole flow in a browser
+
+With PostgreSQL, the API (port 4000) and the web app (dev on 5173 or preview on 4173) running:
+
+1. Open `http://127.0.0.1:5173` or `http://127.0.0.1:4173`. You are redirected to `/signin`.
+2. Sign in as the seeded super admin with the phone number and password you used for `db:seed` (local formats such as `0712345678` are accepted).
+3. Open **Administration** in the sidebar, choose **Invitations**, and select **Invite a member**. The dialog returns a `/join?invite=…` link once; copy it.
+4. Open the link in a private window (or another browser) — it is a different person, so use a separate session. Confirm the invitation, select **Send my code**, enter the 6-digit code shown in the local-development hint (or printed in the API console), fill in the password and profile, and submit.
+5. That person is now `PENDING_APPROVAL`. Try signing in as them: the API answers with the "waiting for committee approval" message in a calm info panel.
+6. Back in the admin session, open **Approvals** and approve them. They can now sign in and land on Home with their own name and initials; their profile shows their real details, and **Administration** is not in their sidebar.
+7. Sign in with a one-time code instead of a password from the **One-time code** tab — the same member lands in the same shell.
+
+### Install JBJ on a phone (PWA)
+
+Build and preview (or deploy), then open the site in Safari on iPhone or Chrome on Android:
+
+- **iPhone / iPad (Safari):** Share → **Add to Home Screen**. JBJ opens full screen with the emerald status bar and the JBJ icon, with no browser chrome.
+- **Android (Chrome):** menu → **Install app** / **Add to Home screen**.
+
+What ships for this: `public/manifest.webmanifest` (standalone display, theme colour `#0f392d`, 192/512 icons plus maskable variants), `public/icons/apple-touch-icon.png` (180px), the iOS standalone meta tags in `index.html`, and `public/sw.js`. The service worker keeps the app shell available offline: navigations go to the network first and fall back to the cached shell; hashed assets are served from cache and refreshed in the background; `/api/*`, cross-origin requests and non-GET requests are never intercepted and never cached, so member data, sessions and money always come live from the server. It registers only in production builds, so `vite dev` keeps hot reload. Bump the `VERSION` constant in `sw.js` when the shell strategy itself changes; hashed asset names handle normal deploys.
 
 ### Run the API
 
@@ -490,6 +575,25 @@ corepack pnpm build:api
 corepack pnpm start:api                    # runs apps/api/dist/main.js
 ```
 
+### Generate the API client
+
+The web app consumes the API through generated types. After changing a controller, DTO or response shape, regenerate the contract:
+
+```bash
+corepack pnpm generate:api
+```
+
+That builds the API, runs `apps/api/scripts/export-openapi.cjs` to write `packages/shared/openapi.json`, regenerates `packages/shared/src/generated/openapi.d.ts` with `openapi-typescript`, and rebuilds `@jbj/shared`. Commit the regenerated `openapi.json` and `openapi.d.ts` with the API change. The export needs no database, Redis or listening port. The `openapi:export` script in `apps/api` runs against `dist`, so build the API first (the root script does).
+
+To run just the pieces:
+
+```bash
+corepack pnpm build:api
+corepack pnpm --filter @jbj/api openapi:export
+corepack pnpm --filter @jbj/shared generate:types
+corepack pnpm build                            # turbo: shared → ui → api + web
+```
+
 ### API environment
 
 Copy `apps/api/.env.example` to `apps/api/.env`. Real environment variables override the file, and `.env.local` overrides `.env`. `.env` files are git-ignored.
@@ -506,12 +610,16 @@ Copy `apps/api/.env.example` to `apps/api/.env`. Real environment variables over
 | `OTP_TTL_MINUTES` | `10` | One-time code lifetime |
 | `SMS_DRIVER` | `console` | Local-only adapter; it logs messages instead of sending them. A real provider plugs in behind `SmsService` |
 | `JOBS_DRIVER` | `inline` | `inline` logs accepted jobs; `bullmq` connects to Redis and adds jobs to the `jbj-jobs` queue |
-| `REDIS_URL` | — | Required when `JOBS_DRIVER=bullmq` |
+| `THROTTLE_STORAGE` | `memory` | `memory` keeps rate-limit counters in the API process; `redis` shares them across API nodes (requires `REDIS_URL`) |
+| `REDIS_URL` | — | Required when `JOBS_DRIVER=bullmq` or `THROTTLE_STORAGE=redis` |
 | `COOKIE_DOMAIN` | — | Leave blank on localhost; set a parent domain when web and API share one |
 | `TRUST_PROXY` | `0` | Set to `1` behind Caddy so client IPs and rate limits are correct |
 | `SWAGGER_ENABLED` | `true` | Serves `/api/docs` and the OpenAPI document. Set to `false` in production or protect the route at the edge |
 
-The queue port is real but has no worker yet: `JobsService.enqueue()` either logs an inline job or adds it to BullMQ. Start Redis and set `JOBS_DRIVER=bullmq` and `REDIS_URL=redis://127.0.0.1:6379` to switch; `/api/health` then reports Redis as `up`. Rate limiting is currently in-process (one API node). It moves to Redis-backed throttling when a second node is added.
+**Redis and sessions.** Sessions are stored in PostgreSQL, never in Redis: the `Session` table holds the SHA-256 hash of each cookie token, its expiry, revocation time and last use. Redis is used in two optional, independent ways:
+
+- **Queues.** `JobsService.enqueue()` either logs an inline job or, with `JOBS_DRIVER=bullmq` and `REDIS_URL`, adds it to the `jbj-jobs` BullMQ queue; `/api/health` then reports Redis as `up`. There is no worker yet.
+- **Shared rate limits.** With `THROTTLE_STORAGE=redis` and `REDIS_URL`, request counters and block windows live in Redis (`jbj:throttle:*` keys) and are updated by one atomic Lua script, so every API node enforces the same limit. Intended for the second API node and beyond. If Redis is unreachable, the storage falls back to this node's in-memory counters and logs one warning; sign-in keeps working with per-node limits instead of failing.
 
 ### API endpoints
 
@@ -562,18 +670,21 @@ The suite covers health and OpenAPI, anonymous access, the full invitation → O
 
 ### Root scripts
 
-Root scripts call `corepack pnpm` themselves, so they work whether or not `corepack enable` has been run. If shims are enabled, `pnpm <script>` can be used directly.
+Turborepo drives `dev:*`, `build:*`, `typecheck:*`, `build` and `typecheck`. It builds workspace dependencies first (`@jbj/shared` and `@jbj/ui` before the apps) and caches task output in `.turbo/`. Turbo launches each workspace script with `pnpm`, so `pnpm` must be on your PATH (`corepack enable pnpm` once). The `db:*`, `test:api`, `start:api`, `preview:web` and `generate:api` scripts call `corepack pnpm` directly and work without shims.
 
 | Script | What it does |
 |---|---|
-| `dev:web` | Start the Vite dev server on port 5173 |
-| `build:web` | Type-check and production-build the web app |
-| `preview:web` | Preview the production build on port 4173 |
-| `typecheck:web` | Type-check the web app without emitting |
-| `dev:api` | Start the API with watch mode on port 4000 |
-| `build:api` | Compile the API to `apps/api/dist` |
+| `dev:web` | Build workspace packages, then start the Vite dev server on port 5173 |
+| `build:web` | Build `@jbj/shared` and `@jbj/ui`, type-check and production-build the web app |
+| `preview:web` | Preview the production build on port 4173 (proxies `/api`) |
+| `typecheck:web` | Type-check the web app (builds packages first) |
+| `dev:api` | Build `@jbj/shared`, then start the API with watch mode on port 4000 |
+| `build:api` | Build `@jbj/shared`, then compile the API to `apps/api/dist` |
 | `start:api` | Run the compiled API |
 | `typecheck:api` | Type-check the API and tests without emitting |
+| `build` | Turbo: build every workspace package and app |
+| `typecheck` | Turbo: type-check every workspace |
+| `generate:api` | Export the OpenAPI document, regenerate the typed client in `@jbj/shared`, rebuild it |
 | `db:generate` | Regenerate the Prisma client from `schema.prisma` |
 | `db:migrate` | Apply committed migrations (`prisma migrate deploy`) |
 | `db:dev` | Create and apply a development migration (`prisma migrate dev`) |
@@ -582,16 +693,23 @@ Root scripts call `corepack pnpm` themselves, so they work whether or not `corep
 
 ### Where to look first
 
-- `apps/web/src/index.css` — the design tokens, fonts and base surface
-- `apps/web/src/components/ui.tsx` — emblem, avatar, button, pill, card, progress, chips
-- `apps/web/src/components/Layout.tsx` — sidebar, top bar, bottom navigation, content column
-- `apps/web/src/App.tsx` — the route table; `apps/web/src/pages/` — one file per screen
+- `apps/web/src/index.css` — the design tokens, fonts, Tailwind `@source` for `packages/ui`, and base surface
+- `packages/ui/src/` — the JBJ primitives plus restyled Radix Dialog and Tabs (re-exported by `apps/web/src/components/ui.tsx`)
+- `packages/shared/src/` — shared phone/password/role rules, Zod form schemas, the generated OpenAPI types and the typed client
+- `apps/web/src/lib/auth.tsx` — session context built on TanStack Query and `/api/auth/me`
+- `apps/web/src/pages/Join.tsx`, `SignIn.tsx`, `Admin.tsx`, `Profile.tsx` — the screens wired to the real API
+- `apps/web/src/App.tsx` — public `/join` and `/signin`, then the guarded member shell
+- `apps/web/public/manifest.webmanifest`, `sw.js`, `index.html` — PWA and iOS Home Screen support
+- `apps/web/vite.config.ts` — the `/api` proxy for dev and preview
 - `apps/api/prisma/schema.prisma` — the data model and migration source of truth
 - `apps/api/src/auth/` — registration, OTP, sign-in, session guard and password hashing
 - `apps/api/src/admin/` — invitations, approvals, roles and audit endpoints
-- `apps/api/src/app.setup.ts` — HTTP security, CORS, validation and Swagger setup
-- `apps/api/src/app.module.ts` — modules and global guard order
+- `apps/api/src/common/throttler/redis-throttler.storage.ts` — optional shared rate-limit storage and its fail-soft fallback
+- `apps/api/src/app.setup.ts` — HTTP security, CORS, validation, Swagger and `buildOpenApiDocument()`
+- `apps/api/scripts/export-openapi.cjs` — writes `packages/shared/openapi.json`
+- `apps/api/src/app.module.ts` — modules, throttler storage choice and global guard order
 - `apps/api/test/app.e2e.ts` — the membership lifecycle in executable form
+- `turbo.json` — the task graph
 
 ---
 
@@ -604,9 +722,11 @@ The build moves in phases, each one shippable and reviewable on its own.
 | **1. Shell and design system** | Tokens, fonts, emblem, sidebar/top bar, bottom nav, shared primitives, responsive shell | Done |
 | **2. Every screen, mock data** | All eleven screens clickable in the browser with realistic local state | Done |
 | **3. Motion and interaction polish** | Motion tokens, press feedback, page rise, nav indicators, sheet spring, count-up, gift seal, emblem draw, direction-aware Give steps, calendar month transitions | Done |
-| **4. API, database and media** | **Shipped:** PostgreSQL schema and migration, NestJS bootstrap with OpenAPI, invite-only auth with OTP, Argon2id, cookie sessions, RBAC, audit trail, queue and SMS ports, end-to-end tests. **Still open:** join and sign-in screens plus web integration, members, community, events, giving ledger and messages modules, Sharp media pipeline, manual Give reconciliation, recovery, 2FA, mobile refresh tokens and a production SMS adapter | In progress |
+| **4. API, database and web integration** | **Shipped:** Turborepo + pnpm workspaces; `@jbj/shared` (Zod rules, generated OpenAPI client) and `@jbj/ui` (primitives, restyled Radix Dialog/Tabs); PostgreSQL schema and migration; NestJS bootstrap with OpenAPI export; invite-only auth with OTP, Argon2id, hashed sessions in PostgreSQL, RBAC and audit trail; optional Redis-backed rate limits; BullMQ queue port and SMS port; join, sign-in, profile and committee desk wired to the real API with TanStack Query, React Hook Form and Zod; installable PWA with an offline shell and no API caching; end-to-end tests. **Still open:** members/directory, community, events, giving ledger and messages modules, Sharp media pipeline, manual Paybill / Till / bank giving and reconciliation, recovery, 2FA, Turnstile, mobile refresh tokens, a production SMS adapter, Docker/Caddy/CI | In progress |
 | **5. Payments and launch** | Daraja and Pesapal channels, receipts, backups, monitoring, user acceptance testing with real members | Planned |
 | **6. Android** | Expo app sharing `packages/shared`, push notifications, deep links, offline tolerance | Planned |
+
+The agreed friends-and-family scope is **web-only**, with **manual giving** (Paybill / Till / bank details plus an "I have paid" reference that the treasurer confirms) and no live payment gateway. Phases 5 and 6 stay in the plan; they are later, not cancelled.
 
 ---
 
@@ -634,8 +754,9 @@ The difference between a demo and a platform is what happens when someone forget
 - **Branching.** Work on a branch, open a pull request, keep `main` deployable.
 - **Commits.** Short, plain-language messages that say what changed and why. One concern per commit.
 - **TypeScript** is strict; run `typecheck` and `build` before pushing.
-- **Design.** New UI uses the JBJ tokens and primitives in `ui.tsx` before inventing new ones. If a screen could belong to any generic app, it is not finished yet.
-- **Documentation.** The README is the only Markdown tracked in this repository; notes, working documents and QA screenshots stay local and git-ignored.
+- **Design.** New UI uses the JBJ tokens and the primitives in `packages/ui` (re-exported from `apps/web/src/components/ui.tsx`) before inventing new ones. If a screen could belong to any generic app, it is not finished yet.
+- **Contract.** After changing an endpoint or DTO, run `corepack pnpm generate:api` and commit the regenerated `packages/shared/openapi.json` and `packages/shared/src/generated/openapi.d.ts`.
+- **Documentation.** The README is the only Markdown tracked in this repository; notes, working documents and QA screenshots stay local and git-ignored. Decisions that differ from the architecture documents are recorded in [Decisions and divergences](#decisions-and-divergences) and mirrored there.
 - **Review.** Every design change is checked at desktop, tablet and mobile widths before it is merged.
 
 ---

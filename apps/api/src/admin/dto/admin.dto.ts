@@ -13,11 +13,8 @@ import {
   MaxLength,
   Min
 } from 'class-validator';
-import { normalizePhone } from '../../common/phone';
+import { PHONE_MESSAGE, PHONE_PATTERN, normalizePhone } from '@jbj/shared';
 import { BranchDto } from '../../members/dto/profile.dto';
-
-const PHONE_PATTERN = /^\+[1-9]\d{7,14}$/;
-const PHONE_MESSAGE = 'Enter a phone number with a country code, for example +254712345678.';
 
 const toPhone = ({ value }: { value: unknown }) => (typeof value === 'string' ? normalizePhone(value) : value);
 

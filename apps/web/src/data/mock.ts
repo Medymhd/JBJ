@@ -1,12 +1,3 @@
-export const currentMember = {
-  name: 'Fatima A. Baloch',
-  initials: 'FA',
-  branch: 'Mombasa',
-  household: 'Jamnagar House',
-  role: 'Member',
-  committeeRole: 'Youth programme'
-};
-
 export type ProjectStatus = 'fundraising' | 'in_progress' | 'upcoming' | 'proposed' | 'completed';
 
 export interface Project {

@@ -1,10 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
 import { IsEmail, IsNotEmpty, IsOptional, IsString, Length, Matches, MaxLength } from 'class-validator';
-import { normalizePhone } from '../../common/phone';
-
-const PHONE_PATTERN = /^\+[1-9]\d{7,14}$/;
-const PHONE_MESSAGE = 'Enter a phone number with a country code, for example +254712345678.';
+import { PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH, PHONE_MESSAGE, PHONE_PATTERN, normalizePhone } from '@jbj/shared';
 
 const toPhone = ({ value }: { value: unknown }) => (typeof value === 'string' ? normalizePhone(value) : value);
 const toOptionalEmail = ({ value }: { value: unknown }) => {
@@ -34,9 +31,15 @@ export class CompleteRegistrationDto {
   @MaxLength(200)
   ticket!: string;
 
-  @ApiProperty({ minLength: 10, description: 'At least 10 characters with a letter and a number.' })
+  @ApiProperty({
+    minLength: PASSWORD_MIN_LENGTH,
+    maxLength: PASSWORD_MAX_LENGTH,
+    description: 'At least 10 characters with a letter and a number.'
+  })
   @IsString()
-  @Length(10, 128, { message: 'Use at least 10 characters for your password.' })
+  @Length(PASSWORD_MIN_LENGTH, PASSWORD_MAX_LENGTH, {
+    message: `Use at least ${PASSWORD_MIN_LENGTH} characters for your password.`
+  })
   @Matches(/[A-Za-z]/, { message: 'Include at least one letter in your password.' })
   @Matches(/\d/, { message: 'Include at least one number in your password.' })
   password!: string;

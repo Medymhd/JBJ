@@ -1,10 +1,30 @@
 import { ValidationPipe } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { NestExpressApplication } from '@nestjs/platform-express';
-import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
+import { DocumentBuilder, OpenAPIObject, SwaggerModule } from '@nestjs/swagger';
 import cookieParser from 'cookie-parser';
 import helmet from 'helmet';
 import { SESSION_COOKIE } from './auth/session.util';
+
+/**
+ * The single OpenAPI contract for web, Android and the committed client types.
+ * The export script reuses this so the served document and the generated
+ * client can never drift apart.
+ */
+export function buildOpenApiDocument(app: NestExpressApplication): OpenAPIObject {
+  return SwaggerModule.createDocument(
+    app,
+    new DocumentBuilder()
+      .setTitle('JBJ API')
+      .setDescription(
+        'The JBJ platform API: invite-only identity, members, community, events and the giving ledger. One contract for web and Android.'
+      )
+      .setVersion('0.1.0')
+      .addCookieAuth(SESSION_COOKIE, { type: 'apiKey', in: 'cookie' }, 'cookie')
+      .addBearerAuth({ type: 'http', scheme: 'bearer' }, 'bearer')
+      .build()
+  );
+}
 
 /**
  * Shared between main.ts and the e2e tests so both boot the exact same stack:
@@ -40,18 +60,7 @@ export function configureApp(app: NestExpressApplication) {
   );
 
   if (config.getOrThrow<boolean>('SWAGGER_ENABLED')) {
-    const document = SwaggerModule.createDocument(
-      app,
-      new DocumentBuilder()
-        .setTitle('JBJ API')
-        .setDescription(
-          'The JBJ platform API: invite-only identity, members, community, events and the giving ledger. One contract for web and Android.'
-        )
-        .setVersion('0.1.0')
-        .addCookieAuth(SESSION_COOKIE, { type: 'apiKey', in: 'cookie' }, 'cookie')
-        .addBearerAuth({ type: 'http', scheme: 'bearer' }, 'bearer')
-        .build()
-    );
+    const document = buildOpenApiDocument(app);
 
     SwaggerModule.setup('api/docs', app, document, {
       customSiteTitle: 'JBJ API reference',

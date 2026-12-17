@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { MoreHorizontal, PenLine, Phone, Plus, Search, Send } from 'lucide-react';
 import { Avatar, IconButton, cn } from '../components/ui';
-import { currentMember, threads, type Thread } from '../data/mock';
+import { threads, type Thread } from '../data/mock';
+import { useAuth } from '../lib/auth';
 
 interface ChatMessage {
   from: string;
@@ -14,6 +15,7 @@ interface ChatMessage {
 }
 
 export default function Messages() {
+  const { user } = useAuth();
   const [activeId, setActiveId] = useState(threads[0].id);
   const [draft, setDraft] = useState('');
   const [extra, setExtra] = useState<Record<string, ChatMessage[]>>({});
@@ -149,7 +151,7 @@ export default function Messages() {
         </section>
       </div>
       <p className="mt-2 text-center text-[11px] text-jbj-muted">
-        You are signed in as {currentMember.name}. Demo messages stay in this browser session.
+        You are signed in as {user?.fullName ?? 'a member'}. Demo messages stay in this browser session.
       </p>
     </div>
   );

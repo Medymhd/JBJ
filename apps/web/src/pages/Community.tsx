@@ -1,9 +1,11 @@
 import { useState } from 'react';
 import { ArrowRight, Bookmark, Camera, Heart, Lock, MessageCircle, Sparkles } from 'lucide-react';
 import { Avatar, Button, Card, CardHead, Chip, PageHead, Pill, cn } from '../components/ui';
-import { currentMember, initialPosts, type Post } from '../data/mock';
+import { initialPosts, type Post } from '../data/mock';
+import { useAuth } from '../lib/auth';
 
 function PostCard({ post }: { post: Post }) {
+  const { user } = useAuth();
   const [liked, setLiked] = useState(false);
   const [saved, setSaved] = useState(false);
   const likes = post.likes + (liked ? 1 : 0);
@@ -48,7 +50,7 @@ function PostCard({ post }: { post: Post }) {
         </button>
       </div>
       <div className="flex items-center gap-2 px-3.5 pb-3">
-        <Avatar initials={currentMember.initials} tone="bg-jbj-gold text-[#3a2613]" size="xs" />
+        <Avatar initials={user?.initials ?? 'M'} tone="bg-jbj-gold text-[#3a2613]" size="xs" />
         <div className="flex-1 rounded-full border border-jbj-charcoal/10 bg-jbj-soft px-3 py-1.5 text-[12px] text-jbj-muted">Add a comment…</div>
         <Avatar initials="SB" tone="bg-jbj-gold text-[#3a2613]" size="xs" />
         <Avatar initials="MB" tone="bg-jbj-terracotta text-white" size="xs" className="-ml-1" />
@@ -58,6 +60,7 @@ function PostCard({ post }: { post: Post }) {
 }
 
 export default function Community() {
+  const { user } = useAuth();
   const [tab, setTab] = useState<'Feed' | 'Notices' | 'Polls'>('Feed');
   const [posts, setPosts] = useState<Post[]>(initialPosts);
   const [draft, setDraft] = useState('');
@@ -69,9 +72,9 @@ export default function Community() {
     setPosts([
       {
         id: `post-${Date.now()}`,
-        author: currentMember.name,
-        initials: currentMember.initials,
-        meta: `${currentMember.branch} · now`,
+        author: user?.fullName ?? 'Member',
+        initials: user?.initials ?? 'M',
+        meta: `${user?.branch?.name ?? 'JBJ'} · now`,
         tone: 'bg-jbj-gold text-[#3a2613]',
         kind: 'Member post',
         body: text,
@@ -108,7 +111,7 @@ export default function Community() {
             <>
               <Card className="p-3">
                 <div className="flex items-center gap-2.5">
-                  <Avatar initials={currentMember.initials} tone="bg-jbj-gold text-[#3a2613]" size="sm" />
+                  <Avatar initials={user?.initials ?? 'M'} tone="bg-jbj-gold text-[#3a2613]" size="sm" />
                   <input
                     value={draft}
                     onChange={(e) => setDraft(e.target.value)}

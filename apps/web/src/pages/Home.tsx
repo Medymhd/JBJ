@@ -2,6 +2,8 @@ import { Link } from 'react-router-dom';
 import { ArrowRight, CalendarDays, Folder, Heart, Sparkles, Users } from 'lucide-react';
 import { Avatar, Button, Card, CardHead, Eyebrow, Pill, Progress, cn } from '../components/ui';
 import { gbp, prayerTimes, projects } from '../data/mock';
+import { useAuth } from '../lib/auth';
+import { firstName } from '../lib/format';
 import { useCountUp } from '../lib/motion';
 
 const stats = [
@@ -23,6 +25,7 @@ function Stat({ icon: Icon, label, to, format, sub }: (typeof stats)[number]) {
 }
 
 export default function Home() {
+  const { user } = useAuth();
   const spotlight = projects[1];
   const pctTarget = Math.round((spotlight.raised / spotlight.target) * 100);
   const pct = useCountUp(pctTarget, { duration: 900, delay: 240 });
@@ -40,7 +43,7 @@ export default function Home() {
           }}
         >
           <div className="relative">
-            <Eyebrow className="text-jbj-sand">Assalamu Alaikum, Fatima</Eyebrow>
+            <Eyebrow className="text-jbj-sand">Assalamu Alaikum{user ? `, ${firstName(user.fullName)}` : ''}</Eyebrow>
             <h2 className="max-w-[360px] font-display text-[42px] leading-[0.94] font-semibold sm:text-[46px]">
               One family.
               <br />

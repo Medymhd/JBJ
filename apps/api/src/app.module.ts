@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import { Module } from '@nestjs/common';
-import { ConfigModule } from '@nestjs/config';
+import { ConfigModule, ConfigService } from '@nestjs/config';
 import { APP_GUARD } from '@nestjs/core';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { AdminModule } from './admin/admin.module';
@@ -9,6 +9,8 @@ import { AuthModule } from './auth/auth.module';
 import { RolesGuard } from './auth/roles.guard';
 import { SessionGuard } from './auth/session.guard';
 import { OriginGuard } from './common/guards/origin.guard';
+import { RedisThrottlerStorage } from './common/throttler/redis-throttler.storage';
+import { ThrottlerStorageModule } from './common/throttler/throttler-storage.module';
 import { validateEnv } from './config/env';
 import { HealthModule } from './health/health.module';
 import { JobsModule } from './jobs/jobs.module';
@@ -24,7 +26,15 @@ import { SmsModule } from './sms/sms.module';
       // Both src/config and dist resolve `..` to apps/api.
       envFilePath: [join(__dirname, '..', '.env.local'), join(__dirname, '..', '.env')]
     }),
-    ThrottlerModule.forRoot([{ name: 'default', ttl: 60_000, limit: 120 }]),
+    ThrottlerStorageModule,
+    ThrottlerModule.forRootAsync({
+      inject: [ConfigService, RedisThrottlerStorage],
+      useFactory: (config: ConfigService, redisStorage: RedisThrottlerStorage) => ({
+        throttlers: [{ name: 'default', ttl: 60_000, limit: 120 }],
+        // Single node: in-process counters. Multi-node: set THROTTLE_STORAGE=redis.
+        ...(config.get<string>('THROTTLE_STORAGE') === 'redis' ? { storage: redisStorage } : {})
+      })
+    }),
     PrismaModule,
     AuditModule,
     SmsModule,

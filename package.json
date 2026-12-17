@@ -7,14 +7,17 @@
     "node": ">=22.12.0"
   },
   "scripts": {
-    "dev:web": "corepack pnpm --filter @jbj/web dev",
-    "build:web": "corepack pnpm --filter @jbj/web build",
+    "dev:web": "turbo run dev --filter=@jbj/web",
+    "build:web": "turbo run build --filter=@jbj/web",
     "preview:web": "corepack pnpm --filter @jbj/web preview",
-    "typecheck:web": "corepack pnpm --filter @jbj/web typecheck",
-    "dev:api": "corepack pnpm --filter @jbj/api dev",
-    "build:api": "corepack pnpm --filter @jbj/api build",
+    "typecheck:web": "turbo run typecheck --filter=@jbj/web",
+    "dev:api": "turbo run dev --filter=@jbj/api",
+    "build:api": "turbo run build --filter=@jbj/api",
     "start:api": "corepack pnpm --filter @jbj/api start",
-    "typecheck:api": "corepack pnpm --filter @jbj/api typecheck",
+    "typecheck:api": "turbo run typecheck --filter=@jbj/api",
+    "generate:api": "corepack pnpm exec turbo run build --filter=@jbj/api && corepack pnpm --filter @jbj/api openapi:export && corepack pnpm --filter @jbj/shared generate:types && corepack pnpm exec turbo run build --filter=@jbj/shared",
+    "build": "turbo run build",
+    "typecheck": "turbo run typecheck",
     "db:generate": "corepack pnpm --filter @jbj/api prisma:generate",
     "db:migrate": "corepack pnpm --filter @jbj/api prisma:migrate",
     "db:dev": "corepack pnpm --filter @jbj/api prisma:dev",
@@ -22,7 +25,19 @@
     "test:api": "corepack pnpm --filter @jbj/api test:e2e"
   },
   "pnpm": {
-    "onlyBuiltDependencies": ["esbuild", "prisma", "@prisma/client", "@prisma/engines", "@node-rs/argon2"],
-    "ignoredBuiltDependencies": ["@scarf/scarf", "msgpackr-extract"]
+    "onlyBuiltDependencies": [
+      "esbuild",
+      "prisma",
+      "@prisma/client",
+      "@prisma/engines",
+      "@node-rs/argon2"
+    ],
+    "ignoredBuiltDependencies": [
+      "@scarf/scarf",
+      "msgpackr-extract"
+    ]
+  },
+  "devDependencies": {
+    "turbo": "^2.11.17"
   }
 }

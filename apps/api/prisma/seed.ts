@@ -1,6 +1,6 @@
 import { PrismaClient, Role, UserStatus } from '@prisma/client';
+import { PHONE_PATTERN, normalizePhone, passwordProblem } from '@jbj/shared';
 import { hashPassword } from '../src/auth/password';
-import { normalizePhone } from '../src/common/phone';
 
 const prisma = new PrismaClient();
 
@@ -32,11 +32,12 @@ async function main() {
   }
 
   const phone = normalizePhone(rawPhone);
-  if (!/^\+[1-9]\d{7,14}$/.test(phone)) {
+  if (!PHONE_PATTERN.test(phone)) {
     throw new Error('SEED_ADMIN_PHONE must be a valid phone number, for example +254712345678.');
   }
-  if (password.length < 10 || !/[A-Za-z]/.test(password) || !/\d/.test(password)) {
-    throw new Error('SEED_ADMIN_PASSWORD must be at least 10 characters and include a letter and a number.');
+  const weakPassword = passwordProblem(password);
+  if (weakPassword) {
+    throw new Error(`SEED_ADMIN_PASSWORD: ${weakPassword}`);
   }
 
   const fullName = process.env.SEED_ADMIN_NAME?.trim() || 'JBJ Super Admin';
