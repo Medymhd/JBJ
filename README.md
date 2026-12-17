@@ -191,13 +191,14 @@ Motion belongs to the interface, never to the background. The direction is restr
 - **Press feedback.** Every button and link dips to 0.985 on press and eases back on release.
 - **Page rise.** Content rises 6px over 320ms on every route change — the animation is keyed by pathname, so navigating replays it while the sidebar stays still.
 - **Navigation.** The active sidebar item carries a thin gold rail; the active bottom tab grows a gold underline and lifts its icon a pixel.
-- **Sheets.** The Give review dialog rises 14px and settles from 0.975 scale with a slight overshoot. Step content fades across on review → confirm, and the calendar's selected-day panel fades when the date changes.
+- **Sheets.** The Give review dialog rises 14px and settles from 0.975 scale with a slight overshoot. Step content slides in the direction of travel — forward from the right on Review → Confirmed, back out downward on Done or Back — and the calendar's selected-day panel fades when the date changes.
+- **Calendar.** Previous and next month move the grid with a directional slide and fade, and the month header updates with it. Hijri dates are computed from the tabular Islamic calendar anchored so 12 December 2026 = 2 Rajab 1448 AH, so the whole year can be browsed without a lookup table.
 - **Count-up (animation 1).** The three home figures and the project spotlight percentage count up from zero over 820ms on mount, ease-out, with the progress bar filling alongside.
 - **Gift seal (animation 2).** On a confirmed gift the emerald ring draws itself, the tick follows 250ms behind, and a soft echo ring fades outward.
 - **Emblem draw (animation 3).** On the first load of a session the JBJ emblem draws its four strokes in sequence, once. Hidden copies (sidebar on mobile, topbar on desktop) do not spend the draw.
 - **Reduced motion.** `prefers-reduced-motion: reduce` collapses every animation and transition to an instant state change; the count-up skips straight to its final figures.
 
-All of the above ships in the current web app. Still on the list for the next motion pass: direction-aware slide transitions between Give steps and a month crossfade on the calendar.
+All of the above ships in the current web app.
 
 ### 3D
 
@@ -422,7 +423,7 @@ The build moves in phases, each one shippable and reviewable on its own.
 |---|---|---|
 | **1. Shell and design system** | Tokens, fonts, emblem, sidebar/top bar, bottom nav, shared primitives, responsive shell | Done |
 | **2. Every screen, mock data** | All eleven screens clickable in the browser with realistic local state | Done |
-| **3. Motion and interaction polish** | Motion tokens, press feedback, page rise, nav indicators, sheet spring, count-up, gift seal, emblem draw. Still open: direction-aware Give steps, calendar month crossfade | Nearly done |
+| **3. Motion and interaction polish** | Motion tokens, press feedback, page rise, nav indicators, sheet spring, count-up, gift seal, emblem draw, direction-aware Give steps, calendar month transitions | Done |
 | **4. API, database and media** | Prisma schema, NestJS modules, invite-only auth with OTP and RBAC, audit trail, Sharp media pipeline, manual Give reconciliation | Next |
 | **5. Payments and launch** | Daraja and Pesapal channels, receipts, backups, monitoring, user acceptance testing with real members | Planned |
 | **6. Android** | Expo app sharing `packages/shared`, push notifications, deep links, offline tolerance | Planned |

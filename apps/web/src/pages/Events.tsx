@@ -3,42 +3,117 @@ import { CalendarPlus, ChevronLeft, ChevronRight, Download, Pin, Plus } from 'lu
 import { Button, Card, CardHead, PageHead, Pill, cn } from '../components/ui';
 import { events } from '../data/mock';
 
-interface CalDay {
-  greg: number;
-  hijri: number;
-  muted?: boolean;
-  hasEvent?: boolean;
+const GREG_MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const HIJRI_MONTHS = ['Muharram', 'Safar', "Rabi' al-Awwal", "Rabi' al-Thani", 'Jumada al-Ula', 'Jumada al-Akhirah', 'Rajab', "Sha'ban", 'Ramadan', 'Shawwal', "Dhu al-Qa'dah", 'Dhu al-Hijjah'];
+const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+// Tabular Islamic calendar, anchored so 12 Dec 2026 = 2 Rajab 1448 AH.
+function gregorianToJD(year: number, month: number, day: number) {
+  let y = year;
+  let m = month;
+  if (m <= 2) {
+    y -= 1;
+    m += 12;
+  }
+  const a = Math.floor(y / 100);
+  const b = 2 - a + Math.floor(a / 4);
+  return Math.floor(365.25 * (y + 4716)) + Math.floor(30.6001 * (m + 1)) + day + b - 1524.5;
 }
 
-// Anchored to the handbook's conversion: 12 Dec 2026 = 2 Rajab 1448 AH,
-// so 1 Rajab falls on 11 Dec and December's first days sit in Jumada al-Akhirah.
-const days: CalDay[] = [
-  { greg: 30, hijri: 19, muted: true },
-  ...Array.from({ length: 31 }, (_, i) => {
-    const greg = i + 1;
-    return {
-      greg,
-      hijri: greg >= 11 ? greg - 10 : greg + 19,
-      hasEvent: [5, 12, 19].includes(greg)
-    };
-  }),
-  { greg: 1, hijri: 22, muted: true },
-  { greg: 2, hijri: 23, muted: true },
-  { greg: 3, hijri: 24, muted: true }
-];
+function hijriToJD(year: number, month: number, day: number) {
+  return day + Math.ceil(29.5 * (month - 1)) + (year - 1) * 354 + Math.floor((3 + 11 * year) / 30) + 1948439.5 - 1;
+}
 
-// 1 December 2026 is a Tuesday, so this walks the week without a date library.
-const WEEKDAYS = ['Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday', 'Monday'];
-const weekdayOf = (greg: number) => WEEKDAYS[(greg - 1) % 7];
+function toHijri(date: Date) {
+  const jd = Math.floor(gregorianToJD(date.getFullYear(), date.getMonth() + 1, date.getDate())) + 0.5;
+  const year = Math.floor((30 * (jd - 1948439.5) + 10646) / 10631);
+  const month = Math.min(12, Math.ceil((jd - (29 + hijriToJD(year, 1, 1))) / 29.5) + 1);
+  const day = jd - hijriToJD(year, month, 1) + 1;
+  return { year, month, day };
+}
+
+const keyOf = (d: Date) => `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+
+// Mock calendar anchors for December 2026. Events are only seeded in this month.
+const TODAY_KEY = '2026-11-12';
+const GATHERING_KEY = '2026-11-20';
+const EVENT_KEYS = new Set(['2026-11-5', TODAY_KEY, '2026-11-19']);
+
+interface CalCell {
+  key: string;
+  date: Date;
+  greg: number;
+  hijri: number;
+  hijriMonth: string;
+  hijriYear: number;
+  muted: boolean;
+  hasEvent: boolean;
+  isToday: boolean;
+}
+
+function buildMonth(year: number, month: number) {
+  const first = new Date(year, month, 1);
+  const offset = (first.getDay() + 6) % 7; // Monday-first
+  const daysInMonth = new Date(year, month + 1, 0).getDate();
+  const rows = Math.ceil((offset + daysInMonth) / 7);
+  const cells: CalCell[] = [];
+
+  for (let i = 0; i < rows * 7; i++) {
+    const date = new Date(year, month, i - offset + 1);
+    const key = keyOf(date);
+    const h = toHijri(date);
+    cells.push({
+      key,
+      date,
+      greg: date.getDate(),
+      hijri: h.day,
+      hijriMonth: HIJRI_MONTHS[h.month - 1],
+      hijriYear: h.year,
+      muted: date.getMonth() !== month,
+      hasEvent: EVENT_KEYS.has(key),
+      isToday: key === TODAY_KEY
+    });
+  }
+
+  const mid = toHijri(new Date(year, month, 15));
+  return {
+    cells,
+    rows,
+    hijriName: HIJRI_MONTHS[mid.month - 1],
+    hijriYear: mid.year
+  };
+}
 
 export default function Events() {
-  const [selected, setSelected] = useState(20);
+  const [view, setView] = useState({ year: 2026, month: 11 });
+  const [dir, setDir] = useState<'forward' | 'back'>('forward');
+  const [selected, setSelected] = useState<string | null>(GATHERING_KEY);
   const [rsvps, setRsvps] = useState<Record<string, 'attending' | 'maybe' | 'unable'>>({
     'evt-gathering': 'attending'
   });
 
   const shown = useMemo(() => events.slice(1), []);
-  const selectedDay = days.find((d) => !d.muted && d.greg === selected);
+  const month = useMemo(() => buildMonth(view.year, view.month), [view]);
+  const selectedCell = selected ? month.cells.find((c) => c.key === selected && !c.muted) : undefined;
+
+  const shiftMonth = (delta: number) => {
+    setDir(delta > 0 ? 'forward' : 'back');
+    setSelected(null);
+    setView((v) => {
+      const d = new Date(v.year, v.month + delta, 1);
+      return { year: d.getFullYear(), month: d.getMonth() };
+    });
+  };
+
+  const detailCopy = !selectedCell
+    ? 'Select a day to see what is on.'
+    : selectedCell.key === GATHERING_KEY
+      ? 'Year-end family gathering · 18:30, Mombasa Family Hall'
+      : selectedCell.hasEvent
+        ? 'A family date is marked here — the committee will post details.'
+        : 'No family events on this date.';
+
+  const viewKey = `${view.year}-${view.month}`;
 
   return (
     <div>
@@ -59,14 +134,28 @@ export default function Events() {
         <Card className="flex flex-col p-4">
           <div className="mb-4 flex items-end justify-between">
             <div>
-              <div className="text-[10.5px] font-extrabold tracking-[0.16em] text-jbj-bronze uppercase">December 2026</div>
-              <div className="mt-1 font-display text-[26px] leading-none font-semibold">
-                Rajab 1448 <span className="text-[15px] font-medium tracking-[0.08em] text-jbj-muted">AH</span>
+              <div key={`${viewKey}-g`} className="animate-fade-in text-[10.5px] font-extrabold tracking-[0.16em] text-jbj-bronze uppercase">
+                {GREG_MONTHS[view.month]} {view.year}
+              </div>
+              <div key={`${viewKey}-h`} className="animate-fade-in mt-1 font-display text-[26px] leading-none font-semibold">
+                {month.hijriName} {month.hijriYear} <span className="text-[15px] font-medium tracking-[0.08em] text-jbj-muted">AH</span>
               </div>
             </div>
             <div className="flex gap-1.5">
-              <button aria-label="Previous month" className="grid h-8 w-8 cursor-pointer place-items-center rounded-full border border-jbj-charcoal/10 bg-jbj-surface text-jbj-emerald transition hover:bg-jbj-soft"><ChevronLeft className="h-3.5 w-3.5" /></button>
-              <button aria-label="Next month" className="grid h-8 w-8 cursor-pointer place-items-center rounded-full border border-jbj-charcoal/10 bg-jbj-surface text-jbj-emerald transition hover:bg-jbj-soft"><ChevronRight className="h-3.5 w-3.5" /></button>
+              <button
+                aria-label="Previous month"
+                onClick={() => shiftMonth(-1)}
+                className="grid h-8 w-8 cursor-pointer place-items-center rounded-full border border-jbj-charcoal/10 bg-jbj-surface text-jbj-emerald transition hover:bg-jbj-soft"
+              >
+                <ChevronLeft className="h-3.5 w-3.5" />
+              </button>
+              <button
+                aria-label="Next month"
+                onClick={() => shiftMonth(1)}
+                className="grid h-8 w-8 cursor-pointer place-items-center rounded-full border border-jbj-charcoal/10 bg-jbj-surface text-jbj-emerald transition hover:bg-jbj-soft"
+              >
+                <ChevronRight className="h-3.5 w-3.5" />
+              </button>
             </div>
           </div>
           <div className="grid grid-cols-7">
@@ -82,19 +171,25 @@ export default function Events() {
               </div>
             ))}
           </div>
-          <div className="grid flex-1 grid-cols-7 grid-rows-5 gap-y-1">
-            {days.map((d, i) => {
-              const isToday = !d.muted && d.greg === 12;
-              const isSelected = !d.muted && d.greg === selected;
-              const isFriday = i % 7 === 4;
+          <div
+            key={viewKey}
+            className={cn(
+              'grid flex-1 grid-cols-7 gap-y-1',
+              dir === 'forward' ? 'animate-step-forward' : 'animate-step-back'
+            )}
+            style={{ gridTemplateRows: `repeat(${month.rows}, minmax(0, 1fr))` }}
+          >
+            {month.cells.map((d) => {
+              const isSelected = selected === d.key;
+              const isFriday = d.date.getDay() === 5;
               return (
                 <button
-                  key={i}
+                  key={d.key}
                   disabled={d.muted}
-                  onClick={() => setSelected(d.greg)}
+                  onClick={() => setSelected(d.key)}
                   aria-pressed={isSelected}
-                  aria-current={isToday ? 'date' : undefined}
-                  aria-label={`December ${d.greg}, Rajab ${d.hijri}`}
+                  aria-current={d.isToday ? 'date' : undefined}
+                  aria-label={`${GREG_MONTHS[view.month]} ${d.greg}, ${d.hijriMonth} ${d.hijri}`}
                   className={cn(
                     'relative mx-auto flex h-full max-h-[62px] min-h-[46px] w-full max-w-[54px] flex-col items-center justify-center self-center rounded-[11px] text-[10px] leading-none transition',
                     isSelected
@@ -107,34 +202,36 @@ export default function Events() {
                   <b
                     className={cn(
                       'text-[13px] font-bold tabular-nums',
-                      isSelected ? 'text-jbj-ivory' : isToday ? 'text-jbj-emerald' : 'text-jbj-charcoal'
+                      isSelected ? 'text-jbj-ivory' : d.isToday ? 'text-jbj-emerald' : 'text-jbj-charcoal'
                     )}
                   >
                     {d.greg}
                   </b>
                   <span className={cn('mt-1.5 tabular-nums', isSelected ? 'text-jbj-ivory/55' : 'text-jbj-muted/75')}>{d.hijri}</span>
-                  {isToday && !isSelected ? <span className="mt-1 h-[3px] w-[3px] rounded-full bg-jbj-gold" /> : null}
-                  {d.hasEvent && !isSelected && !isToday ? <span className="mt-1 h-[3px] w-[3px] rounded-full bg-jbj-gold/80" /> : null}
+                  {d.isToday && !isSelected ? <span className="mt-1 h-[3px] w-[3px] rounded-full bg-jbj-gold" /> : null}
+                  {d.hasEvent && !isSelected && !d.isToday ? <span className="mt-1 h-[3px] w-[3px] rounded-full bg-jbj-gold/80" /> : null}
                 </button>
               );
             })}
           </div>
           <div className="mt-3 flex flex-wrap items-end justify-between gap-3 border-t border-jbj-charcoal/10 pt-3.5">
-            <div key={selected} className="animate-fade-in min-w-0">
+            <div key={selected ?? 'none'} className="animate-fade-in min-w-0">
               <div className="text-[10.5px] font-extrabold tracking-[0.16em] text-jbj-bronze uppercase">Selected day</div>
-              <div className="mt-1 flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
-                <span className="font-display text-[21px] leading-none font-semibold">
-                  {weekdayOf(selected)} {selected} December
-                </span>
-                <span className="text-[11.5px] text-jbj-muted">{selectedDay?.hijri} Rajab 1448</span>
-              </div>
-              <p className="mt-1.5 text-[12px] text-jbj-muted">
-                {selected === 20
-                  ? 'Year-end family gathering · 18:30, Mombasa Family Hall'
-                  : selectedDay?.hasEvent
-                    ? 'A family date is marked here — the committee will post details.'
-                    : 'No family events on this date.'}
-              </p>
+              {selectedCell ? (
+                <>
+                  <div className="mt-1 flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+                    <span className="font-display text-[21px] leading-none font-semibold">
+                      {WEEKDAYS[selectedCell.date.getDay()]} {selectedCell.greg} {GREG_MONTHS[view.month]}
+                    </span>
+                    <span className="text-[11.5px] text-jbj-muted">
+                      {selectedCell.hijri} {selectedCell.hijriMonth} {selectedCell.hijriYear} AH
+                    </span>
+                  </div>
+                  <p className="mt-1.5 text-[12px] text-jbj-muted">{detailCopy}</p>
+                </>
+              ) : (
+                <p className="mt-1.5 text-[12px] text-jbj-muted">{detailCopy}</p>
+              )}
             </div>
             <Button variant="ghost" size="sm" className="shrink-0">
               <CalendarPlus className="h-3 w-3" strokeWidth={1.7} /> Add to my calendar

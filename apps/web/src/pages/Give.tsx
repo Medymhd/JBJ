@@ -81,6 +81,8 @@ export default function Give() {
   const [frequency, setFrequency] = useState('One-off gift');
   const [method, setMethod] = useState<'M-Pesa' | 'Card' | 'Bank'>('M-Pesa');
   const [step, setStep] = useState<0 | 1 | 2>(0);
+  const [dir, setDir] = useState<'forward' | 'back'>('forward');
+  const [closing, setClosing] = useState(false);
   const [reference, setReference] = useState('');
 
   const calc = useMemo(() => {
@@ -111,8 +113,25 @@ export default function Give() {
 
   const openReview = () => {
     if (!canReview) return;
+    setDir('forward');
+    setClosing(false);
     setStep(1);
     setReference(`JBJ-${fund.toUpperCase()}-${Math.floor(100000 + Math.random() * 900000)}`);
+  };
+
+  const goBack = () => {
+    if (closing) return;
+    setDir('back');
+    setClosing(true);
+    window.setTimeout(() => {
+      setClosing(false);
+      setStep(0);
+    }, 180);
+  };
+
+  const confirm = () => {
+    setDir('forward');
+    setStep(2);
   };
 
   return (
@@ -348,8 +367,8 @@ export default function Give() {
       </div>
 
       {step > 0 ? (
-        <div className="fixed inset-0 z-50 grid place-items-center bg-jbj-deep/45 p-4 backdrop-blur-[2px]" role="dialog" aria-modal="true" aria-label="Review contribution">
-          <div className="animate-sheet-up w-full max-w-[420px] rounded-[20px] border border-jbj-charcoal/12 bg-jbj-surface p-5 shadow-[0_24px_60px_rgba(15,57,45,0.25)]">
+        <div className={cn('fixed inset-0 z-50 grid place-items-center bg-jbj-deep/45 p-4 backdrop-blur-[2px]', closing && 'animate-fade-out')} role="dialog" aria-modal="true" aria-label="Review contribution">
+          <div className={cn('animate-sheet-up w-full max-w-[420px] rounded-[20px] border border-jbj-charcoal/12 bg-jbj-surface p-5 shadow-[0_24px_60px_rgba(15,57,45,0.25)]', closing && 'animate-sheet-down')}>
             <div className="flex items-start justify-between">
               <div>
                 <Eyebrow>{step === 1 ? 'Review' : 'Confirmed'}</Eyebrow>
@@ -357,12 +376,12 @@ export default function Give() {
                   {step === 1 ? 'Review contribution' : 'JazakumAllahu Khairan'}
                 </h2>
               </div>
-              <button onClick={() => setStep(0)} aria-label="Close" className="grid h-8 w-8 cursor-pointer place-items-center rounded-full border border-jbj-charcoal/12 bg-jbj-soft text-jbj-muted hover:text-jbj-charcoal">
+              <button onClick={goBack} aria-label="Close" className="grid h-8 w-8 cursor-pointer place-items-center rounded-full border border-jbj-charcoal/12 bg-jbj-soft text-jbj-muted hover:text-jbj-charcoal">
                 <X className="h-3.5 w-3.5" strokeWidth={1.7} />
               </button>
             </div>
 
-            <div key={step} className="animate-fade-in">
+            <div key={step} className={dir === 'forward' ? 'animate-step-forward' : 'animate-step-back'}>
             {step === 1 ? (
               <>
                 <div className="mt-3 grid gap-2 text-[12.5px]">
@@ -384,8 +403,8 @@ export default function Give() {
                   Demo scaffold — no payment is taken here. In production this step opens the M-Pesa STK push or card checkout and confirms only on the provider webhook.
                 </p>
                 <div className="mt-3 flex gap-2">
-                  <Button variant="secondary" className="flex-1" onClick={() => setStep(0)}>Back</Button>
-                  <Button variant="primary" className="flex-1" onClick={() => setStep(2)}>
+                  <Button variant="secondary" className="flex-1" onClick={goBack}>Back</Button>
+                  <Button variant="primary" className="flex-1" onClick={confirm}>
                     Confirm {gbp(Math.round(numericAmount))}
                   </Button>
                 </div>
@@ -399,7 +418,7 @@ export default function Give() {
                   Your {gbp(Math.round(numericAmount))} {fund} gift to {destination} is recorded.
                   Receipt <b className="text-jbj-charcoal">{reference}</b> will be emailed to you.
                 </p>
-                <Button variant="primary" className="mt-4 w-full" onClick={() => setStep(0)}>
+                <Button variant="primary" className="mt-4 w-full" onClick={goBack}>
                   Done
                 </Button>
               </>
