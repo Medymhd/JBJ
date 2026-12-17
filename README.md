@@ -481,7 +481,7 @@ apps/
 ### Requirements
 
 - **Node.js 22.12 or newer** (NestJS 12 and the OpenAPI package require it)
-- **Corepack** (ships with Node) — pnpm 10.17.1 is pinned in `package.json`, so no global pnpm install is needed. Run `corepack enable pnpm` once so `pnpm` is on your PATH: Turborepo launches each workspace's scripts with it
+- **Corepack** (ships with Node) — pnpm 10.17.1 is pinned in `package.json`, so no global pnpm install is needed. Run `corepack enable pnpm` once so `pnpm` is on your PATH: Turborepo launches each workspace's scripts with it. If `corepack pnpm` fails with `Cannot find matching keyid`, your Node ships an older Corepack that cannot verify current pnpm signatures — run `npm install -g pnpm@10.17.1` and use `pnpm` directly (or move to a current Node release)
 - **PostgreSQL 16** for the API — a local server or the `postgres:16-alpine` Docker image
 - **Redis 7** only when `JOBS_DRIVER=bullmq` or `THROTTLE_STORAGE=redis`; the defaults (inline jobs, in-process rate limits) need no Redis
 
@@ -542,6 +542,7 @@ What ships for this: `public/manifest.webmanifest` (standalone display, theme co
 
 Things worth knowing:
 
+- **Build.** The blueprint installs pnpm with npm (`npm install -g pnpm@10.17.1`) rather than calling Corepack: Node 22.12 and other older releases bundle a Corepack that fails to verify current pnpm signatures (`Cannot find matching keyid`), which stops a Render build before it starts. It pins Node `24.12.0`, builds the workspace packages with plain `pnpm --filter` steps, and runs Prisma's local binary directly in the start command, so neither the build nor the start depends on Corepack.
 - **Origin.** `WEB_ORIGIN` is left unset in the blueprint: on Render the API uses the injected `RENDER_EXTERNAL_URL` (`https://<service>.onrender.com`) for CORS, the origin check and invitation links. When a custom domain is attached, set `WEB_ORIGIN=https://your.domain` (comma-separate any extra origins).
 - **Concept codes.** The blueprint sets `CONCEPT_AUTH_CODES=true`. That is the only reason one-time codes appear on screen with `NODE_ENV=production`; the API logs a warning at boot while it is on. Set it to `false` (or delete it) before any real member data exists — production then hides codes until a real SMS adapter is added.
 - **Free tier.** Render's free web service sleeps after inactivity (the first visit waits while it wakes) and the free PostgreSQL plan is time-limited. For a review window that must feel instant and stay up, use the cheapest paid web and database plans.

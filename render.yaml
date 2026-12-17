@@ -11,7 +11,7 @@
 # Deploy: Render Dashboard -> New -> Blueprint -> pick this repository -> Apply.
 # After the first deploy, seed the first super admin from the Render Shell:
 #   SEED_ADMIN_PHONE=+2547... SEED_ADMIN_PASSWORD='...' SEED_ADMIN_NAME='...' \
-#     corepack pnpm --filter @jbj/api db:seed
+#     pnpm --filter @jbj/api db:seed
 
 services:
   - type: web
@@ -22,22 +22,28 @@ services:
     branch: main
     autoDeploy: true
     healthCheckPath: /api/health
-    # Written out step by step instead of `turbo run` so the build does not
-    # need a pnpm shim on PATH, and devDependencies stay installed for tsc,
-    # tsup, vite and prisma.
+    # pnpm is installed with npm on purpose: the Corepack bundled with older
+    # Node releases fails to verify pnpm's signature ("Cannot find matching
+    # keyid"), and this build should not depend on Corepack's key list.
+    # Every step is spelled out so nothing needs a pnpm shim on PATH, and
+    # devDependencies stay installed for tsc, tsup, vite and prisma.
     buildCommand: >-
-      corepack pnpm install --frozen-lockfile --prod=false &&
-      corepack pnpm --filter @jbj/api prisma:generate &&
-      corepack pnpm --filter @jbj/shared build &&
-      corepack pnpm --filter @jbj/ui build &&
-      corepack pnpm --filter @jbj/web build &&
-      corepack pnpm --filter @jbj/api build
+      npm install -g pnpm@10.17.1 --no-fund --no-audit &&
+      pnpm install --frozen-lockfile --prod=false &&
+      pnpm --filter @jbj/api prisma:generate &&
+      pnpm --filter @jbj/shared build &&
+      pnpm --filter @jbj/ui build &&
+      pnpm --filter @jbj/web build &&
+      pnpm --filter @jbj/api build
     # Migrations are idempotent and run on every boot, so there is no separate
-    # release step to forget.
-    startCommand: corepack pnpm --filter @jbj/api prisma:migrate && node apps/api/dist/main.js
+    # release step to forget. Prisma's local binary is called directly; the
+    # start command does not depend on pnpm or Corepack.
+    startCommand: >-
+      ./apps/api/node_modules/.bin/prisma migrate deploy --schema apps/api/prisma/schema.prisma &&
+      node apps/api/dist/main.js
     envVars:
       - key: NODE_VERSION
-        value: 22.12.0
+        value: 24.12.0
       - key: NODE_ENV
         value: production
       - key: SERVE_WEB
