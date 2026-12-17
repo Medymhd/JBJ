@@ -29,6 +29,38 @@ function parseAmount(v: string) {
   return Number.isFinite(n) && n > 0 ? n : 0;
 }
 
+function GiftSeal() {
+  return (
+    <div className="relative grid h-16 w-16 place-items-center">
+      <span aria-hidden className="animate-seal-ring absolute inset-0 rounded-full border border-jbj-emerald/40" />
+      <svg viewBox="0 0 64 64" fill="none" aria-hidden="true" className="relative h-16 w-16">
+        <circle cx="32" cy="32" r="29.5" stroke="currentColor" strokeWidth="1.4" className="text-jbj-emerald/15" />
+        <circle
+          cx="32"
+          cy="32"
+          r="29.5"
+          stroke="currentColor"
+          strokeWidth="2.4"
+          strokeLinecap="round"
+          strokeDasharray="186"
+          transform="rotate(-90 32 32)"
+          className="animate-ring-draw text-jbj-emerald"
+        />
+        <path
+          d="M20.5 33.5l7.8 7.8 15.6-16.6"
+          stroke="currentColor"
+          strokeWidth="3.2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          strokeDasharray="40"
+          style={{ animationDelay: '250ms' }}
+          className="animate-check-draw text-jbj-emerald"
+        />
+      </svg>
+    </div>
+  );
+}
+
 export default function Give() {
   const [params] = useSearchParams();
   const [fund, setFund] = useState<Fund>('zakat');
@@ -330,6 +362,7 @@ export default function Give() {
               </button>
             </div>
 
+            <div key={step} className="animate-fade-in">
             {step === 1 ? (
               <>
                 <div className="mt-3 grid gap-2 text-[12.5px]">
@@ -360,9 +393,7 @@ export default function Give() {
             ) : (
               <>
                 <div className="mt-4 grid place-items-center">
-                  <span className="grid h-12 w-12 place-items-center rounded-full bg-jbj-emerald text-jbj-ivory">
-                    <Check className="h-5 w-5" strokeWidth={2} />
-                  </span>
+                  <GiftSeal />
                 </div>
                 <p className="mt-3 text-center text-[12.5px] leading-relaxed text-jbj-muted">
                   Your {gbp(Math.round(numericAmount))} {fund} gift to {destination} is recorded.
@@ -373,6 +404,7 @@ export default function Give() {
                 </Button>
               </>
             )}
+            </div>
           </div>
         </div>
       ) : null}

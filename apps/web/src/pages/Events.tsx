@@ -120,7 +120,7 @@ export default function Events() {
             })}
           </div>
           <div className="mt-3 flex flex-wrap items-end justify-between gap-3 border-t border-jbj-charcoal/10 pt-3.5">
-            <div className="min-w-0">
+            <div key={selected} className="animate-fade-in min-w-0">
               <div className="text-[10.5px] font-extrabold tracking-[0.16em] text-jbj-bronze uppercase">Selected day</div>
               <div className="mt-1 flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
                 <span className="font-display text-[21px] leading-none font-semibold">

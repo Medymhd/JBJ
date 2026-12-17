@@ -187,12 +187,17 @@ All fonts are self-hosted as woff2 in `apps/web/public/fonts` — no third-party
 
 Motion belongs to the interface, never to the background. The direction is restrained and quick:
 
-- Durations of **120 / 200 / 320ms**; ease-out on entry, ease-in on exit.
-- Spring physics only where something is physically dragged or dismissed (bottom sheets); never on ordinary cards.
-- Key moves: a sliding active indicator, a 0.985 press scale, a 6px page rise on navigation, direction-aware Give steps, one-time number count-up on the home figures, a calendar crossfade, a success checkmark on a confirmed gift, and a once-per-session emblem draw on first load.
-- `prefers-reduced-motion` is respected everywhere: animation collapses to an instant state change.
+- **Timings** live as tokens in `index.css`: `--dur-quick: 120ms`, `--dur-calm: 200ms`, `--dur-settle: 320ms`, and one settle curve (`cubic-bezier(0.22, 0.68, 0.24, 1)`). Spring physics is used only on the modal sheet; nothing else bounces.
+- **Press feedback.** Every button and link dips to 0.985 on press and eases back on release.
+- **Page rise.** Content rises 6px over 320ms on every route change — the animation is keyed by pathname, so navigating replays it while the sidebar stays still.
+- **Navigation.** The active sidebar item carries a thin gold rail; the active bottom tab grows a gold underline and lifts its icon a pixel.
+- **Sheets.** The Give review dialog rises 14px and settles from 0.975 scale with a slight overshoot. Step content fades across on review → confirm, and the calendar's selected-day panel fades when the date changes.
+- **Count-up (animation 1).** The three home figures and the project spotlight percentage count up from zero over 820ms on mount, ease-out, with the progress bar filling alongside.
+- **Gift seal (animation 2).** On a confirmed gift the emerald ring draws itself, the tick follows 250ms behind, and a soft echo ring fades outward.
+- **Emblem draw (animation 3).** On the first load of a session the JBJ emblem draws its four strokes in sequence, once. Hidden copies (sidebar on mobile, topbar on desktop) do not spend the draw.
+- **Reduced motion.** `prefers-reduced-motion: reduce` collapses every animation and transition to an instant state change; the count-up skips straight to its final figures.
 
-The full motion system is the next design pass; the shell currently ships the base page rise and sheet keyframes only.
+All of the above ships in the current web app. Still on the list for the next motion pass: direction-aware slide transitions between Give steps and a month crossfade on the calendar.
 
 ### 3D
 
@@ -337,6 +342,7 @@ jbj-platform/
 │     ├─ src/
 │     │  ├─ components/     Layout (sidebar, topbar, bottom nav) and shared primitives
 │     │  ├─ data/           Mock domain data used until the API exists
+│     │  ├─ lib/            Motion helpers (count-up hook, reduced-motion check)
 │     │  ├─ pages/          One component per route
 │     │  ├─ App.tsx         Route table
 │     │  ├─ main.tsx        Entry point
@@ -416,8 +422,8 @@ The build moves in phases, each one shippable and reviewable on its own.
 |---|---|---|
 | **1. Shell and design system** | Tokens, fonts, emblem, sidebar/top bar, bottom nav, shared primitives, responsive shell | Done |
 | **2. Every screen, mock data** | All eleven screens clickable in the browser with realistic local state | Done |
-| **3. Motion and interaction polish** | The full motion system: nav indicator, press feedback, page rise, Give steps, sheet spring, count-up, checkmark, emblem draw | Next |
-| **4. API, database and media** | Prisma schema, NestJS modules, invite-only auth with OTP and RBAC, audit trail, Sharp media pipeline, manual Give reconciliation | Planned |
+| **3. Motion and interaction polish** | Motion tokens, press feedback, page rise, nav indicators, sheet spring, count-up, gift seal, emblem draw. Still open: direction-aware Give steps, calendar month crossfade | Nearly done |
+| **4. API, database and media** | Prisma schema, NestJS modules, invite-only auth with OTP and RBAC, audit trail, Sharp media pipeline, manual Give reconciliation | Next |
 | **5. Payments and launch** | Daraja and Pesapal channels, receipts, backups, monitoring, user acceptance testing with real members | Planned |
 | **6. Android** | Expo app sharing `packages/shared`, push notifications, deep links, offline tolerance | Planned |
 

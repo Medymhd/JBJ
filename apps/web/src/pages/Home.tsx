@@ -2,10 +2,30 @@ import { Link } from 'react-router-dom';
 import { ArrowRight, CalendarDays, Folder, Heart, Sparkles, Users } from 'lucide-react';
 import { Avatar, Button, Card, CardHead, Eyebrow, Pill, Progress, cn } from '../components/ui';
 import { gbp, prayerTimes, projects } from '../data/mock';
+import { useCountUp } from '../lib/motion';
+
+const stats = [
+  { icon: Heart, label: 'Given together', to: 21620, format: (n: number) => `£${Math.round(n).toLocaleString('en-GB')}`, sub: 'of £25,000 family goal · 86%' },
+  { icon: Folder, label: 'Active projects', to: 3, format: (n: number) => String(Math.round(n)), sub: 'Clean water, education, community centre' },
+  { icon: Users, label: 'Family members', to: 128, format: (n: number) => String(Math.round(n)), sub: '8 branches · 4 countries' }
+];
+
+function Stat({ icon: Icon, label, to, format, sub }: (typeof stats)[number]) {
+  const n = useCountUp(to);
+  return (
+    <div className="rounded-2xl border border-jbj-charcoal/12 bg-jbj-surface p-3.5 shadow-card">
+      <Icon className="float-right h-[17px] w-[17px] text-jbj-emerald opacity-60" strokeWidth={1.7} />
+      <div className="text-[10.5px] font-extrabold tracking-[0.14em] text-jbj-bronze uppercase">{label}</div>
+      <div className="mt-1 font-display text-[28px] leading-none font-semibold tabular-nums">{format(n)}</div>
+      <div className="mt-1 text-[11.5px] text-jbj-muted">{sub}</div>
+    </div>
+  );
+}
 
 export default function Home() {
   const spotlight = projects[1];
-  const pct = Math.round((spotlight.raised / spotlight.target) * 100);
+  const pctTarget = Math.round((spotlight.raised / spotlight.target) * 100);
+  const pct = useCountUp(pctTarget, { duration: 900, delay: 240 });
 
   return (
     <div className="grid gap-3.5">
@@ -102,21 +122,9 @@ export default function Home() {
       </div>
 
       <div className="grid gap-3 sm:grid-cols-3">
-        {[
-          { icon: Heart, label: 'Given together', value: '£21,620', sub: 'of £25,000 family goal · 86%' },
-          { icon: Folder, label: 'Active projects', value: '3', sub: 'Clean water, education, community centre' },
-          { icon: Users, label: 'Family members', value: '128', sub: '8 branches · 4 countries' }
-        ].map((s) => {
-          const Icon = s.icon;
-          return (
-            <div key={s.label} className="rounded-2xl border border-jbj-charcoal/12 bg-jbj-surface p-3.5 shadow-card">
-              <Icon className="float-right h-[17px] w-[17px] text-jbj-emerald opacity-60" strokeWidth={1.7} />
-              <div className="text-[10.5px] font-extrabold tracking-[0.14em] text-jbj-bronze uppercase">{s.label}</div>
-              <div className="mt-1 font-display text-[28px] leading-none font-semibold">{s.value}</div>
-              <div className="mt-1 text-[11.5px] text-jbj-muted">{s.sub}</div>
-            </div>
-          );
-        })}
+        {stats.map((s) => (
+          <Stat key={s.label} {...s} />
+        ))}
       </div>
 
       <div className="grid gap-3.5 min-[900px]:grid-cols-[1.4fr_0.75fr]">
@@ -132,7 +140,7 @@ export default function Home() {
                 <h3 className="font-display text-[21px] leading-tight font-semibold">{spotlight.title}</h3>
               </div>
               <div className="text-right">
-                <b className="font-display text-[24px] text-jbj-emerald">{pct}%</b>
+                <b className="font-display text-[24px] text-jbj-emerald tabular-nums">{Math.round(pct)}%</b>
                 <div className="text-[10.5px] text-jbj-muted">funded</div>
               </div>
             </div>

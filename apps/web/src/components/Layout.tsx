@@ -1,4 +1,4 @@
-import { NavLink, Outlet, useNavigate } from 'react-router-dom';
+import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   Bell,
   CalendarDays,
@@ -43,7 +43,7 @@ function NavItems({ items }: { items: typeof mainNav }) {
             end={'end' in item ? item.end : undefined}
             className={({ isActive }) =>
               cn(
-                'flex items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-[13px] font-semibold transition',
+                'relative flex items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-[13px] font-semibold transition',
                 isActive
                   ? 'bg-jbj-ivory/10 text-jbj-ivory shadow-[inset_0_0_0_1px_rgba(217,189,145,0.16)]'
                   : 'text-jbj-ivory/70 hover:bg-jbj-ivory/5 hover:text-jbj-ivory'
@@ -52,6 +52,7 @@ function NavItems({ items }: { items: typeof mainNav }) {
           >
             {({ isActive }) => (
               <>
+                {isActive ? <span aria-hidden className="absolute top-1/2 left-0 h-4 w-[2px] -translate-y-1/2 rounded-full bg-jbj-gold" /> : null}
                 <Icon className={cn('h-[15px] w-[15px]', isActive && 'text-jbj-gold')} strokeWidth={1.7} />
                 {item.label}
                 {badge ? (
@@ -72,7 +73,7 @@ function Sidebar() {
   return (
     <aside className="relative hidden w-[204px] shrink-0 flex-col overflow-hidden bg-jbj-deep px-3.5 pt-[22px] pb-4 text-jbj-ivory min-[900px]:flex">
       <div className="relative z-10 flex items-center gap-2.5 px-1.5 pb-6">
-        <Emblem className="h-[30px] w-[30px] shrink-0 text-jbj-gold" />
+        <Emblem className="h-[30px] w-[30px] shrink-0 text-jbj-gold" draw />
         <div>
           <div className="font-display text-[28px] leading-none font-bold tracking-wide">JBJ</div>
           <div className="mt-1 text-[10.5px] tracking-[0.16em] text-jbj-ivory/60 uppercase">Jamnagar Baloch Jammat</div>
@@ -89,7 +90,7 @@ function Sidebar() {
           to="/admin"
           className={({ isActive }) =>
             cn(
-              'flex items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-[13px] font-semibold transition',
+              'relative flex items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-[13px] font-semibold transition',
               isActive
                 ? 'bg-jbj-ivory/10 text-jbj-ivory shadow-[inset_0_0_0_1px_rgba(217,189,145,0.16)]'
                 : 'text-jbj-ivory/70 hover:bg-jbj-ivory/5 hover:text-jbj-ivory'
@@ -98,6 +99,7 @@ function Sidebar() {
         >
           {({ isActive }) => (
             <>
+              {isActive ? <span aria-hidden className="absolute top-1/2 left-0 h-4 w-[2px] -translate-y-1/2 rounded-full bg-jbj-gold" /> : null}
               <Shield className={cn('h-[15px] w-[15px]', isActive && 'text-jbj-gold')} strokeWidth={1.7} />
               Administration
             </>
@@ -126,7 +128,7 @@ function Topbar() {
     <header className="h-[60px] shrink-0 border-b border-jbj-charcoal/10 bg-jbj-surface/75 backdrop-blur-md">
       <div className="mx-auto flex h-full w-full max-w-[1180px] items-center gap-3 px-4 sm:px-6">
       <NavLink to="/" className="flex items-center gap-2 min-[900px]:hidden" aria-label="JBJ home">
-        <Emblem className="h-6 w-6 text-jbj-emerald" />
+        <Emblem className="h-6 w-6 text-jbj-emerald" draw />
         <span className="font-display text-[24px] leading-none font-bold tracking-wide text-jbj-charcoal">JBJ</span>
       </NavLink>
       <label className="hidden h-[34px] max-w-[330px] flex-1 items-center gap-2 rounded-full border border-jbj-charcoal/10 bg-jbj-surface px-3.5 text-jbj-muted sm:flex">
@@ -187,9 +189,9 @@ function BottomNav() {
           >
             {({ isActive }) => (
               <>
-                <Icon className={cn('h-5 w-5', isActive && 'text-jbj-emerald')} strokeWidth={1.7} />
+                <Icon className={cn('h-5 w-5 transition-transform', isActive && '-translate-y-px text-jbj-emerald')} strokeWidth={1.7} />
                 {item.label}
-                {isActive ? <span className="absolute -bottom-0.5 h-[2px] w-4 rounded-full bg-jbj-gold" /> : null}
+                {isActive ? <span className="animate-nav-in absolute -bottom-0.5 h-[2px] w-4 rounded-full bg-jbj-gold" /> : null}
               </>
             )}
           </NavLink>
@@ -200,13 +202,14 @@ function BottomNav() {
 }
 
 export default function Layout() {
+  const { pathname } = useLocation();
   return (
     <div className="relative z-10 flex min-h-dvh">
       <Sidebar />
       <div className="flex min-w-0 flex-1 flex-col">
         <Topbar />
         <main className="min-w-0 flex-1 pb-24 min-[900px]:pb-0">
-          <div className="animate-page-in mx-auto w-full max-w-[1180px] p-4 sm:p-5 lg:px-6 lg:py-[22px]">
+          <div key={pathname} className="animate-page-in mx-auto w-full max-w-[1180px] p-4 sm:p-5 lg:px-6 lg:py-[22px]">
             <Outlet />
           </div>
         </main>
