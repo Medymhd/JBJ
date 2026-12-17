@@ -3,13 +3,26 @@
   "version": "0.1.0",
   "private": true,
   "packageManager": "pnpm@10.17.1",
+  "engines": {
+    "node": ">=22.12.0"
+  },
   "scripts": {
-    "dev:web": "pnpm --filter @jbj/web dev",
-    "build:web": "pnpm --filter @jbj/web build",
-    "preview:web": "pnpm --filter @jbj/web preview",
-    "typecheck:web": "pnpm --filter @jbj/web typecheck"
+    "dev:web": "corepack pnpm --filter @jbj/web dev",
+    "build:web": "corepack pnpm --filter @jbj/web build",
+    "preview:web": "corepack pnpm --filter @jbj/web preview",
+    "typecheck:web": "corepack pnpm --filter @jbj/web typecheck",
+    "dev:api": "corepack pnpm --filter @jbj/api dev",
+    "build:api": "corepack pnpm --filter @jbj/api build",
+    "start:api": "corepack pnpm --filter @jbj/api start",
+    "typecheck:api": "corepack pnpm --filter @jbj/api typecheck",
+    "db:generate": "corepack pnpm --filter @jbj/api prisma:generate",
+    "db:migrate": "corepack pnpm --filter @jbj/api prisma:migrate",
+    "db:dev": "corepack pnpm --filter @jbj/api prisma:dev",
+    "db:seed": "corepack pnpm --filter @jbj/api db:seed",
+    "test:api": "corepack pnpm --filter @jbj/api test:e2e"
   },
   "pnpm": {
-    "onlyBuiltDependencies": ["esbuild"]
+    "onlyBuiltDependencies": ["esbuild", "prisma", "@prisma/client", "@prisma/engines", "@node-rs/argon2"],
+    "ignoredBuiltDependencies": ["@scarf/scarf", "msgpackr-extract"]
   }
 }

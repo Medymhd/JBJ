@@ -129,13 +129,27 @@ Three journeys hold the product together:
 
 ## What is built today
 
-The web application is a complete, clickable shell with every screen above, running on local mock data so that design and flows can be reviewed before the backend exists.
+Two applications now live in the repository: a complete web shell running on local mock data, and the NestJS API foundation with invite-only authentication backed by PostgreSQL.
+
+**Web (`apps/web`)**
 
 - Every route renders and is responsive from 390px to wide desktop.
-- Working in-browser interactions: Zakat calculator with silver and gold nisab, Sadaqah and project giving, Give review modal, RSVP state, event selection, directory search and filters, community post composer with likes and saves, message composer, admin approvals, notification read state.
-- **Nothing is persisted yet.** There is no API, authentication, database or real payment in this repository at this stage. Mock members are fictional.
+- Working in-browser interactions: Zakat calculator with silver and gold nisab, Sadaqah and project giving, Give review modal, RSVP state, calendar month navigation, directory search and filters, community post composer with likes and saves, message composer, admin approvals, notification read state.
+- The screens still read from mock data. They do not call the API yet, so mock members remain fictional and nothing typed in the browser is persisted.
 
-What is deliberately not here yet: the NestJS API, Prisma schema, invite-only auth, media pipeline, real payments and the Android app. They are the next milestones, not omissions.
+**API (`apps/api`)**
+
+- NestJS modular monolith on port 4000 with a global `/api` prefix, strict environment validation, Helmet, CORS allowlist, request validation, per-route rate limits and an origin check on state-changing browser requests.
+- Swagger UI at `/api/docs` and the OpenAPI document at `/api/docs/openapi.json` (also `.yaml`).
+- PostgreSQL schema and initial migration for branches, invitations, users, sessions, OTP challenges and the audit log.
+- **Invite-only membership.** A committee member or super admin creates an invitation; the invited person verifies their phone with a one-time code, sets a password hashed with Argon2id, and waits in `PENDING_APPROVAL`. Only after the committee approves does the account become `ACTIVE`.
+- **Sessions.** Phone + password or phone + one-time code sign-in issues an opaque session token in an HttpOnly, `SameSite=Lax` cookie (`Secure` in production). Tokens are stored hashed. Logout revokes the session server-side.
+- **Roles.** `MEMBER`, `COMMITTEE`, `TREASURER` and `SUPER_ADMIN`, enforced by server-side guards. Only a super admin can invite above member, change roles or read the audit trail; nobody can change their own role. Treasurer is deliberately kept out of member approvals.
+- **Audit trail.** Privileged actions write an audit row in the same transaction as the change: invitation created or withdrawn, member approved or rejected, role changed, plus sign-in, sign-out and registration events.
+- **Ports for later work.** SMS goes through one service (the console adapter is local-only); background work goes through a `JobsService` that runs inline by default and switches to a BullMQ queue on Redis when configured.
+- **Tests.** An end-to-end suite runs against PostgreSQL and covers health and docs, the full invitation-to-approval lifecycle, password and OTP sign-in, logout, role enforcement, origin rejection, audit filters and validation.
+
+**Not wired yet:** the web app does not call the API, and the invite link returned by the API points at `/join?invite=…` on the web origin while the join and sign-in screens are still to be built. The rest of the backend domains (members, community, events, giving ledger, messages), media storage, real SMS delivery, payments, password recovery, 2FA, rotating mobile refresh tokens and the Android app are later milestones, not omissions.
 
 ---
 
@@ -303,6 +317,8 @@ Money is the most sensitive part of the product, so it is modelled first and dec
 - **RBAC** is enforced server-side by guards on every route; the client only reflects what the API allows.
 - **Audit** records actor, action, target and time for every privileged change — who approved whom, who changed an amount, who published or deleted something.
 
+**In this milestone:** invite-only registration, phone OTP, Argon2id passwords, HttpOnly web sessions, password and OTP sign-in, role changes, member approvals and the audit trail are live in the API. **Still to come:** the join and sign-in screens in the web app, self-service recovery, 2FA for privileged roles, rotating refresh tokens for mobile, Turnstile on auth endpoints and a production SMS adapter. Local rate limits are in-process for now; they move to Redis when the API runs on more than one node.
+
 ### Media
 
 - Uploads are stored outside the web root and served only through the API, so private photos stay private.
@@ -338,19 +354,42 @@ Every part sits behind a seam that can be swapped without a rewrite: payment cha
 ```
 jbj-platform/
 ├─ apps/
-│  └─ web/                  Vite + React 19 + TypeScript web application
-│     ├─ public/            Self-hosted fonts (woff2), imagery, favicon
+│  ├─ web/                  Vite + React 19 + TypeScript web application
+│  │  ├─ public/            Self-hosted fonts (woff2), imagery, favicon
+│  │  ├─ src/
+│  │  │  ├─ components/     Layout (sidebar, topbar, bottom nav) and shared primitives
+│  │  │  ├─ data/           Mock domain data used until the web is wired to the API
+│  │  │  ├─ lib/            Motion helpers (count-up hook, reduced-motion check)
+│  │  │  ├─ pages/          One component per route
+│  │  │  ├─ App.tsx         Route table
+│  │  │  ├─ main.tsx        Entry point
+│  │  │  └─ index.css       Tailwind v4, @theme JBJ tokens, base typography and surface
+│  │  ├─ index.html
+│  │  └─ vite.config.ts
+│  └─ api/                  NestJS modular monolith (TypeScript strict, CommonJS build)
+│     ├─ prisma/
+│     │  ├─ schema.prisma   Identity, branches, invitations, sessions, OTP, audit
+│     │  ├─ migrations/     Initial migration SQL
+│     │  └─ seed.ts         Branches + optional first super admin from env
 │     ├─ src/
-│     │  ├─ components/     Layout (sidebar, topbar, bottom nav) and shared primitives
-│     │  ├─ data/           Mock domain data used until the API exists
-│     │  ├─ lib/            Motion helpers (count-up hook, reduced-motion check)
-│     │  ├─ pages/          One component per route
-│     │  ├─ App.tsx         Route table
-│     │  ├─ main.tsx        Entry point
-│     │  └─ index.css       Tailwind v4, @theme JBJ tokens, base typography and surface
-│     ├─ index.html
-│     └─ vite.config.ts
-├─ packages/                shared/ and ui/ arrive with the API and the Android app
+│     │  ├─ admin/          Invitations, approvals, roles, audit endpoints
+│     │  ├─ audit/          Append-only audit writer
+│     │  ├─ auth/           Registration, OTP, login, sessions, guards, password hashing
+│     │  ├─ common/         Decorators, request types, phone normalization, origin guard
+│     │  ├─ config/         Zod environment schema
+│     │  ├─ health/         /api/health readiness report
+│     │  ├─ jobs/           Queue port: inline or BullMQ on Redis
+│     │  ├─ members/        Profile shape and mapper
+│     │  ├─ prisma/         PrismaService lifecycle
+│     │  ├─ sms/            SMS port; console adapter for local development
+│     │  ├─ app.module.ts   Modules and global guards
+│     │  ├─ app.setup.ts    Shared HTTP, CORS, validation and Swagger setup
+│     │  └─ main.ts         Bootstrap
+│     ├─ test/app.e2e.ts    End-to-end suite (Node test runner + Supertest)
+│     ├─ .env.example       Local environment template — copy to .env
+│     ├─ tsconfig*.json
+│     └─ package.json
+├─ packages/                shared/ and ui/ arrive with generated client and Android app
 ├─ qa/                      Local QA evidence and screenshots — git-ignored
 ├─ .gitignore
 ├─ package.json             Root scripts
@@ -363,10 +402,9 @@ Planned as the build progresses:
 
 ```
 apps/
-  api/                      NestJS modular monolith
   mobile/                   Expo Android app (later)
 packages/
-  shared/                   Zod schemas, types, shared constants
+  shared/                   Zod schemas, types, shared constants, generated OpenAPI client
   ui/                       Shared design primitives
 ```
 
@@ -376,8 +414,10 @@ packages/
 
 ### Requirements
 
-- **Node.js 20 or newer**
+- **Node.js 22.12 or newer** (NestJS 12 and the OpenAPI package require it)
 - **Corepack** (ships with Node) — pnpm 10.17.1 is pinned in `package.json`, so no global pnpm install is needed
+- **PostgreSQL 16** for the API — a local server or the `postgres:16-alpine` Docker image
+- **Redis 7** only when `JOBS_DRIVER=bullmq`; the API defaults to the inline job driver and needs no Redis to start
 
 ### Run the web app
 
@@ -386,7 +426,7 @@ corepack pnpm install
 corepack pnpm --filter @jbj/web dev        # http://127.0.0.1:5173
 ```
 
-### Build and preview
+### Build and preview the web app
 
 ```bash
 corepack pnpm --filter @jbj/web build      # type-check and build to apps/web/dist
@@ -394,24 +434,164 @@ corepack pnpm --filter @jbj/web preview    # serves the build at http://127.0.0.
 corepack pnpm --filter @jbj/web typecheck  # TypeScript only
 ```
 
-If pnpm shims are enabled (`corepack enable`), the root scripts are shorter:
+The dev and preview servers bind to `127.0.0.1`. The web app reads only local assets and fonts and does not call the API yet.
+
+### Run the API
+
+The API lives in `apps/api`. It needs PostgreSQL; Redis is optional.
+
+```bash
+corepack pnpm install
+
+# Local PostgreSQL 16 (development credentials only)
+docker run --name jbj-postgres \
+  -e POSTGRES_USER=jbj -e POSTGRES_PASSWORD=jbj -e POSTGRES_DB=jbj \
+  -p 127.0.0.1:5432:5432 -d postgres:16-alpine
+
+cp apps/api/.env.example apps/api/.env
+# Edit apps/api/.env: set AUTH_SECRET and confirm DATABASE_URL.
+# Generate a secret with:
+node -e "console.log(require('node:crypto').randomBytes(48).toString('base64url'))"
+
+corepack pnpm db:migrate                   # apply prisma/migrations to DATABASE_URL
+corepack pnpm dev:api                      # http://127.0.0.1:4000/api
+```
+
+Seed the branches and the first super admin. The seed is idempotent; running it again resets that seeded account's password to the value you pass.
+
+```bash
+SEED_ADMIN_PHONE=+254712345678 \
+SEED_ADMIN_PASSWORD='use-a-long-passphrase-1' \
+SEED_ADMIN_NAME='Your Name' \
+corepack pnpm db:seed
+```
+
+In PowerShell:
+
+```powershell
+$env:SEED_ADMIN_PHONE='+254712345678'
+$env:SEED_ADMIN_PASSWORD='use-a-long-passphrase-1'
+$env:SEED_ADMIN_NAME='Your Name'
+corepack pnpm db:seed
+```
+
+Once it is running:
+
+- Swagger UI: `http://127.0.0.1:4000/api/docs`
+- OpenAPI document: `http://127.0.0.1:4000/api/docs/openapi.json` (also `/api/docs/openapi.yaml`)
+- Health: `http://127.0.0.1:4000/api/health`
+
+To walk the flow in Swagger: sign in with `POST /api/auth/login` using the seeded phone and password (local numbers such as `0712345678` are normalised to `+254712345678`), then call `GET /api/auth/me`. As a super admin you can create an invitation with `POST /api/admin/invitations`; the response contains `inviteToken` once. Use that token with the public registration endpoints. Outside production the one-time code is returned as `devCode` and printed by the console SMS adapter, so no SMS provider is needed locally.
+
+For a production-style run:
+
+```bash
+corepack pnpm build:api
+corepack pnpm start:api                    # runs apps/api/dist/main.js
+```
+
+### API environment
+
+Copy `apps/api/.env.example` to `apps/api/.env`. Real environment variables override the file, and `.env.local` overrides `.env`. `.env` files are git-ignored.
+
+| Variable | Default | Notes |
+|---|---|---|
+| `NODE_ENV` | `development` | `production` turns on `Secure` cookies, stops echoing OTP codes and stops logging codes or invite links |
+| `PORT` | `4000` | API port |
+| `DATABASE_URL` | — | PostgreSQL connection string; required |
+| `WEB_ORIGIN` | local Vite origins | Comma-separated browser origins allowed by CORS and the origin check; the first one is used for invitation links |
+| `AUTH_SECRET` | — | At least 32 characters; signs OTP hashes. Required and must not contain `replace-me` in production |
+| `SESSION_TTL_DAYS` | `30` | Web session lifetime |
+| `INVITE_TTL_DAYS` | `14` | Default invitation expiry; overridable per invitation (1–90 days) |
+| `OTP_TTL_MINUTES` | `10` | One-time code lifetime |
+| `SMS_DRIVER` | `console` | Local-only adapter; it logs messages instead of sending them. A real provider plugs in behind `SmsService` |
+| `JOBS_DRIVER` | `inline` | `inline` logs accepted jobs; `bullmq` connects to Redis and adds jobs to the `jbj-jobs` queue |
+| `REDIS_URL` | — | Required when `JOBS_DRIVER=bullmq` |
+| `COOKIE_DOMAIN` | — | Leave blank on localhost; set a parent domain when web and API share one |
+| `TRUST_PROXY` | `0` | Set to `1` behind Caddy so client IPs and rate limits are correct |
+| `SWAGGER_ENABLED` | `true` | Serves `/api/docs` and the OpenAPI document. Set to `false` in production or protect the route at the edge |
+
+The queue port is real but has no worker yet: `JobsService.enqueue()` either logs an inline job or adds it to BullMQ. Start Redis and set `JOBS_DRIVER=bullmq` and `REDIS_URL=redis://127.0.0.1:6379` to switch; `/api/health` then reports Redis as `up`. Rate limiting is currently in-process (one API node). It moves to Redis-backed throttling when a second node is added.
+
+### API endpoints
+
+| Method and path | Access | Purpose |
+|---|---|---|
+| `GET /api/health` | Public | API, PostgreSQL and queue readiness |
+| `GET /api/auth/invitations/:token` | Public | Invitation preview: name, masked phone, branch, status |
+| `POST /api/auth/register/start` | Public, 8/min | Send a registration code to the invited phone |
+| `POST /api/auth/register/verify` | Public, 12/min | Check the code and return a 20-minute registration ticket |
+| `POST /api/auth/register/complete` | Public, 8/min | Set a password and create a `PENDING_APPROVAL` member |
+| `POST /api/auth/login` | Public, 10/min | Phone + password; sets the HttpOnly session cookie |
+| `POST /api/auth/login/otp` | Public, 6/min | Send a sign-in code to an active member |
+| `POST /api/auth/login/otp/verify` | Public, 10/min | Phone + code; sets the HttpOnly session cookie |
+| `POST /api/auth/logout` | Public; revokes the session if one is sent | Clear the cookie and revoke the session |
+| `GET /api/auth/me` | Session | The signed-in member's own profile |
+| `GET /api/admin/branches` | Committee, Super admin | Branches for invitations and approvals |
+| `GET /api/admin/invitations` | Committee, Super admin | Invitations, newest first; supports `status` and `limit` |
+| `POST /api/admin/invitations` | Committee, Super admin | Create an invitation; any role above `MEMBER` needs a super admin |
+| `POST /api/admin/invitations/:id/revoke` | Committee, Super admin | Withdraw a pending invitation |
+| `GET /api/admin/approvals` | Committee, Super admin | Members waiting for approval, oldest first |
+| `POST /api/admin/approvals/:id/approve` | Committee, Super admin | Activate a pending member |
+| `POST /api/admin/approvals/:id/reject` | Committee, Super admin | Decline a pending member |
+| `PATCH /api/admin/users/:id/role` | Super admin | Change a member's role; self-change and removing the last super admin are refused |
+| `GET /api/admin/audit` | Super admin | Audit rows, newest first; supports `limit`, `action` and `actorId` |
+
+Of the four roles, only `COMMITTEE` and `SUPER_ADMIN` reach `/api/admin/*`; `TREASURER` has no admin routes until the giving ledger endpoints land.
+
+### Test the API
+
+The end-to-end suite boots the real `AppModule` against PostgreSQL, so give it a disposable database and run the migration first. It clears the tables at the start.
+
+```bash
+# bash
+export DATABASE_URL='postgresql://jbj:jbj@127.0.0.1:5432/jbj_test?schema=public'
+corepack pnpm --filter @jbj/api exec prisma migrate deploy
+TEST_DATABASE_URL="$DATABASE_URL" corepack pnpm test:api
+```
+
+```powershell
+# PowerShell
+$env:DATABASE_URL='postgresql://jbj:jbj@127.0.0.1:5432/jbj_test?schema=public'
+corepack pnpm --filter @jbj/api exec prisma migrate deploy
+$env:TEST_DATABASE_URL=$env:DATABASE_URL
+corepack pnpm test:api
+```
+
+The suite covers health and OpenAPI, anonymous access, the full invitation → OTP → password → approval → sign-in journey, OTP sign-in, logout, committee and treasurer boundaries, role changes, invitation withdrawal, audit filters and input validation. For schema work, use `corepack pnpm --filter @jbj/api prisma:dev` or `corepack pnpm db:dev`; it reads `DATABASE_URL` and creates a new migration.
+
+### Root scripts
+
+Root scripts call `corepack pnpm` themselves, so they work whether or not `corepack enable` has been run. If shims are enabled, `pnpm <script>` can be used directly.
 
 | Script | What it does |
 |---|---|
-| `pnpm dev:web` | Start the Vite dev server on port 5173 |
-| `pnpm build:web` | Type-check and production-build the web app |
-| `pnpm preview:web` | Preview the production build on port 4173 |
-| `pnpm typecheck:web` | Type-check without emitting |
-
-The dev and preview servers bind to `127.0.0.1`. The web app reads only local assets and fonts; it makes no network calls while the API does not exist.
+| `dev:web` | Start the Vite dev server on port 5173 |
+| `build:web` | Type-check and production-build the web app |
+| `preview:web` | Preview the production build on port 4173 |
+| `typecheck:web` | Type-check the web app without emitting |
+| `dev:api` | Start the API with watch mode on port 4000 |
+| `build:api` | Compile the API to `apps/api/dist` |
+| `start:api` | Run the compiled API |
+| `typecheck:api` | Type-check the API and tests without emitting |
+| `db:generate` | Regenerate the Prisma client from `schema.prisma` |
+| `db:migrate` | Apply committed migrations (`prisma migrate deploy`) |
+| `db:dev` | Create and apply a development migration (`prisma migrate dev`) |
+| `db:seed` | Upsert branches and, when seed env vars are set, the first super admin |
+| `test:api` | Compile and run the API end-to-end suite against `TEST_DATABASE_URL` |
 
 ### Where to look first
 
 - `apps/web/src/index.css` — the design tokens, fonts and base surface
 - `apps/web/src/components/ui.tsx` — emblem, avatar, button, pill, card, progress, chips
 - `apps/web/src/components/Layout.tsx` — sidebar, top bar, bottom navigation, content column
-- `apps/web/src/App.tsx` — the route table
-- `apps/web/src/pages/` — one file per screen
+- `apps/web/src/App.tsx` — the route table; `apps/web/src/pages/` — one file per screen
+- `apps/api/prisma/schema.prisma` — the data model and migration source of truth
+- `apps/api/src/auth/` — registration, OTP, sign-in, session guard and password hashing
+- `apps/api/src/admin/` — invitations, approvals, roles and audit endpoints
+- `apps/api/src/app.setup.ts` — HTTP security, CORS, validation and Swagger setup
+- `apps/api/src/app.module.ts` — modules and global guard order
+- `apps/api/test/app.e2e.ts` — the membership lifecycle in executable form
 
 ---
 
@@ -424,7 +604,7 @@ The build moves in phases, each one shippable and reviewable on its own.
 | **1. Shell and design system** | Tokens, fonts, emblem, sidebar/top bar, bottom nav, shared primitives, responsive shell | Done |
 | **2. Every screen, mock data** | All eleven screens clickable in the browser with realistic local state | Done |
 | **3. Motion and interaction polish** | Motion tokens, press feedback, page rise, nav indicators, sheet spring, count-up, gift seal, emblem draw, direction-aware Give steps, calendar month transitions | Done |
-| **4. API, database and media** | Prisma schema, NestJS modules, invite-only auth with OTP and RBAC, audit trail, Sharp media pipeline, manual Give reconciliation | Next |
+| **4. API, database and media** | **Shipped:** PostgreSQL schema and migration, NestJS bootstrap with OpenAPI, invite-only auth with OTP, Argon2id, cookie sessions, RBAC, audit trail, queue and SMS ports, end-to-end tests. **Still open:** join and sign-in screens plus web integration, members, community, events, giving ledger and messages modules, Sharp media pipeline, manual Give reconciliation, recovery, 2FA, mobile refresh tokens and a production SMS adapter | In progress |
 | **5. Payments and launch** | Daraja and Pesapal channels, receipts, backups, monitoring, user acceptance testing with real members | Planned |
 | **6. Android** | Expo app sharing `packages/shared`, push notifications, deep links, offline tolerance | Planned |
 
