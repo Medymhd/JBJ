@@ -535,8 +535,10 @@ What ships for this: `public/manifest.webmanifest` (standalone display, theme co
 
    ```bash
    SEED_ADMIN_PHONE=+254712345678 SEED_ADMIN_PASSWORD='use-a-long-passphrase-1' SEED_ADMIN_NAME='Your Name' \
-     corepack pnpm --filter @jbj/api db:seed
+     pnpm --filter @jbj/api db:seed
    ```
+
+   In the Render Shell use plain `pnpm` (the build installs it globally). On your own machine use whatever works for you: `pnpm --filter @jbj/api db:seed` or `corepack pnpm --filter @jbj/api db:seed`.
 
 4. Open `https://<service-name>.onrender.com`, sign in, and walk the flow: invite someone from **Administration → Invitations**, open the link on a phone, and complete the join. In concept mode the one-time code is shown on screen, so no SMS provider is needed.
 
