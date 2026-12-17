@@ -2,7 +2,7 @@
 #
 # One Node web service runs the API and serves the built web app from the same
 # origin (SERVE_WEB=true), beside one managed PostgreSQL database. That keeps
-# the session cookie first-party on https://<service>.onrender.com, gives the
+# the session cookie first-party on the service's onrender.com URL, gives the
 # PWA its HTTPS origin, and needs no Redis for a single node.
 #
 # This is the concept host only. The production architecture stays
@@ -15,7 +15,8 @@
 
 services:
   - type: web
-    name: jbj-concept
+    # The service name is the onrender.com subdomain: jbj -> https://jbj.onrender.com.
+    name: jbj
     runtime: node
     plan: free
     region: frankfurt
@@ -60,7 +61,7 @@ services:
       - key: CONCEPT_AUTH_CODES
         value: "true"
       # WEB_ORIGIN is left unset: on Render the API uses RENDER_EXTERNAL_URL
-      # (https://<service>.onrender.com) automatically. Uncomment and set it
+      # (https://jbj.onrender.com) automatically. Uncomment and set it
       # when a custom domain is attached, comma-separating any extra origins.
       # - key: WEB_ORIGIN
       #   value: https://jbj.example.org
@@ -76,6 +77,8 @@ services:
         value: "false"
 
 databases:
+  # Kept as jbj-concept-db so an existing concept database is reused. The name
+  # is internal: it does not appear in any URL.
   - name: jbj-concept-db
     plan: free
     region: frankfurt
