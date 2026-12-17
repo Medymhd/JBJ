@@ -7,12 +7,20 @@ const DEFAULT_WEB_ORIGINS = [
   'http://localhost:4173'
 ].join(',');
 
+const booleanFlag = (fallback: 'true' | 'false') =>
+  z
+    .enum(['true', 'false'])
+    .default(fallback)
+    .transform((value) => value === 'true');
+
 const envSchema = z
   .object({
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
     PORT: z.coerce.number().int().positive().default(4000),
     DATABASE_URL: z.string().min(1, 'DATABASE_URL is required.'),
-    WEB_ORIGIN: z.string().default(DEFAULT_WEB_ORIGINS),
+    WEB_ORIGIN: z.string().optional(),
+    // Injected automatically by Render for web services (https://<name>.onrender.com).
+    RENDER_EXTERNAL_URL: z.string().optional(),
     AUTH_SECRET: z.string().min(32, 'AUTH_SECRET must be at least 32 characters long.'),
     SESSION_TTL_DAYS: z.coerce.number().int().positive().default(30),
     INVITE_TTL_DAYS: z.coerce.number().int().positive().default(14),
@@ -23,10 +31,12 @@ const envSchema = z
     REDIS_URL: z.string().optional(),
     COOKIE_DOMAIN: z.string().optional(),
     TRUST_PROXY: z.coerce.number().int().min(0).default(0),
-    SWAGGER_ENABLED: z
-      .enum(['true', 'false'])
-      .default('true')
-      .transform((value) => value === 'true')
+    SWAGGER_ENABLED: booleanFlag('true'),
+    // Single-origin mode: the API also serves the built web app (apps/web/dist).
+    SERVE_WEB: booleanFlag('false'),
+    WEB_DIST_DIR: z.string().optional(),
+    // Concept demos only: echoes one-time codes even with NODE_ENV=production.
+    CONCEPT_AUTH_CODES: booleanFlag('false')
   })
   .superRefine((env, ctx) => {
     if (env.JOBS_DRIVER === 'bullmq' && !env.REDIS_URL) {
@@ -50,7 +60,16 @@ const envSchema = z
         message: 'Generate a real AUTH_SECRET before running in production.'
       });
     }
-  });
+  })
+  .transform((env) => ({
+    ...env,
+    // An explicit WEB_ORIGIN wins; otherwise Render's service URL; otherwise
+    // the local Vite origins. A single-origin concept deploy needs no setup.
+    WEB_ORIGIN:
+      env.WEB_ORIGIN?.trim() ||
+      env.RENDER_EXTERNAL_URL?.trim().replace(/\/+$/, '') ||
+      DEFAULT_WEB_ORIGINS
+  }));
 
 export type Env = z.infer<typeof envSchema>;
 

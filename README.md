@@ -160,6 +160,7 @@ The membership slice is real end to end: a committee member can invite someone f
 - **Audit trail.** Privileged actions write an audit row in the same transaction as the change: invitation created or withdrawn, member approved or rejected, role changed, plus sign-in, sign-out and registration events.
 - **Rate limits.** In-process counters by default (one API node). Set `THROTTLE_STORAGE=redis` with `REDIS_URL` and every node shares the same counters through one atomic Redis script; if Redis becomes unreachable, limits fall back to the node's memory with a single warning instead of blocking sign-in.
 - **Ports for later work.** SMS goes through one service (the console adapter is local-only); background work goes through a `JobsService` that runs inline by default and switches to a BullMQ queue on Redis when configured.
+- **Concept hosting.** `SERVE_WEB=true` makes the API serve the built web app from the same origin (SPA fallback for client routes, hashed assets immutable, `/api/*` untouched, missing files still 404). `CONCEPT_AUTH_CODES=true` is a concept-only switch that shows one-time codes on screen and in the log even in production, so the join flow can be demonstrated without an SMS provider. Both are off by default; `render.yaml` wires them up for a Render concept deploy.
 - **Tests.** An end-to-end suite runs against PostgreSQL and covers health and docs, the full invitation-to-approval lifecycle, password and OTP sign-in, logout, role enforcement, origin rejection, audit filters and validation.
 
 **Not built yet:** the backend domains behind the mock screens (members/directory, community, events, giving ledger, messages), media storage with Sharp, real SMS delivery, the manual Paybill / Till / bank giving flow with the "I have paid" reference, live payment gateways, password recovery, 2FA, Turnstile on auth, rotating mobile refresh tokens, Docker/Caddy/CI, and the Android app. The agreed friends-and-family scope is web-only with manual giving; none of the above is a silent omission.
@@ -390,6 +391,8 @@ The build follows the architecture documents. Where the implementation deliberat
 
 11. **What is deliberately not built in this scope.** The agreed friends-and-family scope is web-only, with manual giving via Paybill / Till / bank details and an "I have paid" reference that the treasurer confirms — no live payment gateway (Daraja, Pesapal, Stripe) and no credentials in the app. The content screens (feed, directory, projects, events, Give, messages, notifications) remain on mock data; the Give screen still shows sample pound figures. Turnstile, password recovery, 2FA, rotating mobile refresh tokens, media storage, a real SMS adapter, Docker Compose / Caddy / CI, and the Android app are later milestones. Live payments and gateways remain in the architecture as Phase 5.
 
+12. **A Render path for publishing the concept.** The production architecture is unchanged (Cloudflare + Caddy on an OVH VPS). To put a concept in front of reviewers quickly, the API can also serve the built web app itself (`SERVE_WEB=true`, single-origin mode): hashed `/assets` are immutable, other files revalidate, client routes fall back to `index.html`, and `/api/*` plus missing files keep their proper responses. That keeps the `SameSite=Lax` session cookie first-party on `https://<service>.onrender.com` without a proxy and gives the PWA its HTTPS origin. On Render, `WEB_ORIGIN` is optional: it falls back to the injected `RENDER_EXTERNAL_URL`. Because production hides one-time codes and the console SMS adapter sends nothing, the concept blueprint sets `CONCEPT_AUTH_CODES=true`, which returns codes to the join and sign-in screens (and logs them) even with `NODE_ENV=production`; it is concept-only and must be off before any real member data exists. `render.yaml` encodes the whole setup: one Node web service, one PostgreSQL database, migrate-on-boot, no Redis.
+
 ---
 
 ## Repository layout
@@ -460,6 +463,7 @@ jbj-platform/
 ├─ pnpm-workspace.yaml
 ├─ pnpm-lock.yaml
 ├─ turbo.json               Task graph: build, typecheck, dev, generate:types
+├─ render.yaml              Render Blueprint: concept web service + PostgreSQL
 └─ README.md
 ```
 
@@ -507,7 +511,7 @@ With PostgreSQL, the API (port 4000) and the web app (dev on 5173 or preview on 
 1. Open `http://127.0.0.1:5173` or `http://127.0.0.1:4173`. You are redirected to `/signin`.
 2. Sign in as the seeded super admin with the phone number and password you used for `db:seed` (local formats such as `0712345678` are accepted).
 3. Open **Administration** in the sidebar, choose **Invitations**, and select **Invite a member**. The dialog returns a `/join?invite=…` link once; copy it.
-4. Open the link in a private window (or another browser) — it is a different person, so use a separate session. Confirm the invitation, select **Send my code**, enter the 6-digit code shown in the local-development hint (or printed in the API console), fill in the password and profile, and submit.
+4. Open the link in a private window (or another browser) — it is a different person, so use a separate session. Confirm the invitation, select **Send my code**, enter the 6-digit code shown in the demo hint (or printed in the API console), fill in the password and profile, and submit.
 5. That person is now `PENDING_APPROVAL`. Try signing in as them: the API answers with the "waiting for committee approval" message in a calm info panel.
 6. Back in the admin session, open **Approvals** and approve them. They can now sign in and land on Home with their own name and initials; their profile shows their real details, and **Administration** is not in their sidebar.
 7. Sign in with a one-time code instead of a password from the **One-time code** tab — the same member lands in the same shell.
@@ -520,6 +524,29 @@ Build and preview (or deploy), then open the site in Safari on iPhone or Chrome 
 - **Android (Chrome):** menu → **Install app** / **Add to Home screen**.
 
 What ships for this: `public/manifest.webmanifest` (standalone display, theme colour `#0f392d`, 192/512 icons plus maskable variants), `public/icons/apple-touch-icon.png` (180px), the iOS standalone meta tags in `index.html`, and `public/sw.js`. The service worker keeps the app shell available offline: navigations go to the network first and fall back to the cached shell; hashed assets are served from cache and refreshed in the background; `/api/*`, cross-origin requests and non-GET requests are never intercepted and never cached, so member data, sessions and money always come live from the server. It registers only in production builds, so `vite dev` keeps hot reload. Bump the `VERSION` constant in `sw.js` when the shell strategy itself changes; hashed asset names handle normal deploys.
+
+### Publish a concept on Render
+
+`render.yaml` at the repository root is a Render Blueprint for a concept deployment: one Node web service and one managed PostgreSQL database, with the API serving the built web app from the same origin (`SERVE_WEB=true`). Nothing else is needed — no Redis, no separate web host, no reverse proxy.
+
+1. Push this repository to GitHub (it already tracks `origin/main`).
+2. In Render: **New → Blueprint**, pick the repository and the `main` branch, and apply. Render creates the `jbj-concept` web service and `jbj-concept-db` database in Frankfurt, generates `AUTH_SECRET`, and runs migrations on every boot.
+3. When the service is live, open its **Shell** and seed the first super admin (use a real phone and a long password; these values are not stored in the blueprint):
+
+   ```bash
+   SEED_ADMIN_PHONE=+254712345678 SEED_ADMIN_PASSWORD='use-a-long-passphrase-1' SEED_ADMIN_NAME='Your Name' \
+     corepack pnpm --filter @jbj/api db:seed
+   ```
+
+4. Open `https://<service-name>.onrender.com`, sign in, and walk the flow: invite someone from **Administration → Invitations**, open the link on a phone, and complete the join. In concept mode the one-time code is shown on screen, so no SMS provider is needed.
+
+Things worth knowing:
+
+- **Origin.** `WEB_ORIGIN` is left unset in the blueprint: on Render the API uses the injected `RENDER_EXTERNAL_URL` (`https://<service>.onrender.com`) for CORS, the origin check and invitation links. When a custom domain is attached, set `WEB_ORIGIN=https://your.domain` (comma-separate any extra origins).
+- **Concept codes.** The blueprint sets `CONCEPT_AUTH_CODES=true`. That is the only reason one-time codes appear on screen with `NODE_ENV=production`; the API logs a warning at boot while it is on. Set it to `false` (or delete it) before any real member data exists — production then hides codes until a real SMS adapter is added.
+- **Free tier.** Render's free web service sleeps after inactivity (the first visit waits while it wakes) and the free PostgreSQL plan is time-limited. For a review window that must feel instant and stay up, use the cheapest paid web and database plans.
+- **What single-origin mode does.** With `SERVE_WEB=true` the API serves `apps/web/dist` (`WEB_DIST_DIR` overrides the path): hashed `/assets/*` is cached for a year as immutable, everything else revalidates (`no-cache`), extension-less `GET` routes fall back to `index.html`, and `/api/*` and missing files keep their normal API or 404 responses. If the web build is missing, the API logs a warning and serves the API only. The same mode works locally: run `corepack pnpm build`, then start the API with `SERVE_WEB=true NODE_ENV=production CONCEPT_AUTH_CODES=true RENDER_EXTERNAL_URL=http://127.0.0.1:4000 node apps/api/dist/main.js`.
+- **Render is the concept host, not the production plan.** Production stays Cloudflare + Caddy on the OVH VPS, as the architecture page says.
 
 ### Run the API
 
@@ -603,7 +630,7 @@ Copy `apps/api/.env.example` to `apps/api/.env`. Real environment variables over
 | `NODE_ENV` | `development` | `production` turns on `Secure` cookies, stops echoing OTP codes and stops logging codes or invite links |
 | `PORT` | `4000` | API port |
 | `DATABASE_URL` | — | PostgreSQL connection string; required |
-| `WEB_ORIGIN` | local Vite origins | Comma-separated browser origins allowed by CORS and the origin check; the first one is used for invitation links |
+| `WEB_ORIGIN` | local Vite origins, or `RENDER_EXTERNAL_URL` when set on Render | Comma-separated browser origins allowed by CORS and the origin check; the first one is used for invitation links. Leave unset on Render to use the service URL; set it explicitly for a custom domain |
 | `AUTH_SECRET` | — | At least 32 characters; signs OTP hashes. Required and must not contain `replace-me` in production |
 | `SESSION_TTL_DAYS` | `30` | Web session lifetime |
 | `INVITE_TTL_DAYS` | `14` | Default invitation expiry; overridable per invitation (1–90 days) |
@@ -615,6 +642,9 @@ Copy `apps/api/.env.example` to `apps/api/.env`. Real environment variables over
 | `COOKIE_DOMAIN` | — | Leave blank on localhost; set a parent domain when web and API share one |
 | `TRUST_PROXY` | `0` | Set to `1` behind Caddy so client IPs and rate limits are correct |
 | `SWAGGER_ENABLED` | `true` | Serves `/api/docs` and the OpenAPI document. Set to `false` in production or protect the route at the edge |
+| `SERVE_WEB` | `false` | Single-origin mode: the API also serves the built web app from `apps/web/dist` (with SPA fallback; `/api/*` untouched). Used by the Render blueprint |
+| `WEB_DIST_DIR` | — | Path to the web build when it is not at `apps/web/dist` |
+| `CONCEPT_AUTH_CODES` | `false` | Concept demos only: returns one-time codes in API responses and logs them even when `NODE_ENV=production`. Never enable for real members |
 
 **Redis and sessions.** Sessions are stored in PostgreSQL, never in Redis: the `Session` table holds the SHA-256 hash of each cookie token, its expiry, revocation time and last use. Redis is used in two optional, independent ways:
 
@@ -705,11 +735,12 @@ Turborepo drives `dev:*`, `build:*`, `typecheck:*`, `build` and `typecheck`. It 
 - `apps/api/src/auth/` — registration, OTP, sign-in, session guard and password hashing
 - `apps/api/src/admin/` — invitations, approvals, roles and audit endpoints
 - `apps/api/src/common/throttler/redis-throttler.storage.ts` — optional shared rate-limit storage and its fail-soft fallback
-- `apps/api/src/app.setup.ts` — HTTP security, CORS, validation, Swagger and `buildOpenApiDocument()`
+- `apps/api/src/app.setup.ts` — HTTP security, CORS, validation, Swagger, `buildOpenApiDocument()` and single-origin static serving
 - `apps/api/scripts/export-openapi.cjs` — writes `packages/shared/openapi.json`
 - `apps/api/src/app.module.ts` — modules, throttler storage choice and global guard order
 - `apps/api/test/app.e2e.ts` — the membership lifecycle in executable form
 - `turbo.json` — the task graph
+- `render.yaml` — Render Blueprint for the concept deployment
 
 ---
 

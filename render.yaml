@@ -1,0 +1,77 @@
+# Render Blueprint for the JBJ concept demo.
+#
+# One Node web service runs the API and serves the built web app from the same
+# origin (SERVE_WEB=true), beside one managed PostgreSQL database. That keeps
+# the session cookie first-party on https://<service>.onrender.com, gives the
+# PWA its HTTPS origin, and needs no Redis for a single node.
+#
+# This is the concept host only. The production architecture stays
+# Cloudflare + Caddy on an OVH VPS (Docker Compose).
+#
+# Deploy: Render Dashboard -> New -> Blueprint -> pick this repository -> Apply.
+# After the first deploy, seed the first super admin from the Render Shell:
+#   SEED_ADMIN_PHONE=+2547... SEED_ADMIN_PASSWORD='...' SEED_ADMIN_NAME='...' \
+#     corepack pnpm --filter @jbj/api db:seed
+
+services:
+  - type: web
+    name: jbj-concept
+    runtime: node
+    plan: free
+    region: frankfurt
+    branch: main
+    autoDeploy: true
+    healthCheckPath: /api/health
+    # Written out step by step instead of `turbo run` so the build does not
+    # need a pnpm shim on PATH, and devDependencies stay installed for tsc,
+    # tsup, vite and prisma.
+    buildCommand: >-
+      corepack pnpm install --frozen-lockfile --prod=false &&
+      corepack pnpm --filter @jbj/api prisma:generate &&
+      corepack pnpm --filter @jbj/shared build &&
+      corepack pnpm --filter @jbj/ui build &&
+      corepack pnpm --filter @jbj/web build &&
+      corepack pnpm --filter @jbj/api build
+    # Migrations are idempotent and run on every boot, so there is no separate
+    # release step to forget.
+    startCommand: corepack pnpm --filter @jbj/api prisma:migrate && node apps/api/dist/main.js
+    envVars:
+      - key: NODE_VERSION
+        value: 22.12.0
+      - key: NODE_ENV
+        value: production
+      - key: SERVE_WEB
+        value: "true"
+      - key: DATABASE_URL
+        fromDatabase:
+          name: jbj-concept-db
+          property: connectionString
+      - key: AUTH_SECRET
+        generateValue: true
+      # CONCEPT DEMO ONLY: one-time codes are shown on the join and sign-in
+      # screens so reviewers can walk the whole flow without an SMS provider.
+      # Set this to "false" (or remove it) before any real member data exists.
+      - key: CONCEPT_AUTH_CODES
+        value: "true"
+      # WEB_ORIGIN is left unset: on Render the API uses RENDER_EXTERNAL_URL
+      # (https://<service>.onrender.com) automatically. Uncomment and set it
+      # when a custom domain is attached, comma-separating any extra origins.
+      # - key: WEB_ORIGIN
+      #   value: https://jbj.example.org
+      - key: TRUST_PROXY
+        value: "1"
+      - key: THROTTLE_STORAGE
+        value: memory
+      - key: JOBS_DRIVER
+        value: inline
+      - key: SMS_DRIVER
+        value: console
+      - key: SWAGGER_ENABLED
+        value: "false"
+
+databases:
+  - name: jbj-concept-db
+    plan: free
+    region: frankfurt
+    databaseName: jbj
+    user: jbj

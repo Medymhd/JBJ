@@ -244,7 +244,7 @@ export default function SignIn() {
                   </div>
                   {devCode ? (
                     <FormAlert tone="info">
-                      Local development only — your code is <b className="tracking-[0.2em]">{devCode}</b>
+                      Shown for this demo only — your code is <b className="tracking-[0.2em]">{devCode}</b>
                     </FormAlert>
                   ) : null}
                   <Field label="6-digit code" htmlFor="signin-otp-code" error={codeForm.formState.errors.code?.message}>

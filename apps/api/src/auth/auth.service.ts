@@ -45,9 +45,17 @@ export class AuthService {
     return this.config.getOrThrow<string>('AUTH_SECRET');
   }
 
-  /** Codes are echoed in API responses only outside production (console SMS driver). */
+  /**
+   * Codes are echoed in API responses only outside production (console SMS
+   * driver), unless the concept-only CONCEPT_AUTH_CODES flag is on: a public
+   * demo with no SMS adapter still relies on invite links and phone codes.
+   * Never enable that flag for real members.
+   */
   private get exposeDevOtp() {
-    return this.config.getOrThrow<string>('NODE_ENV') !== 'production';
+    return (
+      this.config.getOrThrow<string>('NODE_ENV') !== 'production' ||
+      this.config.getOrThrow<boolean>('CONCEPT_AUTH_CODES')
+    );
   }
 
   private get otpTtlMs() {

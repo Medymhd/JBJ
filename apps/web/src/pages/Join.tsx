@@ -349,7 +349,7 @@ export default function Join() {
           {devCode ? (
             <div className="mt-4">
               <FormAlert tone="info">
-                Local development only — your code is <b className="tracking-[0.2em]">{devCode}</b>
+                Shown for this demo only — your code is <b className="tracking-[0.2em]">{devCode}</b>
               </FormAlert>
             </div>
           ) : null}

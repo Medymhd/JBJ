@@ -1,8 +1,11 @@
-import { ValidationPipe } from '@nestjs/common';
+import { existsSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { Logger, ValidationPipe } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { DocumentBuilder, OpenAPIObject, SwaggerModule } from '@nestjs/swagger';
 import cookieParser from 'cookie-parser';
+import type { NextFunction, Request, Response } from 'express';
 import helmet from 'helmet';
 import { SESSION_COOKIE } from './auth/session.util';
 
@@ -24,6 +27,51 @@ export function buildOpenApiDocument(app: NestExpressApplication): OpenAPIObject
       .addBearerAuth({ type: 'http', scheme: 'bearer' }, 'bearer')
       .build()
   );
+}
+
+/**
+ * Single-origin mode (SERVE_WEB=true): the API also serves the built web app.
+ *
+ * That keeps the session cookie first-party — one origin for `/` and `/api` —
+ * which is what a concept deploy or a single Caddy box needs. Hashed `/assets`
+ * are cached for a year; everything else revalidates so a fresh deploy lands
+ * immediately. Client-side routes fall back to `index.html`, while `/api/*`
+ * and missing files (any path with an extension) are left to the API and to
+ * ordinary 404s.
+ */
+function serveWebApp(app: NestExpressApplication, config: ConfigService) {
+  const logger = new Logger('WebStatic');
+  const webDist = resolve(config.get<string>('WEB_DIST_DIR') || join(__dirname, '..', '..', 'web', 'dist'));
+  const indexFile = join(webDist, 'index.html');
+
+  if (!existsSync(indexFile)) {
+    logger.warn(
+      `SERVE_WEB is on but no web build was found at ${webDist}. Build it with "corepack pnpm build:web" or set WEB_DIST_DIR. Serving the API only.`
+    );
+    return;
+  }
+
+  app.useStaticAssets(webDist, {
+    index: false,
+    setHeaders: (res, filePath) => {
+      const relative = filePath.slice(webDist.length).replace(/\\/g, '/');
+      res.setHeader('Cache-Control', relative.startsWith('/assets/') ? 'public, max-age=31536000, immutable' : 'no-cache');
+    }
+  });
+
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    if (req.method !== 'GET' && req.method !== 'HEAD') return next();
+    if (req.path === '/api' || req.path.startsWith('/api/')) return next();
+
+    const lastSegment = req.path.slice(req.path.lastIndexOf('/') + 1);
+    // A missing asset or file calls for a 404, not the application shell.
+    if (lastSegment.includes('.')) return next();
+
+    res.setHeader('Cache-Control', 'no-cache');
+    res.sendFile(indexFile);
+  });
+
+  logger.log(`Serving the web app from ${webDist} for every non-/api route.`);
 }
 
 /**
@@ -68,5 +116,9 @@ export function configureApp(app: NestExpressApplication) {
       yamlDocumentUrl: 'api/docs/openapi.yaml',
       swaggerOptions: { persistAuthorization: true }
     });
+  }
+
+  if (config.getOrThrow<boolean>('SERVE_WEB')) {
+    serveWebApp(app, config);
   }
 }
