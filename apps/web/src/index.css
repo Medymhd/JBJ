@@ -192,6 +192,36 @@ body {
   padding-bottom: max(4px, calc(env(safe-area-inset-bottom) - 14px));
 }
 
+/* Top bar geometry. Below 900px the header is a full-width fixed bar (see
+   Layout.tsx: iOS 26/27 hides its top-edge scroll blur only for an opaque,
+   fixed element), and the content column reserves the same height. From 900px
+   up the header is back in normal flow at the top of the content column. */
+.app-topbar {
+  height: calc(44px + env(safe-area-inset-top));
+  padding-top: env(safe-area-inset-top);
+}
+.app-content-offset {
+  padding-top: calc(44px + env(safe-area-inset-top));
+}
+@media (min-width: 640px) {
+  .app-topbar {
+    height: calc(60px + env(safe-area-inset-top));
+  }
+  .app-content-offset {
+    padding-top: calc(60px + env(safe-area-inset-top));
+  }
+}
+@media (min-width: 900px) {
+  .app-topbar {
+    position: static;
+    height: 60px;
+    padding-top: 0;
+  }
+  .app-content-offset {
+    padding-top: 0;
+  }
+}
+
 /* Sidebar menu scrolls on short desktop windows; keep its scrollbar quiet on the deep green. */
 .sidebar-scroll {
   scrollbar-width: thin;

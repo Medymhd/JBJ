@@ -151,9 +151,12 @@ function Topbar() {
   };
 
   return (
-    // Opaque ivory, no backdrop blur: the page scrolls in <main> below this bar,
-    // never behind it, and backdrop-filter made the bar's text look soft on iOS.
-    <header className="h-[44px] shrink-0 border-b border-jbj-charcoal/10 bg-jbj-ivory sm:h-[60px]">
+    // iOS 26/27 home-screen web apps draw a "scroll pocket" blur over the top
+    // of the page unless WebKit finds a full-width, opaque, fixed bar at the
+    // top edge (without backdrop-filter). Below 900px this header is that bar:
+    // fixed to the viewport, ivory, no blur. On desktop it returns to normal
+    // flow beside the sidebar.
+    <header className="app-topbar fixed top-0 right-0 left-0 z-30 shrink-0 border-b border-jbj-charcoal/10 bg-jbj-ivory">
       <div className="mx-auto flex h-full w-full max-w-[1180px] items-center gap-3 px-4 sm:px-6">
         <NavLink to="/" className="flex items-center gap-2 min-[900px]:hidden" aria-label="JBJ home">
           <Emblem className="h-6 w-6 text-jbj-emerald" draw />
@@ -251,7 +254,8 @@ export default function Layout() {
   return (
     <div className="relative z-10 flex h-dvh overflow-hidden">
       <Sidebar />
-      <div className="flex min-w-0 flex-1 flex-col">
+      {/* The space the fixed top bar occupies below 900px, so the header never overlaps <main>. */}
+      <div className="app-content-offset flex min-w-0 flex-1 flex-col">
         <Topbar />
         <main ref={mainRef} className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain">
           <div key={pathname} className="animate-page-in mx-auto w-full max-w-[1180px] p-4 pt-3 pb-6 sm:p-5 lg:px-6 lg:py-[22px]">

@@ -7,7 +7,11 @@ import { Emblem } from './ui';
  */
 export default function AuthLayout({ children }: { children: ReactNode }) {
   return (
-    <div className="grid min-h-dvh bg-jbj-ivory min-[900px]:grid-cols-[minmax(0,0.92fr)_minmax(0,1.08fr)]">
+    <>
+      {/* iOS 26/27 scroll-pocket: an opaque, full-width, fixed strip at the
+          top edge makes WebKit tint the status bar instead of blurring the page. */}
+      <div aria-hidden className="pointer-events-none fixed top-0 right-0 left-0 z-20 h-3 bg-jbj-ivory min-[900px]:hidden" />
+      <div className="grid min-h-dvh bg-jbj-ivory min-[900px]:grid-cols-[minmax(0,0.92fr)_minmax(0,1.08fr)]">
       <aside className="relative hidden flex-col justify-between overflow-hidden bg-jbj-deep p-10 text-jbj-ivory min-[900px]:flex xl:p-14">
         <div className="flex items-center gap-3">
           <Emblem className="h-[34px] w-[34px] shrink-0 text-jbj-gold" draw />
@@ -44,7 +48,8 @@ export default function AuthLayout({ children }: { children: ReactNode }) {
         <p className="text-center text-[11.5px] text-jbj-muted">
           Membership is by invitation from the committee. No public sign-up.
         </p>
+        </div>
       </div>
-    </div>
+    </>
   );
 }
