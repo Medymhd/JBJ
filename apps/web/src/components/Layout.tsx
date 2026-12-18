@@ -148,7 +148,7 @@ function Topbar() {
   };
 
   return (
-    <header className="h-[60px] shrink-0 border-b border-jbj-charcoal/10 bg-jbj-surface/75 backdrop-blur-md">
+    <header className="h-[50px] shrink-0 border-b border-jbj-charcoal/10 bg-jbj-surface/75 backdrop-blur-md sm:h-[60px]">
       <div className="mx-auto flex h-full w-full max-w-[1180px] items-center gap-3 px-4 sm:px-6">
         <NavLink to="/" className="flex items-center gap-2 min-[900px]:hidden" aria-label="JBJ home">
           <Emblem className="h-6 w-6 text-jbj-emerald" draw />
@@ -249,7 +249,7 @@ export default function Layout() {
       <div className="flex min-w-0 flex-1 flex-col">
         <Topbar />
         <main ref={mainRef} className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain">
-          <div key={pathname} className="animate-page-in mx-auto w-full max-w-[1180px] p-4 pb-6 sm:p-5 lg:px-6 lg:py-[22px]">
+          <div key={pathname} className="animate-page-in mx-auto w-full max-w-[1180px] p-4 pt-3 pb-6 sm:p-5 lg:px-6 lg:py-[22px]">
             <Outlet />
           </div>
         </main>
