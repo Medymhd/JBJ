@@ -114,7 +114,7 @@ before(async () => {
   adminId = superAdmin.id;
 
   const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
-  app = moduleRef.createNestApplication<NestExpressApplication>({ logger: ['error'] });
+  app = moduleRef.createNestApplication<NestExpressApplication>({ logger: ['error'], bodyParser: false });
   configureApp(app);
   await app.init();
 
@@ -557,5 +557,105 @@ test('invite-only membership lifecycle', async (t) => {
       .post('/api/admin/invitations')
       .send({ phone: '+254711111111', fullName: 'Extra Field', tokenHash: 'chosen-by-caller' })
       .expect(400);
+  });
+
+  await t.test('members edit their own profile and manage a profile photo', async () => {
+    // committeeAgent (Yusuf Baloch) is the member editing; admin is another active member.
+    // Both agents are already signed in, so this subtest spends none of the login rate limit.
+    await request(server()).patch('/api/me').send({ fullName: 'No Session' }).expect(401);
+    await request(server()).get(`/api/members/${committeeId}/avatar`).expect(401);
+    await request(server()).get('/api/members/branches').expect(401);
+
+    const branches = await committeeAgent.get('/api/members/branches').expect(200);
+    assert.ok(
+      branches.body.some(
+        (b: { id: string; name: string; location: string }) =>
+          b.id === mumbaiBranchId && b.name === 'Mombasa' && b.location === 'Kenya'
+      )
+    );
+
+    const updated = await committeeAgent
+      .patch('/api/me')
+      .set('Origin', ALLOWED_ORIGIN)
+      .send({
+        fullName: 'Yusuf Said',
+        email: 'Yusuf@Example.com ',
+        household: 'Baloch household',
+        location: 'Mombasa',
+        bio: 'Coordinates the monthly welfare visits.',
+        branchId: mumbaiBranchId
+      })
+      .expect(200);
+    assert.equal(updated.body.fullName, 'Yusuf Said');
+    assert.equal(updated.body.initials, 'YS');
+    assert.equal(updated.body.email, 'yusuf@example.com');
+    assert.equal(updated.body.household, 'Baloch household');
+    assert.equal(updated.body.branch.id, mumbaiBranchId);
+    assert.equal(updated.body.avatarUrl, null);
+    assert.equal('passwordHash' in updated.body, false);
+
+    const stored = await prisma.user.findUniqueOrThrow({ where: { id: committeeId } });
+    assert.equal(stored.bio, 'Coordinates the monthly welfare visits.');
+    assert.equal(stored.branchId, mumbaiBranchId);
+
+    const updateAudit = await prisma.auditLog.findFirst({ where: { action: 'profile.updated', targetId: committeeId } });
+    assert.equal(updateAudit?.actorId, committeeId);
+    assert.deepEqual(updateAudit?.metadata, { fields: ['fullName', 'household', 'location', 'bio', 'email', 'branch'] });
+
+    // Another member already owns that email; self-service cannot take it.
+    await admin.patch('/api/me').send({ email: 'yusuf@example.com' }).expect(409);
+
+    // Unknown fields, including privilege fields, are rejected rather than ignored.
+    await admin.patch('/api/me').send({ role: Role.SUPER_ADMIN }).expect(400);
+    await admin.patch('/api/me').send({ status: UserStatus.ACTIVE }).expect(400);
+    await admin.patch('/api/me').send({ fullName: 'X' }).expect(400);
+    await admin.patch('/api/me').send({ email: 'not-an-email' }).expect(400);
+    await admin.patch('/api/me').send({ branchId: 'no-such-branch' }).expect(400);
+    await admin.patch('/api/me').send({ bio: 'x'.repeat(501) }).expect(400);
+
+    // Empty strings and null clear optional fields.
+    const cleared = await admin.patch('/api/me').send({ household: '', email: null }).expect(200);
+    assert.equal(cleared.body.household, null);
+    assert.equal(cleared.body.email, null);
+
+    // Avatars: only real JPEG/PNG/WebP bytes are stored.
+    const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01]);
+    await committeeAgent.put('/api/me/avatar').send({ image: 'https://example.com/me.jpg' }).expect(400);
+    await committeeAgent.put('/api/me/avatar').send({ image: 'data:image/png;base64,aGVsbG8=' }).expect(400);
+    await committeeAgent.put('/api/me/avatar').send({ text: 'not an image' }).expect(400);
+
+    const withPhoto = await committeeAgent
+      .put('/api/me/avatar')
+      .send({ image: `data:image/jpeg;base64,${jpeg.toString('base64')}` })
+      .expect(200);
+    const avatarUrl = withPhoto.body.avatarUrl as string;
+    assert.match(avatarUrl, new RegExp(`^/api/members/${committeeId}/avatar\\?v=\\d+$`));
+    const photoRow = await prisma.userPhoto.findUnique({ where: { userId: committeeId } });
+    assert.equal(photoRow?.mime, 'image/jpeg');
+    assert.equal(photoRow?.data.length, jpeg.length);
+    assert.ok(await prisma.auditLog.findFirst({ where: { action: 'profile.avatar_updated', targetId: committeeId } }));
+
+    const ownPhoto = await committeeAgent.get(avatarUrl).expect(200);
+    assert.equal(ownPhoto.headers['content-type'], 'image/jpeg');
+    assert.equal(ownPhoto.headers['cache-control'], 'private, max-age=86400');
+    assert.ok(Buffer.isBuffer(ownPhoto.body));
+    assert.ok((ownPhoto.body as Buffer).equals(jpeg));
+
+    // Active members can see each other's photo; the session profile carries the URL too.
+    await admin.get(`/api/members/${committeeId}/avatar`).expect(200);
+    const meWithPhoto = await committeeAgent.get('/api/auth/me').expect(200);
+    assert.match(meWithPhoto.body.avatarUrl as string, new RegExp(`^/api/members/${committeeId}/avatar\\?v=\\d+$`));
+
+    // Removing the photo clears the URL and the route.
+    const withoutPhoto = await committeeAgent.delete('/api/me/avatar').expect(200);
+    assert.equal(withoutPhoto.body.avatarUrl, null);
+    await committeeAgent.get(avatarUrl).expect(404);
+    await admin.get('/api/members/no-such-member/avatar').expect(404);
+    const photoGone = await prisma.userPhoto.findUnique({ where: { userId: committeeId } });
+    assert.equal(photoGone, null);
+    assert.ok(await prisma.auditLog.findFirst({ where: { action: 'profile.avatar_removed', targetId: committeeId } }));
+
+    // A request body above the JSON limit is refused instead of crashing the API.
+    await committeeAgent.put('/api/me/avatar').send({ image: `data:image/jpeg;base64,${'A'.repeat(2_100_000)}` }).expect(413);
   });
 });

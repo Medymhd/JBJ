@@ -94,9 +94,22 @@ model User {
   sessions        Session[]
   invitationsSent Invitation[] @relation("InvitationsSent")
   auditLogs       AuditLog[]   @relation("AuditActor")
+  photo           UserPhoto?
 
   @@index([status])
   @@index([branchId])
+}
+
+// Profile photos live in Postgres for the concept: one row per member, capped
+// at 1.2 MB after the API checks the bytes really are JPEG, PNG or WebP. The
+// media pipeline (object storage + derived sizes) replaces this later.
+model UserPhoto {
+  userId    String   @id
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  mime      String
+  data      Bytes
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 }
 
 model Session {

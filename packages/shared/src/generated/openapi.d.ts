@@ -311,6 +311,75 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/me": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Update your own profile */
+        patch: operations["MeController_update"];
+        trace?: never;
+    };
+    "/api/me/avatar": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Upload or replace your profile photo (JPEG, PNG or WebP data URL) */
+        put: operations["MeController_uploadAvatar"];
+        post?: never;
+        /** Remove your profile photo */
+        delete: operations["MeController_removeAvatar"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/members/branches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Branches a member can choose from */
+        get: operations["MembersController_listBranches"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/members/{id}/avatar": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Profile photo of an active member (or your own) */
+        get: operations["MembersController_avatar"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -403,6 +472,11 @@ export interface components {
             fullName: string;
             /** @example AA */
             initials: string;
+            /**
+             * @description Same-origin URL of the profile photo, versioned so a new upload is fetched immediately
+             * @example /api/members/ckx123/avatar?v=1797600000000
+             */
+            avatarUrl?: string | null;
             /** @example +254712345678 */
             phone: string;
             /** @example amina@example.com */
@@ -534,6 +608,36 @@ export interface components {
             userAgent?: string | null;
             /** Format: date-time */
             createdAt: string;
+        };
+        UpdateMeDto: {
+            /**
+             * @description 2 to 120 characters
+             * @example Medy Baloch
+             */
+            fullName?: string;
+            /**
+             * @description Send null or an empty string to remove the email
+             * @example amina@example.com
+             */
+            email?: string | null;
+            /** @description Send null or an empty string to clear */
+            household?: string | null;
+            /**
+             * @description Town or city. Send null or an empty string to clear
+             * @example Mombasa
+             */
+            location?: string | null;
+            /** @description A short introduction. Send null or an empty string to clear */
+            bio?: string | null;
+            /** @description Branch id, or null to clear the branch */
+            branchId?: string | null;
+        };
+        UploadAvatarDto: {
+            /**
+             * @description A square JPEG, PNG or WebP picture as a data URL. The web app crops and resizes to 512px before sending; the API accepts up to 1.2 MB decoded.
+             * @example data:image/jpeg;base64,/9j/4AAQSkZJRgABAQ…
+             */
+            image: string;
         };
     };
     responses: never;
@@ -1240,6 +1344,177 @@ export interface operations {
             };
             /** @description Signed in, but this role is not allowed to do that */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    MeController_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateMeDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProfileDto"];
+                };
+            };
+            /** @description Validation error or unknown branch */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No valid session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Email already belongs to another member */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    MeController_uploadAvatar: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UploadAvatarDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProfileDto"];
+                };
+            };
+            /** @description Not a JPEG, PNG or WebP image, or larger than 1.2 MB */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No valid session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    MeController_removeAvatar: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProfileDto"];
+                };
+            };
+            /** @description No valid session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    MembersController_listBranches: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BranchDto"][];
+                };
+            };
+            /** @description No valid session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    MembersController_avatar: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The image bytes */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/jpeg": string;
+                    "image/png": string;
+                    "image/webp": string;
+                };
+            };
+            /** @description No valid session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No profile photo was found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

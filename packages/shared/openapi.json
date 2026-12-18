@@ -797,6 +797,211 @@
           "admin"
         ]
       }
+    },
+    "/api/me": {
+      "patch": {
+        "operationId": "MeController_update",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateMeDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProfileDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation error or unknown branch"
+          },
+          "401": {
+            "description": "No valid session"
+          },
+          "409": {
+            "description": "Email already belongs to another member"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "Update your own profile",
+        "tags": [
+          "me"
+        ]
+      }
+    },
+    "/api/me/avatar": {
+      "put": {
+        "operationId": "MeController_uploadAvatar",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UploadAvatarDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProfileDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not a JPEG, PNG or WebP image, or larger than 1.2 MB"
+          },
+          "401": {
+            "description": "No valid session"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "Upload or replace your profile photo (JPEG, PNG or WebP data URL)",
+        "tags": [
+          "me"
+        ]
+      },
+      "delete": {
+        "operationId": "MeController_removeAvatar",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProfileDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid session"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "Remove your profile photo",
+        "tags": [
+          "me"
+        ]
+      }
+    },
+    "/api/members/branches": {
+      "get": {
+        "operationId": "MembersController_listBranches",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/BranchDto"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid session"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "Branches a member can choose from",
+        "tags": [
+          "members"
+        ]
+      }
+    },
+    "/api/members/{id}/avatar": {
+      "get": {
+        "operationId": "MembersController_avatar",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The image bytes",
+            "content": {
+              "image/jpeg": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "image/png": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "image/webp": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid session"
+          },
+          "404": {
+            "description": "No profile photo was found"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "Profile photo of an active member (or your own)",
+        "tags": [
+          "members"
+        ]
+      }
     }
   },
   "info": {
@@ -1067,6 +1272,12 @@
           "initials": {
             "type": "string",
             "example": "AA"
+          },
+          "avatarUrl": {
+            "type": "string",
+            "nullable": true,
+            "description": "Same-origin URL of the profile photo, versioned so a new upload is fetched immediately",
+            "example": "/api/members/ckx123/avatar?v=1797600000000"
           },
           "phone": {
             "type": "string",
@@ -1506,6 +1717,56 @@
           "id",
           "action",
           "createdAt"
+        ]
+      },
+      "UpdateMeDto": {
+        "type": "object",
+        "properties": {
+          "fullName": {
+            "type": "string",
+            "example": "Medy Baloch",
+            "description": "2 to 120 characters"
+          },
+          "email": {
+            "type": "string",
+            "nullable": true,
+            "example": "amina@example.com",
+            "description": "Send null or an empty string to remove the email"
+          },
+          "household": {
+            "type": "string",
+            "nullable": true,
+            "description": "Send null or an empty string to clear"
+          },
+          "location": {
+            "type": "string",
+            "nullable": true,
+            "example": "Mombasa",
+            "description": "Town or city. Send null or an empty string to clear"
+          },
+          "bio": {
+            "type": "string",
+            "nullable": true,
+            "description": "A short introduction. Send null or an empty string to clear"
+          },
+          "branchId": {
+            "type": "string",
+            "nullable": true,
+            "description": "Branch id, or null to clear the branch"
+          }
+        }
+      },
+      "UploadAvatarDto": {
+        "type": "object",
+        "properties": {
+          "image": {
+            "type": "string",
+            "description": "A square JPEG, PNG or WebP picture as a data URL. The web app crops and resizes to 512px before sending; the API accepts up to 1.2 MB decoded.",
+            "example": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQ…"
+          }
+        },
+        "required": [
+          "image"
         ]
       }
     }

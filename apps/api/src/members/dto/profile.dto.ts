@@ -22,6 +22,14 @@ export class ProfileDto {
   @ApiProperty({ example: 'AA' })
   initials!: string;
 
+  @ApiPropertyOptional({
+    type: String,
+    nullable: true,
+    description: 'Same-origin URL of the profile photo, versioned so a new upload is fetched immediately',
+    example: '/api/members/ckx123/avatar?v=1797600000000'
+  })
+  avatarUrl!: string | null;
+
   @ApiProperty({ example: '+254712345678' })
   phone!: string;
 

@@ -1,18 +1,371 @@
+import { useEffect, useRef, useState } from 'react';
+import type { ChangeEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { BadgeCheck, CalendarDays, Gift, Home, LogOut, Mail, MapPin, Phone, Shield, Users } from 'lucide-react';
-import { ROLE_LABELS, canManageMembers, prettyPhone } from '@jbj/shared';
+import { useMutation, useQuery } from '@tanstack/react-query';
+import { useForm } from 'react-hook-form';
+import { zodResolver } from '@hookform/resolvers/zod';
+import type { z } from 'zod';
+import {
+  BadgeCheck,
+  CalendarDays,
+  Camera,
+  Gift,
+  Home,
+  LogOut,
+  Mail,
+  MapPin,
+  Pencil,
+  Phone,
+  Shield,
+  Trash2,
+  Users
+} from 'lucide-react';
+import { ROLE_LABELS, apiErrorMessage, canManageMembers, prettyPhone, profileUpdateSchema } from '@jbj/shared';
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  Field,
+  FormAlert,
+  Input,
+  Select,
+  Spinner,
+  Textarea
+} from '@jbj/ui';
 import { Avatar, Button, Card, Eyebrow } from '../components/ui';
+import { api, unwrap } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { formatDate } from '../lib/format';
+import { AVATAR_ACCEPT, isAcceptedImage, squareAvatarDataUrl } from '../lib/image';
+import type { Profile as ProfileData } from '../lib/types';
+
+type ProfileFormInput = z.input<typeof profileUpdateSchema>;
+type ProfileFormOutput = z.output<typeof profileUpdateSchema>;
+
+function defaultsFromUser(user: ProfileData): ProfileFormInput {
+  return {
+    fullName: user.fullName,
+    email: user.email ?? '',
+    household: user.household ?? '',
+    location: user.location ?? '',
+    bio: user.bio ?? '',
+    branchId: user.branch?.id ?? ''
+  };
+}
+
+/** Image handling throws plain Errors (friendly text); API failures arrive as Nest error bodies. */
+function describePhotoError(error: unknown, fallback: string) {
+  if (error instanceof TypeError) return 'Check your connection and try again.';
+  if (error instanceof Error) return error.message;
+  return apiErrorMessage(error, fallback);
+}
+
+function EditProfileDialog({
+  open,
+  onOpenChange,
+  user,
+  onChanged
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  user: ProfileData;
+  onChanged: (updated: ProfileData, message: string) => void;
+}) {
+  const [failure, setFailure] = useState<string | null>(null);
+  const [photoNote, setPhotoNote] = useState<string | null>(null);
+  const [photoBusy, setPhotoBusy] = useState(false);
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  const form = useForm<ProfileFormInput, unknown, ProfileFormOutput>({
+    resolver: zodResolver(profileUpdateSchema),
+    mode: 'onTouched',
+    defaultValues: defaultsFromUser(user)
+  });
+
+  // Fill the form from the saved profile each time the dialog opens. A photo
+  // upload while it is open must not reset whatever the member has typed.
+  useEffect(() => {
+    if (!open) return;
+    form.reset(defaultsFromUser(user));
+    setFailure(null);
+    setPhotoNote(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
+
+  const branches = useQuery({
+    queryKey: ['members', 'branches'],
+    queryFn: async () => unwrap(await api.GET('/api/members/branches')),
+    staleTime: 5 * 60_000,
+    enabled: open
+  });
+  // Controlled so the saved branch shows correctly even when the options load
+  // after the dialog opens (registering an uncontrolled select would leave it
+  // on "No branch yet" — and a save would then clear the member's branch).
+  const branchValue = form.watch('branchId');
+
+  function handleOpenChange(next: boolean) {
+    if (!next) {
+      setFailure(null);
+      setPhotoNote(null);
+      save.reset();
+    }
+    onOpenChange(next);
+  }
+
+  const save = useMutation({
+    mutationFn: async (values: ProfileFormOutput) =>
+      unwrap(
+        await api.PATCH('/api/me', {
+          body: {
+            fullName: values.fullName,
+            email: values.email === '' ? null : values.email,
+            household: values.household === '' ? null : values.household,
+            location: values.location === '' ? null : values.location,
+            bio: values.bio === '' ? null : values.bio,
+            branchId: values.branchId === '' ? null : values.branchId
+          }
+        })
+      ),
+    onSuccess: (updated) => {
+      handleOpenChange(false);
+      onChanged(updated, 'Profile updated.');
+    },
+    onError: (error) => setFailure(apiErrorMessage(error, 'Could not save your profile. Try again in a moment.'))
+  });
+
+  const removePhoto = useMutation({
+    mutationFn: async () => unwrap(await api.DELETE('/api/me/avatar')),
+    onMutate: () => {
+      setFailure(null);
+      setPhotoNote(null);
+    },
+    onSuccess: (updated) => {
+      setPhotoNote('Photo removed.');
+      onChanged(updated, 'Profile photo removed.');
+    },
+    onError: (error) => setFailure(describePhotoError(error, 'Could not remove your photo. Try again in a moment.'))
+  });
+
+  async function choosePhoto(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    // Clear the input so choosing the same file again still fires a change.
+    event.target.value = '';
+    if (!file) return;
+    setFailure(null);
+    setPhotoNote(null);
+    if (!isAcceptedImage(file)) {
+      setFailure('Choose a JPEG, PNG or WebP picture.');
+      return;
+    }
+    if (file.size > 20 * 1024 * 1024) {
+      setFailure('That picture is very large. Choose one under 20 MB.');
+      return;
+    }
+    setPhotoBusy(true);
+    try {
+      const image = await squareAvatarDataUrl(file);
+      const updated = await unwrap(await api.PUT('/api/me/avatar', { body: { image } }));
+      setPhotoNote('Photo saved.');
+      onChanged(updated, 'Profile photo updated.');
+    } catch (error) {
+      setFailure(describePhotoError(error, 'Could not update your photo. Try again in a moment.'));
+    } finally {
+      setPhotoBusy(false);
+    }
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={handleOpenChange}>
+      <DialogContent
+        title="Edit profile"
+        description="Your phone number and role stay with the committee. Everything else here is yours."
+        className="max-w-[480px]"
+      >
+        <form
+          noValidate
+          className="grid gap-3.5"
+          onSubmit={form.handleSubmit((values) => {
+            setFailure(null);
+            save.mutate(values);
+          })}
+        >
+          <div className="flex items-center gap-3 rounded-2xl border border-jbj-charcoal/10 bg-jbj-soft/70 p-3">
+            <div className="relative shrink-0">
+              <Avatar
+                initials={user.initials}
+                src={user.avatarUrl}
+                size="lg"
+                tone="bg-jbj-gold text-[#3a2613]"
+                className="h-[64px] w-[64px] border-2 border-jbj-ivory text-[18px] shadow-[0_6px_16px_rgba(0,0,0,0.1)]"
+              />
+              {photoBusy ? (
+                <span className="absolute inset-0 grid place-items-center rounded-full bg-jbj-deep/45 text-jbj-ivory">
+                  <Spinner />
+                </span>
+              ) : null}
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="text-[13px] font-bold">Profile photo</div>
+              <p className="mt-0.5 text-[11.5px] leading-relaxed text-jbj-muted">
+                JPEG, PNG or WebP. We crop it square so it looks right everywhere.
+              </p>
+              <div className="mt-2 flex flex-wrap gap-2">
+                <input
+                  ref={fileRef}
+                  id="profile-photo-input"
+                  type="file"
+                  accept={AVATAR_ACCEPT}
+                  className="sr-only"
+                  onChange={(event) => void choosePhoto(event)}
+                  aria-label="Upload profile photo"
+                />
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  disabled={photoBusy}
+                  onClick={() => fileRef.current?.click()}
+                >
+                  {photoBusy ? (
+                    <>
+                      <Spinner /> Uploading…
+                    </>
+                  ) : (
+                    <>
+                      <Camera className="h-3 w-3" strokeWidth={1.8} /> {user.avatarUrl ? 'Change photo' : 'Upload photo'}
+                    </>
+                  )}
+                </Button>
+                {user.avatarUrl ? (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    disabled={photoBusy || removePhoto.isPending}
+                    onClick={() => removePhoto.mutate()}
+                  >
+                    <Trash2 className="h-3 w-3" strokeWidth={1.8} /> Remove
+                  </Button>
+                ) : null}
+              </div>
+            </div>
+          </div>
+          {photoNote ? <FormAlert tone="success">{photoNote}</FormAlert> : null}
+
+          <Field label="Full name" htmlFor="profile-name" error={form.formState.errors.fullName?.message}>
+            <Input
+              id="profile-name"
+              autoComplete="name"
+              invalid={Boolean(form.formState.errors.fullName)}
+              {...form.register('fullName')}
+            />
+          </Field>
+          <Field
+            label="Email"
+            optional
+            htmlFor="profile-email"
+            hint="Used only for occasional Jammat notices."
+            error={form.formState.errors.email?.message}
+          >
+            <Input
+              id="profile-email"
+              type="email"
+              inputMode="email"
+              autoComplete="email"
+              placeholder="you@example.com"
+              invalid={Boolean(form.formState.errors.email)}
+              {...form.register('email')}
+            />
+          </Field>
+          <div className="grid gap-3.5 sm:grid-cols-2">
+            <Field label="Household" optional htmlFor="profile-household" error={form.formState.errors.household?.message}>
+              <Input
+                id="profile-household"
+                placeholder="e.g. Baloch household"
+                invalid={Boolean(form.formState.errors.household)}
+                {...form.register('household')}
+              />
+            </Field>
+            <Field label="Town or city" optional htmlFor="profile-location" error={form.formState.errors.location?.message}>
+              <Input
+                id="profile-location"
+                placeholder="Mombasa"
+                invalid={Boolean(form.formState.errors.location)}
+                {...form.register('location')}
+              />
+            </Field>
+          </div>
+          <Field label="Branch" optional htmlFor="profile-branch" error={form.formState.errors.branchId?.message}>
+            <Select
+              id="profile-branch"
+              value={branchValue}
+              disabled={branches.isLoading}
+              onChange={(event) => form.setValue('branchId', event.target.value, { shouldDirty: true })}
+            >
+              <option value="">{branches.isLoading ? 'Loading branches…' : 'No branch yet'}</option>
+              {(branches.data ?? []).map((branch) => (
+                <option key={branch.id} value={branch.id}>
+                  {branch.name}
+                  {branch.location ? ` · ${branch.location}` : ''}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <Field
+            label="About you"
+            optional
+            htmlFor="profile-bio"
+            hint="A line or two — your work, your family, what you help with."
+            error={form.formState.errors.bio?.message}
+          >
+            <Textarea
+              id="profile-bio"
+              rows={3}
+              maxLength={500}
+              placeholder="Tell the family a little about yourself."
+              invalid={Boolean(form.formState.errors.bio)}
+              {...form.register('bio')}
+            />
+          </Field>
+
+          {failure ? <FormAlert>{failure}</FormAlert> : null}
+          <div className="mt-1 flex items-center justify-end gap-2">
+            <DialogClose asChild>
+              <Button type="button" variant="ghost" size="sm">
+                Cancel
+              </Button>
+            </DialogClose>
+            <Button type="submit" variant="primary" disabled={save.isPending}>
+              {save.isPending ? (
+                <>
+                  <Spinner /> Saving…
+                </>
+              ) : (
+                'Save changes'
+              )}
+            </Button>
+          </div>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
 
 export default function Profile() {
-  const { user, signOut } = useAuth();
+  const { user, setUser, signOut } = useAuth();
   const navigate = useNavigate();
+  const [editOpen, setEditOpen] = useState(false);
+  const [notice, setNotice] = useState<{ tone: 'success' | 'error'; text: string } | null>(null);
   if (!user) return null;
 
   const handleSignOut = async () => {
     await signOut();
     navigate('/signin', { replace: true });
+  };
+
+  const handleChanged = (updated: ProfileData, message: string) => {
+    setUser(updated);
+    setNotice({ tone: 'success', text: message });
   };
 
   const rows = [
@@ -26,7 +379,11 @@ export default function Profile() {
   ];
 
   const joinedShort = new Date(user.joinedAt).toLocaleDateString('en-KE', { month: 'short', year: 'numeric' });
-  const place = [user.location, user.branch?.name].filter(Boolean).join(', ');
+  const placeParts = [user.location, user.branch?.name].filter((part): part is string => Boolean(part));
+  const place =
+    placeParts.length === 2 && placeParts[0]?.toLowerCase() === placeParts[1]?.toLowerCase()
+      ? placeParts[0]
+      : placeParts.join(', ');
 
   return (
     <div className="mx-auto max-w-[720px]">
@@ -38,25 +395,44 @@ export default function Profile() {
       </div>
 
       <div className="relative z-10 px-4">
-        <div className="-mt-9">
+        <div className="relative -mt-9 w-fit">
           <Avatar
             initials={user.initials}
+            src={user.avatarUrl}
             tone="bg-jbj-gold text-[#3a2613]"
             size="lg"
             className="border-[3px] border-jbj-ivory shadow-[0_6px_18px_rgba(0,0,0,0.12)]"
           />
+          <button
+            type="button"
+            onClick={() => setEditOpen(true)}
+            aria-label="Edit profile and photo"
+            className="absolute -right-1 -bottom-1 grid h-8 w-8 cursor-pointer place-items-center rounded-full border-2 border-jbj-ivory bg-jbj-emerald text-jbj-ivory shadow-md transition hover:bg-jbj-deep focus-visible:ring-2 focus-visible:ring-jbj-gold focus-visible:outline-none"
+          >
+            <Camera className="h-3.5 w-3.5" strokeWidth={1.8} />
+          </button>
         </div>
         <div className="mt-2.5 flex flex-wrap items-end justify-between gap-2">
-          <div>
+          <div className="min-w-0">
             <h1 className="font-display text-[30px] leading-none font-semibold">{user.fullName}</h1>
             <p className="mt-1 text-[12.5px] text-jbj-muted">
               {[user.branch?.name, user.household].filter(Boolean).join(' · ') || 'Jamnagar Baloch Jammat'}
             </p>
           </div>
-          <span className="inline-flex items-center gap-1 pb-1 text-[11.5px] font-extrabold tracking-wide text-jbj-emerald uppercase">
-            <BadgeCheck className="h-3.5 w-3.5" strokeWidth={1.8} /> Verified member
-          </span>
+          <div className="flex flex-col items-end gap-1.5 pb-0.5">
+            <span className="inline-flex items-center gap-1 text-[11.5px] font-extrabold tracking-wide text-jbj-emerald uppercase">
+              <BadgeCheck className="h-3.5 w-3.5" strokeWidth={1.8} /> Verified member
+            </span>
+            <Button variant="secondary" size="sm" onClick={() => setEditOpen(true)}>
+              <Pencil className="h-3 w-3" strokeWidth={1.8} /> Edit profile
+            </Button>
+          </div>
         </div>
+        {notice ? (
+          <FormAlert tone={notice.tone} className="mt-3">
+            {notice.text}
+          </FormAlert>
+        ) : null}
       </div>
 
       <div className="mt-3 grid grid-cols-3 gap-2 px-1">
@@ -78,15 +454,14 @@ export default function Profile() {
       <Card className="mt-3 p-4">
         <Eyebrow>About</Eyebrow>
         <p className="text-[13px] leading-relaxed text-[#3d3f37]">
-          {user.bio?.trim() ||
-            'A member of the Jamnagar Baloch Jammat family. This space will grow to hold a short introduction, your household and the work you help with.'}
+          {user.bio?.trim() || 'No introduction yet. Add a line or two about yourself, your household and the work you help with.'}
         </p>
         <div className="my-3 h-px bg-jbj-charcoal/10" />
         <div className="flex items-center gap-2 text-[12px] text-jbj-muted">
           <MapPin className="h-3.5 w-3.5 text-jbj-bronze" strokeWidth={1.7} /> {place || 'Kenya'}
         </div>
         <div className="mt-1.5 flex items-center gap-2 text-[12px] text-jbj-muted">
-          <Mail className="h-3.5 w-3.5 text-jbj-bronze" strokeWidth={1.7} />{' '}
+          <Mail className="h-3.5 w-3.5 shrink-0 text-jbj-bronze" strokeWidth={1.7} />{' '}
           {user.email ?? 'No email on file — the committee can reach you by phone'}
         </div>
       </Card>
@@ -139,6 +514,8 @@ export default function Profile() {
           })}
         </div>
       </Card>
+
+      <EditProfileDialog open={editOpen} onOpenChange={setEditOpen} user={user} onChanged={handleChanged} />
     </div>
   );
 }

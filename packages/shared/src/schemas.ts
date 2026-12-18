@@ -63,6 +63,19 @@ export const completeRegistrationSchema = z
     message: 'The two passwords do not match.'
   });
 
+export const profileUpdateSchema = z.object({
+  fullName: z
+    .string()
+    .trim()
+    .min(2, 'Enter your full name.')
+    .max(120, 'That name is too long.'),
+  household: z.string().trim().max(120, 'Keep this under 120 characters.'),
+  location: z.string().trim().max(120, 'Keep this under 120 characters.'),
+  bio: z.string().trim().max(500, 'Keep your introduction under 500 characters.'),
+  email: z.union([z.literal(''), z.email('Enter a valid email address.')]),
+  branchId: z.string()
+});
+
 export const createInvitationSchema = z.object({
   fullName: z
     .string()
@@ -81,4 +94,5 @@ export type SignInValues = z.output<typeof signInSchema>;
 export type RequestLoginOtpValues = z.output<typeof requestLoginOtpSchema>;
 export type VerifyLoginOtpValues = z.output<typeof verifyLoginOtpSchema>;
 export type CompleteRegistrationValues = z.output<typeof completeRegistrationSchema>;
+export type ProfileUpdateValues = z.output<typeof profileUpdateSchema>;
 export type CreateInvitationValues = z.output<typeof createInvitationSchema>;

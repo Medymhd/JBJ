@@ -1,5 +1,14 @@
-import type { Branch, User } from '@prisma/client';
+import type { Branch, Prisma, User } from '@prisma/client';
 import type { ProfileDto } from './dto/profile.dto';
+
+/**
+ * Everything a profile needs, and never the photo bytes: the image is served
+ * by its own route so ordinary profile reads stay small.
+ */
+export const profileInclude = {
+  branch: true,
+  photo: { select: { updatedAt: true } }
+} satisfies Prisma.UserInclude;
 
 export function initialsOf(fullName: string) {
   const parts = fullName.trim().split(/\s+/).filter(Boolean);
@@ -10,11 +19,16 @@ export function initialsOf(fullName: string) {
 }
 
 /** The shape returned for a member profile. Never includes secrets. */
-export function toProfile(user: User & { branch: Branch | null }): ProfileDto {
+export function toProfile(
+  user: User & { branch: Branch | null; photo?: { updatedAt: Date } | null }
+): ProfileDto {
   return {
     id: user.id,
     fullName: user.fullName,
     initials: initialsOf(user.fullName),
+    avatarUrl: user.photo
+      ? `/api/members/${encodeURIComponent(user.id)}/avatar?v=${user.photo.updatedAt.getTime()}`
+      : null,
     phone: user.phone,
     email: user.email,
     role: user.role,

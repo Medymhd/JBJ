@@ -14,6 +14,7 @@ import { ThrottlerStorageModule } from './common/throttler/throttler-storage.mod
 import { validateEnv } from './config/env';
 import { HealthModule } from './health/health.module';
 import { JobsModule } from './jobs/jobs.module';
+import { MembersModule } from './members/members.module';
 import { PrismaModule } from './prisma/prisma.module';
 import { SmsModule } from './sms/sms.module';
 
@@ -41,7 +42,8 @@ import { SmsModule } from './sms/sms.module';
     JobsModule,
     HealthModule,
     AuthModule,
-    AdminModule
+    AdminModule,
+    MembersModule
   ],
   providers: [
     { provide: APP_GUARD, useClass: ThrottlerGuard },

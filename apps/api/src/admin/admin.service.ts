@@ -12,7 +12,7 @@ import { AuditService } from '../audit/audit.service';
 import { randomToken, sha256 } from '../auth/session.util';
 import { requestMeta, type AuthUser } from '../common/auth-user';
 import type { BranchDto } from '../members/dto/profile.dto';
-import { toProfile } from '../members/profile';
+import { profileInclude, toProfile } from '../members/profile';
 import { PrismaService } from '../prisma/prisma.service';
 import { SmsService } from '../sms/sms.service';
 import type {
@@ -193,7 +193,7 @@ export class AdminService {
     const users = await this.prisma.user.findMany({
       where: { status: UserStatus.PENDING_APPROVAL },
       orderBy: { createdAt: 'asc' },
-      include: { branch: true }
+      include: profileInclude
     });
     return users.map(toProfile);
   }
@@ -226,7 +226,7 @@ export class AdminService {
         },
         tx
       );
-      return tx.user.findUniqueOrThrow({ where: { id: user.id }, include: { branch: true } });
+      return tx.user.findUniqueOrThrow({ where: { id: user.id }, include: profileInclude });
     });
 
     await this.sms.sendApproved(approved.phone, approved.fullName);
@@ -261,7 +261,7 @@ export class AdminService {
         },
         tx
       );
-      return tx.user.findUniqueOrThrow({ where: { id: user.id }, include: { branch: true } });
+      return tx.user.findUniqueOrThrow({ where: { id: user.id }, include: profileInclude });
     });
 
     await this.sms.sendRejected(rejected.phone, rejected.fullName);
@@ -275,7 +275,7 @@ export class AdminService {
 
       // Repeating the role a member already holds is a quiet no-op: no audit row.
       if (user.role === dto.role) {
-        return tx.user.findUniqueOrThrow({ where: { id: user.id }, include: { branch: true } });
+        return tx.user.findUniqueOrThrow({ where: { id: user.id }, include: profileInclude });
       }
 
       if (user.id === actor.id) {
@@ -294,7 +294,7 @@ export class AdminService {
       const changed = await tx.user.update({
         where: { id: user.id },
         data: { role: dto.role },
-        include: { branch: true }
+        include: profileInclude
       });
       await this.audit.record(
         {

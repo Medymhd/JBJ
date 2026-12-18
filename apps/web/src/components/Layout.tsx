@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   Bell,
@@ -119,7 +119,7 @@ function Sidebar() {
         to="/profile"
         className="relative z-10 mt-auto flex items-center gap-2.5 border-t border-jbj-ivory/12 pt-3 transition hover:opacity-90"
       >
-        <Avatar initials={user.initials} tone="bg-jbj-gold text-[#3a2613]" size="sm" />
+        <Avatar initials={user.initials} src={user.avatarUrl} tone="bg-jbj-gold text-[#3a2613]" size="sm" />
         <span className="min-w-0">
           <span className="block truncate text-[14px] leading-tight font-bold">{user.fullName}</span>
           <span className="mt-0.5 block truncate text-[11.5px] text-jbj-ivory/55">
@@ -174,7 +174,7 @@ function Topbar() {
             <span className="absolute top-[5px] right-[5px] h-1.5 w-1.5 rounded-full border border-jbj-surface bg-jbj-terracotta" />
           </IconButton>
           <button onClick={() => navigate('/profile')} aria-label={`Your profile, ${user.fullName}`} className="cursor-pointer rounded-full transition hover:scale-105">
-            <Avatar initials={user.initials} />
+            <Avatar initials={user.initials} src={user.avatarUrl} />
           </button>
           <IconButton label="Sign out" onClick={() => void handleSignOut()} disabled={leaving}>
             <LogOut className="h-[15px] w-[15px]" strokeWidth={1.7} />
@@ -193,11 +193,18 @@ const bottomNav = [
   { to: '/messages', label: 'Messages', icon: MessageCircle }
 ];
 
+/**
+ * The bottom dock is a real row of the app shell on small screens, not a
+ * fixed layer: the page scrolls in the middle of the shell, so content can
+ * never slide underneath the dock. Opaque, with the safe-area inset as its
+ * only bottom padding.
+ */
 function BottomNav() {
   return (
     <nav
       aria-label="Main"
-      className="fixed right-0 bottom-0 left-0 z-40 flex items-center justify-around border-t border-jbj-bronze/25 bg-jbj-ivory/95 px-2 pt-1.5 pb-[max(8px,env(safe-area-inset-bottom))] shadow-[0_-8px_26px_rgba(37,40,32,0.08)] backdrop-blur-md min-[900px]:hidden"
+      data-dock
+      className="relative z-30 flex shrink-0 items-center justify-around border-t border-jbj-bronze/25 bg-jbj-ivory px-2 pt-1.5 pb-[max(8px,env(safe-area-inset-bottom))] shadow-[0_-8px_26px_rgba(37,40,32,0.08)] min-[900px]:hidden"
     >
       {bottomNav.map((item) => {
         const Icon = item.icon;
@@ -229,18 +236,25 @@ function BottomNav() {
 
 export default function Layout() {
   const { pathname } = useLocation();
+  const mainRef = useRef<HTMLElement>(null);
+
+  // Only <main> scrolls; start each new screen at the top of it.
+  useEffect(() => {
+    mainRef.current?.scrollTo({ top: 0 });
+  }, [pathname]);
+
   return (
-    <div className="relative z-10 flex min-h-dvh">
+    <div className="relative z-10 flex h-dvh overflow-hidden">
       <Sidebar />
       <div className="flex min-w-0 flex-1 flex-col">
         <Topbar />
-        <main className="min-w-0 flex-1 pb-24 min-[900px]:pb-0">
-          <div key={pathname} className="animate-page-in mx-auto w-full max-w-[1180px] p-4 sm:p-5 lg:px-6 lg:py-[22px]">
+        <main ref={mainRef} className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain">
+          <div key={pathname} className="animate-page-in mx-auto w-full max-w-[1180px] p-4 pb-6 sm:p-5 lg:px-6 lg:py-[22px]">
             <Outlet />
           </div>
         </main>
+        <BottomNav />
       </div>
-      <BottomNav />
     </div>
   );
 }

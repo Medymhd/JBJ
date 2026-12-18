@@ -13,7 +13,7 @@ import type { Request } from 'express';
 import { AuditService } from '../audit/audit.service';
 import { requestMeta } from '../common/auth-user';
 import { maskPhone } from '../common/phone';
-import { toProfile } from '../members/profile';
+import { profileInclude, toProfile } from '../members/profile';
 import { PrismaService } from '../prisma/prisma.service';
 import { SmsService } from '../sms/sms.service';
 import type { CompleteRegistrationDto, LoginDto } from './dto/auth.dto';
@@ -234,7 +234,7 @@ export class AuthService {
             phoneVerifiedAt: now,
             invitedById: invite.invitedById
           },
-          include: { branch: true }
+          include: profileInclude
         });
 
         await this.audit.record(
@@ -305,7 +305,7 @@ export class AuthService {
   async login(dto: LoginDto, req: Request) {
     const user = await this.prisma.user.findUnique({
       where: { phone: dto.phone },
-      include: { branch: true }
+      include: profileInclude
     });
     const digest = user?.passwordHash ?? (await dummyPasswordHash);
     const valid = await verifyPassword(digest, dto.password);
@@ -366,7 +366,7 @@ export class AuthService {
   }
 
   async verifyLoginOtp(phone: string, code: string, req: Request) {
-    const user = await this.prisma.user.findUnique({ where: { phone }, include: { branch: true } });
+    const user = await this.prisma.user.findUnique({ where: { phone }, include: profileInclude });
     if (!user) throw new BadRequestException('That code is not right.');
     this.assertActive(user.status);
 
@@ -420,7 +420,7 @@ export class AuthService {
   }
 
   async me(userId: string) {
-    const user = await this.prisma.user.findUnique({ where: { id: userId }, include: { branch: true } });
+    const user = await this.prisma.user.findUnique({ where: { id: userId }, include: profileInclude });
     if (!user) throw new UnauthorizedException('Your account could not be found.');
     return toProfile(user);
   }

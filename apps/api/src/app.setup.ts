@@ -88,6 +88,10 @@ export function configureApp(app: NestExpressApplication) {
     .filter(Boolean);
 
   app.set('trust proxy', config.getOrThrow<number>('TRUST_PROXY'));
+  // Created with bodyParser: false so these are the only parsers: a JSON body
+  // may carry a profile photo data URL (the API caps it at 1.2 MB decoded).
+  app.useBodyParser('json', { limit: '2mb' });
+  app.useBodyParser('urlencoded', { extended: true, limit: '2mb' });
   // Swagger UI uses inline scripts, so the API does not set a page CSP here.
   app.use(helmet({ contentSecurityPolicy: false }));
   app.use(cookieParser());

@@ -43,12 +43,15 @@ export function Avatar({
   initials,
   tone = 'bg-jbj-emerald text-jbj-ivory',
   size = 'md',
-  className
+  className,
+  src
 }: {
   initials: string;
   tone?: string;
   size?: 'xs' | 'sm' | 'md' | 'lg';
   className?: string;
+  /** Profile photo URL. When present it replaces the initials; alt stays empty because the name is always shown beside it. */
+  src?: string | null;
 }) {
   const sizes = {
     xs: 'h-5 w-5 text-[10.5px]',
@@ -60,13 +63,13 @@ export function Avatar({
     <span
       aria-hidden
       className={cn(
-        'grid shrink-0 place-items-center rounded-full font-display font-bold tracking-wide shadow-sm',
+        'grid shrink-0 place-items-center overflow-hidden rounded-full font-display font-bold tracking-wide shadow-sm',
         sizes[size],
         tone,
         className
       )}
     >
-      {initials}
+      {src ? <img src={src} alt="" draggable={false} className="h-full w-full object-cover" /> : initials}
     </span>
   );
 }
