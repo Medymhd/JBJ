@@ -185,6 +185,13 @@ body {
 
 * { scrollbar-width: thin; scrollbar-color: rgba(148, 116, 71, 0.45) transparent; }
 
+/* The mobile dock still clears the iPhone home indicator, but the safe-area
+   inset is trimmed so the bar sits close to the bottom edge instead of
+   floating above it. Devices with no inset keep a 4px floor. */
+.app-dock {
+  padding-bottom: max(4px, calc(env(safe-area-inset-bottom) - 14px));
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;

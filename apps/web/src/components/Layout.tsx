@@ -204,7 +204,7 @@ function BottomNav() {
     <nav
       aria-label="Main"
       data-dock
-      className="relative z-30 flex shrink-0 items-center justify-around border-t border-jbj-bronze/25 bg-jbj-ivory px-2 pt-1.5 pb-[max(8px,env(safe-area-inset-bottom))] shadow-[0_-8px_26px_rgba(37,40,32,0.08)] min-[900px]:hidden"
+      className="app-dock relative z-30 flex shrink-0 items-center justify-around border-t border-jbj-bronze/25 bg-jbj-ivory px-2 pt-1 shadow-[0_-8px_26px_rgba(37,40,32,0.08)] min-[900px]:hidden"
     >
       {bottomNav.map((item) => {
         const Icon = item.icon;
