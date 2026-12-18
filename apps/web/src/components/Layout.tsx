@@ -75,49 +75,52 @@ function Sidebar() {
   if (!user) return null;
 
   return (
-    <aside className="relative hidden w-[204px] shrink-0 flex-col overflow-hidden bg-jbj-deep px-3.5 pt-[22px] pb-4 text-jbj-ivory min-[900px]:flex">
-      <div className="relative z-10 flex items-center gap-2.5 px-1.5 pb-6">
-        <Emblem className="h-[30px] w-[30px] shrink-0 text-jbj-gold" draw />
-        <div>
-          <div className="font-display text-[28px] leading-none font-bold tracking-wide">JBJ</div>
-          <div className="mt-1 text-[10.5px] tracking-[0.16em] text-jbj-ivory/60 uppercase">Jamnagar Baloch Jammat</div>
+    <aside className="app-sidebar relative hidden w-[204px] shrink-0 flex-col bg-jbj-deep px-3.5 pt-[22px] pb-4 text-jbj-ivory min-[900px]:flex">
+      {/* On shorter windows the menu scrolls here; the profile row below stays pinned and reachable. */}
+      <div className="sidebar-scroll relative flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain pr-0.5">
+        <div className="sidebar-head relative z-10 flex items-center gap-2.5 px-1.5 pb-6">
+          <Emblem className="h-[30px] w-[30px] shrink-0 text-jbj-gold" draw />
+          <div>
+            <div className="font-display text-[28px] leading-none font-bold tracking-wide">JBJ</div>
+            <div className="mt-1 text-[10.5px] tracking-[0.16em] text-jbj-ivory/60 uppercase">Jamnagar Baloch Jammat</div>
+          </div>
         </div>
-      </div>
 
-      <nav className="relative z-10 grid gap-1" aria-label="Main">
-        <div className="px-2.5 pt-1 pb-1.5 text-[10.5px] font-bold tracking-[0.17em] text-jbj-ivory/45 uppercase">Your Jammat</div>
-        <NavItems items={mainNav} />
-        <div className="px-2.5 pt-4 pb-1.5 text-[10.5px] font-bold tracking-[0.17em] text-jbj-ivory/45 uppercase">Connect</div>
-        <NavItems items={connectNav} />
-        {canManageMembers(user.role) ? (
-          <>
-            <div className="px-2.5 pt-4 pb-1.5 text-[10.5px] font-bold tracking-[0.17em] text-jbj-ivory/45 uppercase">Committee</div>
-            <NavLink
-              to="/admin"
-              className={({ isActive }) =>
-                cn(
-                  'relative flex items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-[13px] font-semibold transition',
-                  isActive
-                    ? 'bg-jbj-ivory/10 text-jbj-ivory shadow-[inset_0_0_0_1px_rgba(217,189,145,0.16)]'
-                    : 'text-jbj-ivory/70 hover:bg-jbj-ivory/5 hover:text-jbj-ivory'
-                )
-              }
-            >
-              {({ isActive }) => (
-                <>
-                  {isActive ? <span aria-hidden className="absolute top-1/2 left-0 h-4 w-[2px] -translate-y-1/2 rounded-full bg-jbj-gold" /> : null}
-                  <Shield className={cn('h-[15px] w-[15px]', isActive && 'text-jbj-gold')} strokeWidth={1.7} />
-                  Administration
-                </>
-              )}
-            </NavLink>
-          </>
-        ) : null}
-      </nav>
+        <nav className="sidebar-menu relative z-10 grid gap-1" aria-label="Main">
+          <div className="px-2.5 pt-1 pb-1.5 text-[10.5px] font-bold tracking-[0.17em] text-jbj-ivory/45 uppercase">Your Jammat</div>
+          <NavItems items={mainNav} />
+          <div className="px-2.5 pt-4 pb-1.5 text-[10.5px] font-bold tracking-[0.17em] text-jbj-ivory/45 uppercase">Connect</div>
+          <NavItems items={connectNav} />
+          {canManageMembers(user.role) ? (
+            <>
+              <div className="px-2.5 pt-4 pb-1.5 text-[10.5px] font-bold tracking-[0.17em] text-jbj-ivory/45 uppercase">Committee</div>
+              <NavLink
+                to="/admin"
+                className={({ isActive }) =>
+                  cn(
+                    'relative flex items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-[13px] font-semibold transition',
+                    isActive
+                      ? 'bg-jbj-ivory/10 text-jbj-ivory shadow-[inset_0_0_0_1px_rgba(217,189,145,0.16)]'
+                      : 'text-jbj-ivory/70 hover:bg-jbj-ivory/5 hover:text-jbj-ivory'
+                  )
+                }
+              >
+                {({ isActive }) => (
+                  <>
+                    {isActive ? <span aria-hidden className="absolute top-1/2 left-0 h-4 w-[2px] -translate-y-1/2 rounded-full bg-jbj-gold" /> : null}
+                    <Shield className={cn('h-[15px] w-[15px]', isActive && 'text-jbj-gold')} strokeWidth={1.7} />
+                    Administration
+                  </>
+                )}
+              </NavLink>
+            </>
+          ) : null}
+        </nav>
+      </div>
 
       <NavLink
         to="/profile"
-        className="relative z-10 mt-auto flex items-center gap-2.5 border-t border-jbj-ivory/12 pt-3 transition hover:opacity-90"
+        className="sidebar-profile relative z-10 mt-2 flex shrink-0 items-center gap-2.5 border-t border-jbj-ivory/12 pt-3 transition hover:opacity-90"
       >
         <Avatar initials={user.initials} src={user.avatarUrl} tone="bg-jbj-gold text-[#3a2613]" size="sm" />
         <span className="min-w-0">
