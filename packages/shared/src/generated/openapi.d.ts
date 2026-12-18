@@ -382,7 +382,7 @@ export interface components {
         CompleteRegistrationDto: {
             /** @description Ticket returned by register/verify. */
             ticket: string;
-            /** @description At least 6 characters with a letter and a number. */
+            /** @description At least 6 characters with an uppercase letter and a number. */
             password: string;
             fullName?: string;
             household?: string;

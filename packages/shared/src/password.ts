@@ -12,6 +12,7 @@ export function passwordProblem(password: string): string | null {
     return `Keep your password under ${PASSWORD_MAX_LENGTH} characters.`;
   }
   if (!/[A-Za-z]/.test(password)) return 'Include at least one letter in your password.';
+  if (!/[A-Z]/.test(password)) return 'Include at least one uppercase letter in your password.';
   if (!/\d/.test(password)) return 'Include at least one number in your password.';
   return null;
 }

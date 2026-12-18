@@ -1012,7 +1012,7 @@
             "type": "string",
             "minLength": 6,
             "maxLength": 128,
-            "description": "At least 6 characters with a letter and a number."
+            "description": "At least 6 characters with an uppercase letter and a number."
           },
           "fullName": {
             "type": "string"
