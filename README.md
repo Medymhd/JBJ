@@ -391,7 +391,7 @@ The build follows the architecture documents. Where the implementation deliberat
 
 11. **What is deliberately not built in this scope.** The agreed friends-and-family scope is web-only, with manual giving via Paybill / Till / bank details and an "I have paid" reference that the treasurer confirms — no live payment gateway (Daraja, Pesapal, Stripe) and no credentials in the app. The content screens (feed, directory, projects, events, Give, messages, notifications) remain on mock data; the Give screen still shows sample pound figures. Turnstile, password recovery, 2FA, rotating mobile refresh tokens, media storage, a real SMS adapter, Docker Compose / Caddy / CI, and the Android app are later milestones. Live payments and gateways remain in the architecture as Phase 5.
 
-12. **A Render path for publishing the concept.** The production architecture is unchanged (Cloudflare + Caddy on an OVH VPS). To put a concept in front of reviewers quickly, the API can also serve the built web app itself (`SERVE_WEB=true`, single-origin mode): hashed `/assets` are immutable, other files revalidate, client routes fall back to `index.html`, and `/api/*` plus missing files keep their proper responses. That keeps the `SameSite=Lax` session cookie first-party on the service's onrender.com URL (`https://jbj-concept.onrender.com`) without a proxy and gives the PWA its HTTPS origin. On Render, `WEB_ORIGIN` is optional: it falls back to the injected `RENDER_EXTERNAL_URL`. Because production hides one-time codes and the console SMS adapter sends nothing, the concept blueprint sets `CONCEPT_AUTH_CODES=true`, which returns codes to the join and sign-in screens (and logs them) even with `NODE_ENV=production`; it is concept-only and must be off before any real member data exists. `render.yaml` encodes the whole setup: one Node web service, one PostgreSQL database, migrate-on-boot, no Redis.
+12. **A Render path for publishing the concept.** The production architecture is unchanged (Cloudflare + Caddy on an OVH VPS). To put a concept in front of reviewers quickly, the API can also serve the built web app itself (`SERVE_WEB=true`, single-origin mode): hashed `/assets` are immutable, other files revalidate, client routes fall back to `index.html`, and `/api/*` plus missing files keep their proper responses. That keeps the `SameSite=Lax` session cookie first-party on the service's onrender.com URL (`https://jbj-concept.onrender.com`) without a proxy and gives the PWA its HTTPS origin. On Render, `WEB_ORIGIN` is optional: it falls back to the injected `RENDER_EXTERNAL_URL`. Because production hides one-time codes and the console SMS adapter sends nothing, the concept blueprint sets `CONCEPT_AUTH_CODES=true`, which returns codes to the join and sign-in screens (and logs them) even with `NODE_ENV=production`; it is concept-only and must be off before any real member data exists. `render.yaml` encodes the whole setup: one Node web service, migrate-on-boot, no Redis, with the database on Neon's free plan in Frankfurt (Render's free Postgres is deleted after 30 days and its Shell is paid-only, so the concept database lives on Neon — `DATABASE_URL` is a `sync: false` dashboard value, not a blueprint resource).
 
 ---
 
@@ -463,7 +463,7 @@ jbj-platform/
 ├─ pnpm-workspace.yaml
 ├─ pnpm-lock.yaml
 ├─ turbo.json               Task graph: build, typecheck, dev, generate:types
-├─ render.yaml              Render Blueprint: concept web service + PostgreSQL
+├─ render.yaml              Render Blueprint: concept web service (database on Neon)
 └─ README.md
 ```
 
@@ -527,29 +527,33 @@ What ships for this: `public/manifest.webmanifest` (standalone display, theme co
 
 ### Publish a concept on Render
 
-`render.yaml` at the repository root is a Render Blueprint for a concept deployment: one Node web service and one managed PostgreSQL database, with the API serving the built web app from the same origin (`SERVE_WEB=true`). Nothing else is needed — no Redis, no separate web host, no reverse proxy.
+`render.yaml` at the repository root is a Render Blueprint for a concept deployment: one Node web service whose API also serves the built web app from the same origin (`SERVE_WEB=true`), with PostgreSQL on Neon's free plan in Frankfurt. Nothing else is needed — no Redis, no separate web host, no reverse proxy.
 
 1. Push this repository to GitHub (it already tracks `origin/main`).
-2. In Render: **New → Blueprint**, pick the repository and the `main` branch, and apply. Render creates the `jbj-concept` web service (at `https://jbj-concept.onrender.com`) and the `jbj-concept-db` database in Frankfurt, generates `AUTH_SECRET`, and runs migrations on every boot.
-3. When the service is live, open its **Shell** and seed the first super admin (use a real phone and a long password; these values are not stored in the blueprint):
+2. In Neon, create a project called `jbj-concept` in **AWS Europe Central 1 (Frankfurt)** and copy its **direct** connection string (the host without `-pooler`, ending in `sslmode=require`). Run migrations and seed the first super admin from your own machine while you are there:
 
    ```bash
-   SEED_ADMIN_PHONE=+254712345678 SEED_ADMIN_PASSWORD='use-a-long-passphrase-1' SEED_ADMIN_NAME='Your Name' \
-     pnpm --filter @jbj/api db:seed
+   cd jbj-platform
+   export DATABASE_URL='postgresql://...neon.tech/neondb?sslmode=require'   # PowerShell: $env:DATABASE_URL = '...'
+   corepack pnpm db:migrate
+   SEED_ADMIN_PHONE=+254712345678 SEED_ADMIN_PASSWORD='Use-a-passphrase-1' SEED_ADMIN_NAME='Your Name' \
+     corepack pnpm --filter @jbj/api db:seed
    ```
 
-   In the Render Shell use plain `pnpm` (the build installs it globally). On your own machine use whatever works for you: `pnpm --filter @jbj/api db:seed` or `corepack pnpm --filter @jbj/api db:seed`.
-
+   Neon is reachable over TLS from anywhere, so no Render Shell is involved. The app runs migrations again on every boot and the seed is idempotent, so running either twice is harmless. Never commit the connection string.
+3. In Render: **New → Blueprint**, pick the repository and the `main` branch, and apply. Render creates the `jbj-concept` web service (at `https://jbj-concept.onrender.com`), generates `AUTH_SECRET`, and asks for `DATABASE_URL` (marked `sync: false` in the blueprint) — paste the Neon direct connection string there. Do not set up a Render database.
 4. Open `https://jbj-concept.onrender.com/signin` (the bare origin lands there too once the app loads), sign in, and walk the flow: invite someone from **Administration → Invitations**, open the link on a phone, and complete the join. In concept mode the one-time code is shown on screen, so no SMS provider is needed.
+
+If the site already exists and you are moving it onto Neon: paste the Neon string into the `jbj-concept` service's **Environment** tab as `DATABASE_URL`, save (Render redeploys), then sync the blueprint. A blueprint sync after this change will offer to remove the old `jbj-concept-db` Render database — let it; that free database only held the schema from the earlier attempt.
 
 Things worth knowing:
 
 - **Build.** The blueprint installs pnpm with npm (`npm install -g pnpm@10.17.1`) rather than calling Corepack: Node 22.12 and other older releases bundle a Corepack that fails to verify current pnpm signatures (`Cannot find matching keyid`), which stops a Render build before it starts. It pins Node `24.12.0`, builds the workspace packages with plain `pnpm --filter` steps, and runs Prisma's local binary directly in the start command, so neither the build nor the start depends on Corepack.
 - **Origin and the service name.** `WEB_ORIGIN` is left unset in the blueprint: on Render the API uses the injected `RENDER_EXTERNAL_URL` (`https://jbj-concept.onrender.com`) for CORS, the origin check and invitation links, so no code hardcodes the host. The onrender.com subdomain follows the service name; the shorter `jbj` name was tried and is already held by another Render account, so the service stays `jbj-concept`. If the service is ever renamed, keep this blueprint's `name` in step, run a Blueprint sync, and reissue invitation links shared under the old host (session cookies do not carry across origins). When a custom domain is attached, set `WEB_ORIGIN=https://your.domain` (comma-separate any extra origins).
 - **Concept codes.** The blueprint sets `CONCEPT_AUTH_CODES=true`. That is the only reason one-time codes appear on screen with `NODE_ENV=production`; the API logs a warning at boot while it is on. Set it to `false` (or delete it) before any real member data exists — production then hides codes until a real SMS adapter is added.
-- **Free tier.** Render's free web service sleeps after inactivity (the first visit waits while it wakes) and the free PostgreSQL plan is time-limited. For a review window that must feel instant and stay up, use the cheapest paid web and database plans.
+- **Free tiers.** Render's free web service sleeps after inactivity (the first visit waits while it wakes). Neon's free plan does not expire: 1 GB of storage, 100 compute-unit hours per project per month, and its compute scales to zero when idle, so the first query after a quiet spell waits a moment. For a review window that must feel instant and stay up, use the cheapest paid Render web plan.
 - **What single-origin mode does.** With `SERVE_WEB=true` the API serves `apps/web/dist` (`WEB_DIST_DIR` overrides the path): hashed `/assets/*` is cached for a year as immutable, everything else revalidates (`no-cache`), extension-less `GET` routes fall back to `index.html`, and `/api/*` and missing files keep their normal API or 404 responses. If the web build is missing, the API logs a warning and serves the API only. The same mode works locally: run `corepack pnpm build`, then start the API with `SERVE_WEB=true NODE_ENV=production CONCEPT_AUTH_CODES=true RENDER_EXTERNAL_URL=http://127.0.0.1:4000 node apps/api/dist/main.js`.
-- **Render is the concept host, not the production plan.** Production stays Cloudflare + Caddy on the OVH VPS, as the architecture page says.
+- **Render is the concept host, not the production plan.** Production stays Cloudflare + Caddy on the OVH VPS, as the architecture page says; the Neon database is part of the concept host only.
 
 ### Run the API
 

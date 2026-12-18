@@ -1,9 +1,12 @@
 # Render Blueprint for the JBJ concept demo.
 #
 # One Node web service runs the API and serves the built web app from the same
-# origin (SERVE_WEB=true), beside one managed PostgreSQL database. That keeps
-# the session cookie first-party on the service's onrender.com URL, gives the
-# PWA its HTTPS origin, and needs no Redis for a single node.
+# origin (SERVE_WEB=true). The PostgreSQL database is Neon's free plan in
+# Frankfurt, the same city as the service: Render's free Postgres is deleted
+# after 30 days, while Neon's does not expire and can be reached from a laptop
+# without Render's paid Shell. That keeps the session cookie first-party on the
+# service's onrender.com URL, gives the PWA its HTTPS origin, and needs no
+# Redis for a single node.
 #
 # This is the concept host only. The production architecture stays
 # Cloudflare + Caddy on an OVH VPS (Docker Compose).
@@ -50,10 +53,11 @@ services:
         value: production
       - key: SERVE_WEB
         value: "true"
+      # Neon (jbj-concept project, Frankfurt) direct connection string. Set it
+      # once in Render's dashboard: sync: false keeps the value out of git and
+      # stops blueprint syncs from overwriting it.
       - key: DATABASE_URL
-        fromDatabase:
-          name: jbj-concept-db
-          property: connectionString
+        sync: false
       - key: AUTH_SECRET
         generateValue: true
       # CONCEPT DEMO ONLY: one-time codes are shown on the join and sign-in
@@ -76,12 +80,3 @@ services:
         value: console
       - key: SWAGGER_ENABLED
         value: "false"
-
-databases:
-  # Kept as jbj-concept-db so an existing concept database is reused. The name
-  # is internal: it does not appear in any URL.
-  - name: jbj-concept-db
-    plan: free
-    region: frankfurt
-    databaseName: jbj
-    user: jbj
