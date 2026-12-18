@@ -490,7 +490,7 @@ export default function Join() {
               <Field
                 label="Password"
                 htmlFor="join-password"
-                hint="At least 10 characters, with a letter and a number."
+                hint="At least 6 characters, with a letter and a number."
                 error={profileForm.formState.errors.password?.message}
               >
                 <PasswordInput

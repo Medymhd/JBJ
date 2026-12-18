@@ -34,7 +34,7 @@ export class CompleteRegistrationDto {
   @ApiProperty({
     minLength: PASSWORD_MIN_LENGTH,
     maxLength: PASSWORD_MAX_LENGTH,
-    description: 'At least 10 characters with a letter and a number.'
+    description: `At least ${PASSWORD_MIN_LENGTH} characters with a letter and a number.`
   })
   @IsString()
   @Length(PASSWORD_MIN_LENGTH, PASSWORD_MAX_LENGTH, {

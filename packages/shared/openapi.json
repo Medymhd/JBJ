@@ -1010,9 +1010,9 @@
           },
           "password": {
             "type": "string",
-            "minLength": 10,
+            "minLength": 6,
             "maxLength": 128,
-            "description": "At least 10 characters with a letter and a number."
+            "description": "At least 6 characters with a letter and a number."
           },
           "fullName": {
             "type": "string"
