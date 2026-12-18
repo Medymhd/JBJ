@@ -116,7 +116,7 @@ export default function Messages() {
 
   return (
     <div>
-      <div className="flex h-[calc(100dvh-180px)] min-h-[430px] overflow-hidden rounded-[18px] border border-jbj-charcoal/12 bg-jbj-surface shadow-card sm:h-[calc(100dvh-198px)] min-[900px]:h-[calc(100dvh-134px)]">
+      <div className="flex h-[calc(100dvh-174px)] min-h-[430px] overflow-hidden rounded-[18px] border border-jbj-charcoal/12 bg-jbj-surface shadow-card sm:h-[calc(100dvh-198px)] min-[900px]:h-[calc(100dvh-134px)]">
         <aside
           className={cn(
             'w-full flex-col border-jbj-charcoal/10 bg-jbj-soft sm:flex sm:w-[252px] sm:shrink-0 sm:border-r',

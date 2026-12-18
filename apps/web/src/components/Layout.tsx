@@ -148,7 +148,9 @@ function Topbar() {
   };
 
   return (
-    <header className="h-[50px] shrink-0 border-b border-jbj-charcoal/10 bg-jbj-surface/75 backdrop-blur-md sm:h-[60px]">
+    // Opaque ivory, no backdrop blur: the page scrolls in <main> below this bar,
+    // never behind it, and backdrop-filter made the bar's text look soft on iOS.
+    <header className="h-[44px] shrink-0 border-b border-jbj-charcoal/10 bg-jbj-ivory sm:h-[60px]">
       <div className="mx-auto flex h-full w-full max-w-[1180px] items-center gap-3 px-4 sm:px-6">
         <NavLink to="/" className="flex items-center gap-2 min-[900px]:hidden" aria-label="JBJ home">
           <Emblem className="h-6 w-6 text-jbj-emerald" draw />
@@ -174,7 +176,7 @@ function Topbar() {
             <span className="absolute top-[5px] right-[5px] h-1.5 w-1.5 rounded-full border border-jbj-surface bg-jbj-terracotta" />
           </IconButton>
           <button onClick={() => navigate('/profile')} aria-label={`Your profile, ${user.fullName}`} className="cursor-pointer rounded-full transition hover:scale-105">
-            <Avatar initials={user.initials} src={user.avatarUrl} />
+            <Avatar initials={user.initials} src={user.avatarUrl} className="h-8 w-8 text-[13px]" />
           </button>
           <IconButton label="Sign out" onClick={() => void handleSignOut()} disabled={leaving}>
             <LogOut className="h-[15px] w-[15px]" strokeWidth={1.7} />
