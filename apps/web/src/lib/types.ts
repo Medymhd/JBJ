@@ -31,6 +31,7 @@ export type GivingChannels = components['schemas']['GivingChannelsDto'];
 export type ContributionDetail = components['schemas']['ContributionDetailDto'];
 export type PaymentSummary = components['schemas']['PaymentSummaryDto'];
 export type StartedPayment = components['schemas']['StartedPaymentDto'];
+export type Currencies = components['schemas']['CurrenciesDto'];
 
 // Family calendar, direct messages and notifications.
 export type FamilyEvent = components['schemas']['EventDto'];

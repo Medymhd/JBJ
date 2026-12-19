@@ -23,7 +23,7 @@ import {
 } from '@prisma/client';
 import { randomBytes } from 'node:crypto';
 import type { Request } from 'express';
-import { GIVING_CURRENCY } from '@jbj/shared';
+import { CURRENCY_CHOICES, GIVING_CURRENCY, minContributionMinor } from '@jbj/shared';
 import { AuditService } from '../audit/audit.service';
 import { requestMeta, type AuthUser } from '../common/auth-user';
 import { DarajaError, DarajaGateway, mpesaResultMessage } from '../payments/daraja.gateway';
@@ -36,6 +36,7 @@ import type {
   ContributionDto,
   ContributionListDto,
   CreateContributionDto,
+  CurrenciesDto,
   DeclineContributionDto,
   GivingChannelsDto,
   GivingQueueDto,
@@ -44,7 +45,8 @@ import type {
   PaymentSummaryDto,
   StartPaymentDto,
   StartedPaymentDto,
-  TreasurerContributionDto
+  TreasurerContributionDto,
+  UpdateRatesDto
 } from './dto/giving.dto';
 
 const contributionInclude = {
@@ -170,13 +172,30 @@ function toPaymentSummary(payment: Payment): PaymentSummaryDto {
 type StripeOutcome = 'settled' | 'duplicate' | 'duplicate-payment' | 'mismatch' | 'unknown' | 'pending';
 type DarajaOutcome = 'settled' | 'duplicate' | 'duplicate-payment' | 'mismatch' | 'needs-review' | 'unknown' | 'pending';
 
+/** Where the rate that turned a gift into the books' KES came from. */
+type FxRateSource = 'same_currency' | 'stripe' | 'treasurer_rate';
+
+interface FxConversion {
+  baseAmountMinor: number;
+  fxRate: number;
+  fxRateSource: FxRateSource;
+}
+
 interface SettleInput {
   contribution: ContributionRow;
   actorId: string | null;
   channel: PaymentChannel;
   providerRef: string | null;
+  /** The gift's value in the books' currency (KES) and the rate that produced it. */
+  baseAmountMinor: number;
+  fxRate: number;
+  fxRateSource: FxRateSource;
   meta?: { ip?: string; userAgent?: string };
 }
+
+const MAX_RATE = 1_000_000;
+const RATE_DECIMALS = 6;
+const RATE_CODES = new Set<string>(CURRENCY_CHOICES);
 
 interface StripeDispatchResult {
   status: 'PROCESSED' | 'IGNORED' | 'NEEDS_REVIEW';
@@ -201,6 +220,122 @@ export class GivingService {
   /** Which automatic channels this deployment can offer right now. Manual giving is always available. */
   channels(): GivingChannelsDto {
     return { mpesa: this.daraja.mode, card: this.stripe.mode };
+  }
+
+  /* ------------------------------ currencies and rates ------------------------------ */
+
+  /** Treasurer-published rates: KES per one unit of each currency. KES itself is implicit. */
+  private async publishedRates(): Promise<Map<string, number>> {
+    const rows = await this.prisma.exchangeRate.findMany({ select: { currency: true, kesPerUnit: true } });
+    return new Map(rows.map((row) => [row.currency, Number(row.kesPerUnit)]));
+  }
+
+  /**
+   * Currencies a member may choose: KES, plus every currency with a published
+   * rate. When Stripe is configured, the list is narrowed to currencies Stripe
+   * can present for this account; if Stripe cannot be asked, the published
+   * list stands.
+   */
+  private async supportedCurrencies(rates?: Map<string, number>): Promise<string[]> {
+    const published = rates ?? (await this.publishedRates());
+    const candidates = [GIVING_CURRENCY, ...published.keys()].filter((code, index, all) => all.indexOf(code) === index);
+    const stripeList = this.stripe.enabled ? await this.stripe.supportedPresentmentCurrencies() : null;
+    const allowed = stripeList ? candidates.filter((code) => code === GIVING_CURRENCY || stripeList.includes(code)) : candidates;
+    const order = CURRENCY_CHOICES as readonly string[];
+    return allowed.sort((a, b) => {
+      if (a === GIVING_CURRENCY) return -1;
+      if (b === GIVING_CURRENCY) return 1;
+      const ia = order.indexOf(a);
+      const ib = order.indexOf(b);
+      return (ia === -1 ? 999 : ia) - (ib === -1 ? 999 : ib) || a.localeCompare(b);
+    });
+  }
+
+  /** The member's giving currencies: the books' currency, what they may choose, and the published rates. */
+  async currencies(viewer: AuthUser): Promise<CurrenciesDto> {
+    const rates = await this.publishedRates();
+    const supported = await this.supportedCurrencies(rates);
+    const user = await this.prisma.user.findUniqueOrThrow({ where: { id: viewer.id }, select: { preferredCurrency: true } });
+    const preferred = supported.includes(user.preferredCurrency) ? user.preferredCurrency : GIVING_CURRENCY;
+    const published: Record<string, number> = {};
+    for (const code of supported) {
+      if (code !== GIVING_CURRENCY) published[code] = rates.get(code)!;
+    }
+    return { base: GIVING_CURRENCY, preferred, supported, rates: published };
+  }
+
+  /**
+   * Treasurer only: publish the complete set of KES rates (KES per one unit).
+   * Currencies left out are withdrawn; members who chose one fall back to KES
+   * for display, and new foreign-currency card gifts are refused for it.
+   */
+  async updateRates(actor: AuthUser, dto: UpdateRatesDto, req: Request): Promise<CurrenciesDto> {
+    const raw = dto.rates;
+    if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
+      throw new BadRequestException('Send the rates as an object of currency codes to KES values.');
+    }
+    const entries: [string, number][] = [];
+    for (const [rawCode, rawValue] of Object.entries(raw)) {
+      const code = rawCode.trim().toUpperCase();
+      if (code === GIVING_CURRENCY) throw new BadRequestException('KES is the base currency; it does not need a rate.');
+      if (!RATE_CODES.has(code)) throw new BadRequestException(`${rawCode} is not a currency you can publish a rate for.`);
+      if (typeof rawValue !== 'number' || !Number.isFinite(rawValue) || rawValue <= 0) {
+        throw new BadRequestException(`Enter a positive shilling value for ${code}.`);
+      }
+      if (rawValue > MAX_RATE) throw new BadRequestException(`The rate for ${code} looks too high. Check the value.`);
+      if (Math.round(rawValue * 10 ** RATE_DECIMALS) / 10 ** RATE_DECIMALS !== rawValue) {
+        throw new BadRequestException(`Use at most ${RATE_DECIMALS} decimal places for ${code}.`);
+      }
+      if (entries.some(([existing]) => existing === code)) throw new BadRequestException(`${code} is listed twice.`);
+      entries.push([code, rawValue]);
+    }
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.exchangeRate.deleteMany({ where: { currency: { notIn: entries.map(([code]) => code) } } });
+      for (const [currency, kesPerUnit] of entries) {
+        await tx.exchangeRate.upsert({
+          where: { currency },
+          create: { currency, kesPerUnit, updatedById: actor.id },
+          update: { kesPerUnit, updatedById: actor.id }
+        });
+      }
+      await this.audit.record(
+        {
+          actorId: actor.id,
+          action: 'giving.rates_updated',
+          targetType: 'exchange_rates',
+          metadata: { currencies: entries.map(([code]) => code).sort() },
+          ...requestMeta(req)
+        },
+        tx
+      );
+    });
+    return this.currencies(actor);
+  }
+
+  /**
+   * Turns a foreign-currency payment into the books' KES. Preference order:
+   * Stripe's own conversion into KES when it settled in KES; otherwise the
+   * treasurer-published rate captured when the card attempt started. Returns
+   * null when no rate exists at all.
+   */
+  private async conversionFor(payment: Payment, settlement: VerifiedStripeSession['settlement']): Promise<FxConversion | null> {
+    if (payment.currency === GIVING_CURRENCY) {
+      return { baseAmountMinor: payment.amountMinor, fxRate: 1, fxRateSource: 'same_currency' };
+    }
+    if (
+      settlement &&
+      settlement.currency === GIVING_CURRENCY &&
+      settlement.amountMinor > 0 &&
+      settlement.exchangeRate &&
+      settlement.exchangeRate > 0
+    ) {
+      return { baseAmountMinor: settlement.amountMinor, fxRate: settlement.exchangeRate, fxRateSource: 'stripe' };
+    }
+    const snapshot = payment.baseRateSnapshot ? Number(payment.baseRateSnapshot) : null;
+    const rate = snapshot && snapshot > 0 ? snapshot : (await this.publishedRates()).get(payment.currency) ?? null;
+    if (!rate) return null;
+    return { baseAmountMinor: Math.round(payment.amountMinor * rate), fxRate: rate, fxRateSource: 'treasurer_rate' };
   }
 
   async causes(): Promise<CauseListDto> {
@@ -241,6 +376,21 @@ export class GivingService {
   async create(viewer: AuthUser, dto: CreateContributionDto): Promise<ContributionDto> {
     if (dto.method === PaymentMethod.CARD && !this.stripe.enabled) {
       throw new ServiceUnavailableException('Card giving is not available right now.');
+    }
+
+    const currency = dto.currency ?? GIVING_CURRENCY;
+    if (dto.method !== PaymentMethod.CARD && currency !== GIVING_CURRENCY) {
+      throw new BadRequestException('M-Pesa and bank transfers are in Kenyan shillings (KES).');
+    }
+    if (currency !== GIVING_CURRENCY) {
+      const supported = await this.supportedCurrencies();
+      if (!supported.includes(currency)) {
+        throw new BadRequestException('That currency is not available for giving right now.');
+      }
+    }
+    const minMinor = minContributionMinor(currency);
+    if (dto.amountMinor < minMinor) {
+      throw new BadRequestException(`Minimum gift is ${formatMoney(minMinor, currency)}.`);
     }
 
     let causeId: string | null = null;
@@ -286,7 +436,10 @@ export class GivingService {
             causeId,
             projectId,
             amountMinor: dto.amountMinor,
-            currency: GIVING_CURRENCY,
+            currency,
+            baseAmountMinor: currency === GIVING_CURRENCY ? dto.amountMinor : null,
+            baseCurrency: GIVING_CURRENCY,
+            ...(currency === GIVING_CURRENCY ? { fxRate: new Prisma.Decimal(1), fxRateSource: 'same_currency' } : {}),
             frequency: dto.frequency ?? ContributionFrequency.ONE_OFF,
             method: dto.method,
             channel: dto.method === PaymentMethod.CARD ? PaymentChannel.STRIPE : PaymentChannel.MANUAL,
@@ -452,6 +605,20 @@ export class GivingService {
       });
     }
 
+    // A foreign-currency card gift carries the treasurer rate of the moment the
+    // attempt starts, so confirmation always has a rate even if the treasurer
+    // withdraws the currency while the member is on Stripe's page.
+    let rateSnapshot: number | null = null;
+    if (row.currency !== GIVING_CURRENCY) {
+      const rates = await this.publishedRates();
+      const supported = await this.supportedCurrencies(rates);
+      const rate = rates.get(row.currency);
+      if (!rate || !supported.includes(row.currency)) {
+        throw new BadRequestException('That currency is not available for card giving right now. Choose another currency, or pay in KES.');
+      }
+      rateSnapshot = rate;
+    }
+
     const payment = await this.prisma.payment.create({
       data: {
         contributionId: row.id,
@@ -459,6 +626,7 @@ export class GivingService {
         status: PaymentStatus.PENDING,
         amountMinor: row.amountMinor,
         currency: row.currency,
+        baseRateSnapshot: rateSnapshot === null ? null : new Prisma.Decimal(rateSnapshot),
         expiresAt: new Date(now.getTime() + 60 * 60_000)
       }
     });
@@ -836,6 +1004,19 @@ export class GivingService {
       return { outcome: 'mismatch', paymentId: payment.id };
     }
 
+    // What the gift is worth in the books (KES), from Stripe's own conversion
+    // or the rate captured when the attempt started.
+    const conversion = await this.conversionFor(payment, session.settlement);
+    if (!conversion) {
+      const reason = `No KES exchange rate is available for ${payment.currency}, so the card payment of ${formatMoney(payment.amountMinor, payment.currency)} could not be recorded in the books. Publish a rate for ${payment.currency} in the treasurer’s rates and check this payment.`;
+      await this.prisma.payment.updateMany({
+        where: { id: payment.id, status: { not: PaymentStatus.SUCCEEDED } },
+        data: { status: PaymentStatus.NEEDS_REVIEW, providerRef: session.paymentIntentId, failureCode: 'no_rate', failureReason: reason }
+      });
+      await this.alertTreasurers('Card payment needs review', reason);
+      return { outcome: 'mismatch', paymentId: payment.id };
+    }
+
     const result = await this.prisma.$transaction(async (tx) => {
       const fresh = await tx.payment.findUniqueOrThrow({ where: { id: payment.id } });
       if (fresh.status === PaymentStatus.SUCCEEDED) return { outcome: 'duplicate' as const };
@@ -870,7 +1051,8 @@ export class GivingService {
         contribution,
         actorId: null,
         channel: PaymentChannel.STRIPE,
-        providerRef: session.paymentIntentId
+        providerRef: session.paymentIntentId,
+        ...conversion
       });
       return { outcome: 'settled' as const };
     });
@@ -1067,7 +1249,11 @@ export class GivingService {
         contribution,
         actorId: null,
         channel: PaymentChannel.DARAJA,
-        providerRef: input.receipt
+        providerRef: input.receipt,
+        // M-Pesa only moves KES, so the gift is already in the books' currency.
+        baseAmountMinor: contribution.amountMinor,
+        fxRate: 1,
+        fxRateSource: 'same_currency'
       });
       return { outcome: 'settled' as const };
     });
@@ -1104,7 +1290,11 @@ export class GivingService {
         confirmedAt: now,
         confirmedById: input.actorId,
         receiptNumber,
-        channel: input.channel
+        channel: input.channel,
+        baseAmountMinor: input.baseAmountMinor,
+        baseCurrency: GIVING_CURRENCY,
+        fxRate: new Prisma.Decimal(input.fxRate),
+        fxRateSource: input.fxRateSource
       }
     });
     if (moved.count !== 1) {
@@ -1112,6 +1302,8 @@ export class GivingService {
     }
 
     // Append-only: the ledger row is created once, keyed by the contribution.
+    // `amountMinor` is the books' KES value (project totals sum it); the
+    // original* columns remember what the giver actually paid.
     await tx.ledgerEntry.create({
       data: {
         contributionId: contribution.id,
@@ -1120,8 +1312,12 @@ export class GivingService {
         causeId: contribution.causeId,
         projectId: contribution.projectId,
         type: LedgerEntryType.CONTRIBUTION,
-        amountMinor: contribution.amountMinor,
-        currency: contribution.currency,
+        amountMinor: input.baseAmountMinor,
+        currency: GIVING_CURRENCY,
+        originalAmountMinor: contribution.amountMinor,
+        originalCurrency: contribution.currency,
+        fxRate: new Prisma.Decimal(input.fxRate),
+        fxRateSource: input.fxRateSource,
         channel: input.channel,
         providerRef: input.providerRef,
         createdById: input.actorId
@@ -1213,6 +1409,10 @@ export class GivingService {
         actorId: actor.id,
         channel: PaymentChannel.MANUAL,
         providerRef: row.paymentReference,
+        // Manual claims are M-Pesa or bank transfers: always KES, already in the books' currency.
+        baseAmountMinor: row.amountMinor,
+        fxRate: 1,
+        fxRateSource: 'same_currency',
         meta: requestMeta(req)
       });
 

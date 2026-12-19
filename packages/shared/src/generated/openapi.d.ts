@@ -776,6 +776,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/giving/currencies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The books’ currency (KES), this member’s effective currency, the currencies they may choose and the treasurer’s published KES rates */
+        get: operations["GivingController_currencies"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/giving/rates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Publish the complete set of KES rates (KES per one unit of each currency); currencies left out are withdrawn (treasurer only) */
+        put: operations["GivingController_updateRates"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/giving/contributions/mine": {
         parameters: {
             query?: never;
@@ -1108,6 +1142,11 @@ export interface components {
             bio?: string | null;
             /** @example Mombasa */
             location?: string | null;
+            /**
+             * @description The currency this member thinks and pays in. KES is the books’ currency; card gifts are charged in this currency.
+             * @example KES
+             */
+            preferredCurrency: string;
             phoneVerified: boolean;
             /** Format: date-time */
             joinedAt: string;
@@ -1249,6 +1288,11 @@ export interface components {
             bio?: string | null;
             /** @description Branch id, or null to clear the branch */
             branchId?: string | null;
+            /**
+             * @description ISO code of the currency you think and pay in. Must be KES or a currency the treasurer has published a rate for.
+             * @example GBP
+             */
+            preferredCurrency?: string;
         };
         UploadAvatarDto: {
             /**
@@ -1599,6 +1643,50 @@ export interface components {
              */
             card: "off" | "test" | "live";
         };
+        CurrenciesDto: {
+            /**
+             * @description The books’ currency. Every project budget and ledger total is kept in it.
+             * @example KES
+             */
+            base: string;
+            /**
+             * @description The effective currency for this member: their saved preference when it is offered, otherwise KES.
+             * @example GBP
+             */
+            preferred: string;
+            /**
+             * @description Currencies a member may choose right now.
+             * @example [
+             *       "KES",
+             *       "GBP",
+             *       "USD",
+             *       "EUR"
+             *     ]
+             */
+            supported: string[];
+            /**
+             * @description Published rates: KES per one unit of each non-KES supported currency.
+             * @example {
+             *       "GBP": 188.6,
+             *       "USD": 145
+             *     }
+             */
+            rates: {
+                [key: string]: number;
+            };
+        };
+        UpdateRatesDto: {
+            /**
+             * @description The complete set of published rates as KES per one unit of each currency (two-decimal currencies only, never KES). Currencies left out are withdrawn.
+             * @example {
+             *       "GBP": 188.6,
+             *       "USD": 145
+             *     }
+             */
+            rates: {
+                [key: string]: number;
+            };
+        };
         ContributionCauseDto: {
             id: string;
             name: string;
@@ -1623,9 +1711,12 @@ export interface components {
             fundKind: "ZAKAT" | "SADAQAH" | "PROJECT";
             cause?: components["schemas"]["ContributionCauseDto"] | null;
             project?: components["schemas"]["ContributionProjectDto"] | null;
-            /** @description Amount in cents (KES). */
+            /** @description Amount in cents of `currency` — what the member pays. */
             amountMinor: number;
-            /** @example KES */
+            /**
+             * @description The currency the member pays in (KES on M-Pesa and bank transfers; their chosen currency on a card).
+             * @example KES
+             */
             currency: string;
             /** @enum {string} */
             frequency: "ONE_OFF" | "WEEKLY" | "MONTHLY";
@@ -1667,8 +1758,14 @@ export interface components {
             causeId?: string;
             /** @description Required when fundKind is PROJECT. */
             projectId?: string;
-            /** @description Amount in cents (KES). */
+            /** @description Amount in cents of `currency`. KES gifts are at least 10,000 cents (KES 100); other currencies at least 100 cents. The per-currency minimum is enforced by the server. */
             amountMinor: number;
+            /**
+             * @description ISO code of the currency the member is paying in. KES for M-Pesa and bank transfers; for CARD, any currency the server currently offers (KES plus currencies with a treasurer-published rate that Stripe can present).
+             * @default KES
+             * @example KES
+             */
+            currency: string;
             /**
              * @default ONE_OFF
              * @enum {string}
@@ -1751,9 +1848,12 @@ export interface components {
             fundKind: "ZAKAT" | "SADAQAH" | "PROJECT";
             cause?: components["schemas"]["ContributionCauseDto"] | null;
             project?: components["schemas"]["ContributionProjectDto"] | null;
-            /** @description Amount in cents (KES). */
+            /** @description Amount in cents of `currency` — what the member pays. */
             amountMinor: number;
-            /** @example KES */
+            /**
+             * @description The currency the member pays in (KES on M-Pesa and bank transfers; their chosen currency on a card).
+             * @example KES
+             */
             currency: string;
             /** @enum {string} */
             frequency: "ONE_OFF" | "WEEKLY" | "MONTHLY";
@@ -3759,6 +3859,76 @@ export interface operations {
                 content?: never;
             };
             /** @description Signed in, but this action is not allowed for this member */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    GivingController_currencies: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CurrenciesDto"];
+                };
+            };
+            /** @description No valid session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Signed in, but this action is not allowed for this member */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    GivingController_updateRates: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateRatesDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CurrenciesDto"];
+                };
+            };
+            /** @description No valid session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Only the treasurer publishes exchange rates */
             403: {
                 headers: {
                     [name: string]: unknown;

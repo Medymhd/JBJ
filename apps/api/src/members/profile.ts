@@ -39,6 +39,7 @@ export function toProfile(
     household: user.household,
     bio: user.bio,
     location: user.location,
+    preferredCurrency: user.preferredCurrency,
     phoneVerified: Boolean(user.phoneVerifiedAt),
     joinedAt: user.createdAt,
     lastLoginAt: user.lastLoginAt

@@ -9,6 +9,7 @@ import {
   BadgeCheck,
   CalendarDays,
   Camera,
+  Coins,
   Gift,
   Home,
   LogOut,
@@ -20,7 +21,7 @@ import {
   Trash2,
   Users
 } from 'lucide-react';
-import { ROLE_LABELS, apiErrorMessage, canManageMembers, prettyPhone, profileUpdateSchema } from '@jbj/shared';
+import { CURRENCY_LABELS, ROLE_LABELS, apiErrorMessage, canManageMembers, prettyPhone, profileUpdateSchema } from '@jbj/shared';
 import {
   Dialog,
   DialogClose,
@@ -374,6 +375,11 @@ export default function Profile() {
     { icon: Shield, label: 'Role', value: ROLE_LABELS[user.role] },
     { icon: Phone, label: 'Phone', value: prettyPhone(user.phone) },
     { icon: Mail, label: 'Email', value: user.email ?? 'Not added' },
+    {
+      icon: Coins,
+      label: 'Currency',
+      value: `${user.preferredCurrency} — ${CURRENCY_LABELS[user.preferredCurrency] ?? 'giving currency'} · change it on Give`
+    },
     { icon: CalendarDays, label: 'Member since', value: formatDate(user.joinedAt) },
     { icon: BadgeCheck, label: 'Membership', value: user.phoneVerified ? 'Phone verified · Active' : 'Active' }
   ];

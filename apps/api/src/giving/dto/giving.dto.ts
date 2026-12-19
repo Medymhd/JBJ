@@ -8,16 +8,18 @@ import {
   PaymentStatus
 } from '@prisma/client';
 import { Transform } from 'class-transformer';
-import { IsEnum, IsIn, IsInt, IsOptional, IsString, Length, Max, MaxLength, Min } from 'class-validator';
+import { IsEnum, IsIn, IsInt, IsObject, IsOptional, IsString, Length, Matches, Max, MaxLength, Min } from 'class-validator';
 import {
   CONTRIBUTION_NOTE_MAX,
   DECLINE_REASON_MAX,
   MAX_CONTRIBUTION_MINOR,
+  MIN_FOREIGN_CONTRIBUTION_MINOR,
   MIN_CONTRIBUTION_MINOR,
   PAYMENT_REFERENCE_MAX
 } from '@jbj/shared';
 
 const trim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value);
+const upperTrim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim().toUpperCase() : value);
 const trimToUndefined = ({ value }: { value: unknown }) => {
   if (typeof value !== 'string') return value;
   const trimmed = value.trim();
@@ -46,11 +48,28 @@ export class CreateContributionDto {
   @MaxLength(50)
   projectId?: string;
 
-  @ApiProperty({ minimum: MIN_CONTRIBUTION_MINOR, maximum: MAX_CONTRIBUTION_MINOR, description: 'Amount in cents (KES).' })
+  @ApiProperty({
+    minimum: MIN_FOREIGN_CONTRIBUTION_MINOR,
+    maximum: MAX_CONTRIBUTION_MINOR,
+    description:
+      'Amount in cents of `currency`. KES gifts are at least 10,000 cents (KES 100); other currencies at least 100 cents. The per-currency minimum is enforced by the server.'
+  })
   @IsInt({ message: 'Enter a valid amount.' })
-  @Min(MIN_CONTRIBUTION_MINOR, { message: 'Minimum gift is KES 100.' })
-  @Max(MAX_CONTRIBUTION_MINOR, { message: 'For a gift over KES 1,000,000, speak to the treasurer.' })
+  @Min(1, { message: 'Enter a valid amount.' })
+  @Max(MAX_CONTRIBUTION_MINOR, { message: 'That amount is too large — speak to the treasurer.' })
   amountMinor!: number;
+
+  @ApiPropertyOptional({
+    example: 'KES',
+    default: 'KES',
+    description:
+      'ISO code of the currency the member is paying in. KES for M-Pesa and bank transfers; for CARD, any currency the server currently offers (KES plus currencies with a treasurer-published rate that Stripe can present).'
+  })
+  @IsOptional()
+  @Transform(upperTrim)
+  @IsString()
+  @Matches(/^[A-Z]{3}$/, { message: 'Choose a supported currency.' })
+  currency?: string;
 
   @ApiPropertyOptional({ enum: ContributionFrequency, default: ContributionFrequency.ONE_OFF })
   @IsOptional()
@@ -151,8 +170,9 @@ export class ContributionDto {
   @ApiProperty({ enum: FundKind }) fundKind!: FundKind;
   @ApiPropertyOptional({ type: ContributionCauseDto, nullable: true }) cause!: ContributionCauseDto | null;
   @ApiPropertyOptional({ type: ContributionProjectDto, nullable: true }) project!: ContributionProjectDto | null;
-  @ApiProperty({ description: 'Amount in cents (KES).' }) amountMinor!: number;
-  @ApiProperty({ example: 'KES' }) currency!: string;
+  @ApiProperty({ description: 'Amount in cents of `currency` — what the member pays.' }) amountMinor!: number;
+  @ApiProperty({ example: 'KES', description: 'The currency the member pays in (KES on M-Pesa and bank transfers; their chosen currency on a card).' })
+  currency!: string;
   @ApiProperty({ enum: ContributionFrequency }) frequency!: ContributionFrequency;
   @ApiProperty({ enum: PaymentMethod }) method!: PaymentMethod;
   @ApiProperty({ enum: PaymentChannel, description: 'How the gift was settled; MANUAL until an automatic channel confirms it.' })
@@ -172,6 +192,37 @@ export class ContributionDto {
   receiptNumber!: string | null;
   @ApiProperty() createdAt!: Date;
   @ApiProperty() updatedAt!: Date;
+}
+
+export class CurrenciesDto {
+  @ApiProperty({ example: 'KES', description: 'The books’ currency. Every project budget and ledger total is kept in it.' })
+  base!: string;
+  @ApiProperty({
+    example: 'GBP',
+    description: 'The effective currency for this member: their saved preference when it is offered, otherwise KES.'
+  })
+  preferred!: string;
+  @ApiProperty({ type: [String], example: ['KES', 'GBP', 'USD', 'EUR'], description: 'Currencies a member may choose right now.' })
+  supported!: string[];
+  @ApiProperty({
+    type: 'object',
+    additionalProperties: { type: 'number' },
+    example: { GBP: 188.6, USD: 145 },
+    description: 'Published rates: KES per one unit of each non-KES supported currency.'
+  })
+  rates!: Record<string, number>;
+}
+
+export class UpdateRatesDto {
+  @ApiProperty({
+    type: 'object',
+    additionalProperties: { type: 'number' },
+    example: { GBP: 188.6, USD: 145 },
+    description:
+      'The complete set of published rates as KES per one unit of each currency (two-decimal currencies only, never KES). Currencies left out are withdrawn.'
+  })
+  @IsObject({ message: 'Send the rates as an object of currency codes to KES values.' })
+  rates!: Record<string, number>;
 }
 
 export class GivingChannelsDto {

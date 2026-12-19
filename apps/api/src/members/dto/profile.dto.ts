@@ -54,6 +54,12 @@ export class ProfileDto {
   @ApiPropertyOptional({ type: String, nullable: true, example: 'Mombasa' })
   location!: string | null;
 
+  @ApiProperty({
+    example: 'KES',
+    description: 'The currency this member thinks and pays in. KES is the books’ currency; card gifts are charged in this currency.'
+  })
+  preferredCurrency!: string;
+
   @ApiProperty()
   phoneVerified!: boolean;
 

@@ -156,6 +156,17 @@ export class MembersService {
       }
       changed.push('branch');
     }
+    if (dto.preferredCurrency !== undefined) {
+      if (dto.preferredCurrency !== 'KES') {
+        const rate = await this.prisma.exchangeRate.findUnique({
+          where: { currency: dto.preferredCurrency },
+          select: { currency: true }
+        });
+        if (!rate) throw new BadRequestException('That currency is not available yet. Ask the treasurer to publish a rate for it.');
+      }
+      data.preferredCurrency = dto.preferredCurrency;
+      changed.push('preferredCurrency');
+    }
 
     if (changed.length === 0) return this.ownProfile(userId);
 

@@ -97,6 +97,9 @@ model User {
   household       String?
   bio             String?
   location        String?
+  // The currency this member thinks and pays in (ISO code). KES is the books'
+  // currency; this is only the member's lens and their card presentment currency.
+  preferredCurrency String     @default("KES")
   photoKey        String?
   role            Role         @default(MEMBER)
   status          UserStatus   @default(PENDING_APPROVAL)
@@ -132,6 +135,7 @@ model User {
   conversations   ConversationParticipant[]
   messagesSent    Message[]
   notifications   Notification[]
+  exchangeRatesUpdated ExchangeRate[] @relation("ExchangeRatesUpdated")
 
   @@index([status])
   @@index([branchId])
@@ -465,8 +469,16 @@ model Contribution {
   cause           Cause?                @relation(fields: [causeId], references: [id], onDelete: Restrict)
   projectId       String?
   project         Project?              @relation(fields: [projectId], references: [id], onDelete: Restrict)
+  // What the member pays: amountMinor in `currency` (KES on M-Pesa and bank
+  // transfers; the member's chosen currency on a card). `baseAmountMinor` is
+  // the same gift in the books' currency (KES) at the rate recorded on
+  // confirmation, with `fxRateSource` saying where that rate came from.
   amountMinor     Int
   currency        String                @default("KES")
+  baseAmountMinor Int?
+  baseCurrency    String                @default("KES")
+  fxRate          Decimal?              @db.Decimal(18, 6)
+  fxRateSource    String?
   frequency       ContributionFrequency @default(ONE_OFF)
   method          PaymentMethod
   channel         PaymentChannel        @default(MANUAL)
@@ -505,9 +517,17 @@ model LedgerEntry {
   projectId      String?
   project        Project?        @relation(fields: [projectId], references: [id], onDelete: Restrict)
   type           LedgerEntryType @default(CONTRIBUTION)
-  // Signed minor units: positive for a gift, negative for a refund.
+  // Signed minor units in the books' currency (KES): positive for a gift,
+  // negative for a refund. Project totals sum this column.
   amountMinor    Int
   currency       String          @default("KES")
+  // What the giver actually paid, when that was another currency, and the
+  // rate that turned it into `amountMinor`. `fxRate` is KES per one unit of
+  // `originalCurrency`; `fxRateSource` is same_currency, stripe or treasurer_rate.
+  originalAmountMinor Int?
+  originalCurrency    String?
+  fxRate         Decimal?        @db.Decimal(18, 6)
+  fxRateSource   String?
   // Which channel settled the gift, and the provider's own reference when one
   // exists (M-Pesa receipt number, Stripe PaymentIntent id).
   channel        PaymentChannel  @default(MANUAL)
@@ -543,6 +563,10 @@ model Payment {
   redirectUrl    String?
   // Opaque token embedded in the Daraja callback URL for this attempt.
   callbackToken  String?        @unique
+  // KES per unit of `currency`, captured when a card attempt starts. Used for
+  // the ledger value if Stripe settled in another currency and did not report
+  // a KES conversion of its own.
+  baseRateSnapshot Decimal?     @db.Decimal(18, 6)
   payerPhone     String?
   failureCode    String?
   failureReason  String?
@@ -556,6 +580,19 @@ model Payment {
   @@unique([channel, providerTxnId])
   @@index([contributionId, createdAt])
   @@index([status, createdAt])
+}
+
+// KES per one unit of another currency, published by the treasurer. Used for
+// display in a member's currency, the Zakat nisab, and the books' value of a
+// gift paid in another currency when Stripe did not convert to KES itself.
+// KES is the base and has no row: its rate is always 1.
+model ExchangeRate {
+  currency    String   @id
+  kesPerUnit  Decimal  @db.Decimal(18, 6)
+  updatedById String?
+  updatedBy   User?    @relation("ExchangeRatesUpdated", fields: [updatedById], references: [id], onDelete: SetNull)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
 }
 
 // Inbound provider callbacks, stored before they are acted on so a replayed

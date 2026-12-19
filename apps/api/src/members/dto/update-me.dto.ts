@@ -1,8 +1,9 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
-import { IsEmail, IsOptional, IsString, Length, MaxLength } from 'class-validator';
+import { IsEmail, IsOptional, IsString, Length, Matches, MaxLength } from 'class-validator';
 
 const trim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value);
+const upperTrim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim().toUpperCase() : value);
 
 const trimToNull = ({ value }: { value: unknown }) => {
   if (typeof value !== 'string') return value;
@@ -63,6 +64,16 @@ export class UpdateMeDto {
   @IsString({ message: 'That branch is not valid.' })
   @MaxLength(50, { message: 'That branch is not valid.' })
   branchId?: string | null;
+
+  @ApiPropertyOptional({
+    example: 'GBP',
+    description: 'ISO code of the currency you think and pay in. Must be KES or a currency the treasurer has published a rate for.'
+  })
+  @Transform(upperTrim)
+  @IsOptional()
+  @IsString()
+  @Matches(/^[A-Z]{3}$/, { message: 'Choose a supported currency.' })
+  preferredCurrency?: string;
 }
 
 export class UploadAvatarDto {

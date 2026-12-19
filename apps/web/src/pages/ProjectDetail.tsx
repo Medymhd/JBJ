@@ -2,16 +2,15 @@ import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, ArrowRight, Check, Lock, MessageSquarePlus, Users } from 'lucide-react';
-import { PROJECT_STATUS_LABELS, ROLE_LABELS, apiErrorMessage, projectUpdateSchema } from '@jbj/shared';
+import { PROJECT_STATUS_LABELS, ROLE_LABELS, apiErrorMessage, projectUpdateSchema, quickAmountsFor } from '@jbj/shared';
 import { Dialog, DialogContent, Field, FormAlert, Input, Select, Spinner, Textarea } from '@jbj/ui';
 import { Button, Card, CardHead, Eyebrow, Pill, Progress } from '../components/ui';
 import { api, unwrap } from '../lib/api';
 import { useAuth } from '../lib/auth';
+import { currencySymbol, displayKes, useCurrencies } from '../lib/currencies';
 import { formatDate, formatMoney, initialsOf } from '../lib/format';
 import type { ProjectDetail as ProjectDetailType, ProjectUpdate } from '../lib/types';
 
-/* Quick-pick gifts in whole shillings: KES 1,000 · 2,500 · 5,000 · 10,000. */
-const amounts = [1_000, 2_500, 5_000, 10_000];
 const FALLBACK_IMAGE = '/images/heritage.jpg';
 const UPDATE_KINDS = ['Progress', 'Financial update', 'Consultation', 'Completion'];
 
@@ -165,7 +164,7 @@ export default function ProjectDetail() {
   const { user } = useAuth();
   const queryClient = useQueryClient();
   const projectId = id ?? '';
-  const [amount, setAmount] = useState(1_000);
+  const [pickedAmount, setPickedAmount] = useState<number | null>(null);
   const [updateOpen, setUpdateOpen] = useState(false);
 
   const query = useQuery({
@@ -174,6 +173,7 @@ export default function ProjectDetail() {
       unwrap(await api.GET('/api/projects/{id}', { params: { path: { id: projectId } } })),
     enabled: projectId !== ''
   });
+  const currencies = useCurrencies().data;
 
   if (query.isPending) return <DetailSkeleton />;
 
@@ -200,6 +200,10 @@ export default function ProjectDetail() {
   }
 
   const project = query.data;
+  const preferred = currencies?.preferred ?? 'KES';
+  const rate = currencies?.rates?.[preferred];
+  const amounts = quickAmountsFor(preferred);
+  const amount = pickedAmount ?? amounts[1] ?? 25;
   const pct = project.targetMinor > 0 ? Math.round((project.raisedMinor / project.targetMinor) * 100) : 0;
   const remaining = Math.max(0, project.targetMinor - project.raisedMinor);
   const canPostUpdate = user?.role === 'COMMITTEE' || user?.role === 'SUPER_ADMIN';
@@ -231,7 +235,7 @@ export default function ProjectDetail() {
           <h1 className="max-w-[520px] font-display text-[32px] leading-[0.95] font-semibold sm:text-[37px]">{project.title}</h1>
           <div className="mt-1.5 text-[11.5px] text-jbj-ivory/70">
             {pct}% funded · {project.contributors} contributor{project.contributors === 1 ? '' : 's'} · target{' '}
-            {formatMoney(project.targetMinor, project.currency)}
+            {displayKes(project.targetMinor, currencies, { approx: true })}
           </div>
         </div>
       </section>
@@ -260,12 +264,12 @@ export default function ProjectDetail() {
                 {project.budgetItems.map((b) => (
                   <div key={b.id} className="flex items-center justify-between gap-3 border-b border-jbj-charcoal/8 py-1.5 last:border-0">
                     <span>{b.label}</span>
-                    <b className="shrink-0 tabular-nums">{formatMoney(b.amountMinor, project.currency)}</b>
+                    <b className="shrink-0 tabular-nums">{displayKes(b.amountMinor, currencies, { approx: true })}</b>
                   </div>
                 ))}
                 <div className="flex items-center justify-between pt-1.5 font-bold">
                   <span>Total project budget</span>
-                  <span className="text-jbj-emerald tabular-nums">{formatMoney(project.budgetMinor, project.currency)}</span>
+                  <span className="text-jbj-emerald tabular-nums">{displayKes(project.budgetMinor, currencies, { approx: true })}</span>
                 </div>
               </div>
               <div className="rounded-xl border border-jbj-charcoal/10 bg-jbj-soft p-3">
@@ -311,15 +315,20 @@ export default function ProjectDetail() {
           <Eyebrow>Raised so far</Eyebrow>
           <div className="flex items-baseline gap-2">
             <span className="font-display text-[37px] leading-none font-semibold text-jbj-emerald tabular-nums">
-              {formatMoney(project.raisedMinor, project.currency)}
+              {displayKes(project.raisedMinor, currencies, { approx: true })}
             </span>
-            <span className="text-[11.5px] text-jbj-muted">of {formatMoney(project.targetMinor, project.currency)}</span>
+            <span className="text-[11.5px] text-jbj-muted">of {displayKes(project.targetMinor, currencies, { approx: true })}</span>
           </div>
           <Progress value={pct} className="mt-2.5" />
           <div className="mt-1 flex items-center justify-between text-[11px] text-jbj-muted">
             <span>{pct}% funded</span>
-            <span>{formatMoney(remaining, project.currency)} remaining</span>
+            <span>{displayKes(remaining, currencies, { approx: true })} remaining</span>
           </div>
+          {preferred !== 'KES' && rate ? (
+            <div className="mt-1 text-[10.5px] leading-relaxed text-jbj-muted">
+              Shown in {preferred} at KES {rate}/{preferred} · budgets and the ledger are kept in KES.
+            </div>
+          ) : null}
           <div className="my-3 h-px bg-jbj-charcoal/10" />
 
           {open ? (
@@ -330,7 +339,7 @@ export default function ProjectDetail() {
                   <button
                     key={a}
                     type="button"
-                    onClick={() => setAmount(a)}
+                    onClick={() => setPickedAmount(a)}
                     aria-pressed={amount === a}
                     className={
                       amount === a
@@ -343,9 +352,9 @@ export default function ProjectDetail() {
                 ))}
               </div>
               <div className="mt-2 flex items-center justify-between rounded-[10px] border border-jbj-charcoal/10 bg-jbj-soft px-3 py-2.5">
-                <span className="text-[12px] font-bold text-jbj-muted">KSh</span>
+                <span className="text-[12px] font-bold text-jbj-muted">{currencySymbol(preferred)}</span>
                 <b className="text-[14px] tabular-nums">{amount.toLocaleString('en-KE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</b>
-                <span className="text-[11.5px] text-jbj-muted">{project.currency}</span>
+                <span className="text-[11.5px] text-jbj-muted">{preferred}</span>
               </div>
               <div className="mt-2 grid grid-cols-3 gap-1.5">
                 <span className="rounded-lg border border-jbj-emerald bg-jbj-emerald/5 px-1 py-1.5 text-center text-[11px] font-bold text-jbj-emerald">M-Pesa</span>
@@ -354,7 +363,7 @@ export default function ProjectDetail() {
               </div>
               <Link to={`/give?project=${project.id}&amount=${amount}`} className="mt-2.5 block">
                 <Button variant="primary" className="w-full py-3">
-                  Contribute {formatMoney(amount * 100, project.currency)} <ArrowRight className="h-3 w-3" strokeWidth={1.8} />
+                  Contribute {formatMoney(amount * 100, preferred)} <ArrowRight className="h-3 w-3" strokeWidth={1.8} />
                 </Button>
               </Link>
               <p className="mt-2 text-[11px] leading-relaxed text-jbj-muted">
@@ -371,7 +380,7 @@ export default function ProjectDetail() {
 
           <div className="my-3 h-px bg-jbj-charcoal/10" />
           <div className="flex items-center gap-2 text-[11.5px] text-jbj-muted">
-            <Lock className="h-3 w-3 text-jbj-emerald" strokeWidth={1.7} /> Treasurer-confirmed · receipt in your giving history
+            <Lock className="h-3 w-3 text-jbj-emerald" strokeWidth={1.7} /> Receipt issued in your giving history
           </div>
           <div className="mt-1.5 flex items-center gap-2 text-[11.5px] text-jbj-muted">
             <Users className="h-3 w-3 text-jbj-emerald" strokeWidth={1.7} /> {project.contributors} family member{project.contributors === 1 ? '' : 's'} have given

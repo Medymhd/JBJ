@@ -6,7 +6,8 @@ import { Button, Card, CardHead, Eyebrow, Pill, Progress } from '../components/u
 import { prayerTimes } from '../data/mock';
 import { api, unwrap } from '../lib/api';
 import { useAuth } from '../lib/auth';
-import { eventTile, firstName, formatDate, formatEventTime, formatMoney } from '../lib/format';
+import { displayKes, useCurrencies } from '../lib/currencies';
+import { eventTile, firstName, formatDate, formatEventTime } from '../lib/format';
 import { toHijri } from '../lib/hijri';
 import { useCountUp } from '../lib/motion';
 import type { FamilyEvent, ProjectDetail, ProjectSummary } from '../lib/types';
@@ -53,6 +54,8 @@ export default function Home() {
     queryKey: ['events'] as const,
     queryFn: async (): Promise<FamilyEvent[]> => (await unwrap(await api.GET('/api/events'))).events
   });
+  const currenciesQuery = useCurrencies();
+  const currencies = currenciesQuery.data;
 
   const projects = projectsQuery.data ?? [];
   const totalRaisedMinor = projects.reduce((sum, p) => sum + p.raisedMinor, 0);
@@ -87,8 +90,8 @@ export default function Home() {
       icon: Heart,
       label: 'Confirmed for projects',
       value: totalRaisedMinor,
-      format: (n: number) => formatMoney(Math.round(n)),
-      sub: 'Recorded in the family project ledger'
+      format: (n: number) => displayKes(Math.round(n), currencies, { approx: true }),
+      sub: currencies && currencies.preferred !== 'KES' ? 'Recorded in KES in the family project ledger' : 'Recorded in the family project ledger'
     },
     {
       icon: Folder,
@@ -218,10 +221,12 @@ export default function Home() {
                 <Progress value={spotlightPct} className="mt-2.5" />
                 <div className="mt-1.5 flex items-baseline justify-between text-[11.5px]">
                   <span>
-                    <b className="text-[13px] text-jbj-emerald">{formatMoney(spotlight.raisedMinor, spotlight.currency)}</b>{' '}
-                    <span className="text-jbj-muted">of {formatMoney(spotlight.targetMinor, spotlight.currency)}</span>
+                    <b className="text-[13px] text-jbj-emerald">{displayKes(spotlight.raisedMinor, currencies, { approx: true })}</b>{' '}
+                    <span className="text-jbj-muted">of {displayKes(spotlight.targetMinor, currencies, { approx: true })}</span>
                   </span>
-                  <span className="text-jbj-muted">{formatMoney(Math.max(0, spotlight.targetMinor - spotlight.raisedMinor), spotlight.currency)} remaining</span>
+                  <span className="text-jbj-muted">
+                    {displayKes(Math.max(0, spotlight.targetMinor - spotlight.raisedMinor), currencies, { approx: true })} remaining
+                  </span>
                 </div>
                 <div className="mt-2.5 flex items-center justify-between gap-3">
                   <span className="text-[11.5px] text-jbj-muted">

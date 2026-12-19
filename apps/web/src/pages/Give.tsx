@@ -19,14 +19,17 @@ import {
   CONTRIBUTION_FREQUENCIES,
   CONTRIBUTION_FREQUENCY_LABELS,
   CONTRIBUTION_STATUS_LABELS,
+  CURRENCY_CHOICES,
+  CURRENCY_LABELS,
   FUND_KIND_LABELS,
-  GIFT_QUICK_AMOUNTS_MINOR,
-  GIVING_CURRENCY_SYMBOL,
+  GIVING_CURRENCY,
   PAYMENT_METHOD_LABELS,
   apiErrorMessage,
   declineFormSchema,
-  giftAmountSchema,
+  giftAmountSchemaFor,
+  minContributionMinor,
   paidFormSchema,
+  quickAmountsFor,
   type ContributionFrequency,
   type ContributionStatus,
   type FundKind,
@@ -36,11 +39,13 @@ import { Dialog, DialogContent, Field, FormAlert, Input, Select, Spinner, Textar
 import { Avatar, Button, Card, CardHead, Chip, Eyebrow, Pill, cn } from '../components/ui';
 import { api, unwrap } from '../lib/api';
 import { useAuth } from '../lib/auth';
+import { CURRENCIES_KEY, convertMinor, currencySymbol, displayKes, useCurrencies } from '../lib/currencies';
 import { formatDate, formatDateTime, formatMoney, formatMoneyExact, initialsOf } from '../lib/format';
 import type {
   Cause,
   Contribution,
   ContributionDetail,
+  Currencies,
   GivingChannels,
   PaymentInstructions,
   PaymentSummary,
@@ -61,16 +66,56 @@ const FUND_BY_TAB: Record<FundTab, FundKind> = {
   project: 'PROJECT'
 };
 
-/* Nisab reference prices in KES, kept as a transparent estimate for the concept. */
+/* Nisab reference prices in KES (the books' currency), kept as a transparent estimate for the concept. */
 const SILVER_PER_GRAM = 200;
 const SILVER_NISAB_GRAMS = 612.36;
 const GOLD_PER_GRAM = 16_500;
 const GOLD_NISAB_GRAMS = 85;
 const SILVER_NISAB = SILVER_PER_GRAM * SILVER_NISAB_GRAMS;
 const GOLD_NISAB = GOLD_PER_GRAM * GOLD_NISAB_GRAMS;
+const SILVER_NISAB_KES_MINOR = Math.round(SILVER_NISAB * 100);
+const GOLD_NISAB_KES_MINOR = Math.round(GOLD_NISAB * 100);
 
-/* Quick-pick gifts, in whole shillings (KES 1,000 · 2,500 · 5,000 · 10,000). */
-const QUICK_AMOUNTS = GIFT_QUICK_AMOUNTS_MINOR.map((minor) => minor / 100);
+/**
+ * Starting calculator values and gift amount in a currency: the same defaults
+ * as before (KES 700,000 net wealth, 2.5% payable) converted at the published
+ * rate, rounded to whole units for the calculator.
+ */
+function defaultsFor(currency: string, rates: Record<string, number> | undefined) {
+  if (currency === GIVING_CURRENCY) {
+    return {
+      values: {
+        cash: '100000',
+        bank: '500000',
+        gold: '',
+        silver: '',
+        investments: '',
+        business: '200000',
+        owed: '',
+        liabilities: '100000'
+      } as Record<FieldKey, string>,
+      amount: '17500'
+    };
+  }
+  const convert = (kesMinor: number) => {
+    const out = convertMinor(kesMinor, GIVING_CURRENCY, currency, rates);
+    return out === null ? '' : String(Math.round(out / 100));
+  };
+  const values: Record<FieldKey, string> = {
+    cash: convert(100000 * 100),
+    bank: convert(500000 * 100),
+    gold: '',
+    silver: '',
+    investments: '',
+    business: convert(200000 * 100),
+    owed: '',
+    liabilities: convert(100000 * 100)
+  };
+  const net =
+    parseAmount(values.cash) + parseAmount(values.bank) + parseAmount(values.business) - parseAmount(values.liabilities);
+  const payable = Math.max(0, net * 0.025);
+  return { values, amount: payable > 0 ? String(Math.round(payable * 100) / 100) : '' };
+}
 
 const fields: { key: FieldKey; label: string; hint: string }[] = [
   { key: 'cash', label: 'Cash in hand', hint: 'Notes and coins you hold' },
@@ -836,10 +881,204 @@ function SheetBody({
   );
 }
 
+/* ------------------------------ treasurer: rates ------------------------------ */
+
+function RatesPanel() {
+  const queryClient = useQueryClient();
+  const currenciesQuery = useCurrencies();
+  const published = currenciesQuery.data?.rates ?? {};
+  const publishedKey = JSON.stringify(published);
+  const [draft, setDraft] = useState<Record<string, string>>({});
+  const [seededKey, setSeededKey] = useState('');
+  const [adding, setAdding] = useState('');
+  const [addValue, setAddValue] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const publishedRef = useRef(published);
+  publishedRef.current = published;
+
+  // The editor shows what is published; when the server's list changes (save, another tab), it re-seeds.
+  useEffect(() => {
+    if (seededKey === publishedKey) return;
+    const next: Record<string, string> = {};
+    for (const [code, value] of Object.entries(publishedRef.current)) next[code] = String(value);
+    setDraft(next);
+    setSeededKey(publishedKey);
+  }, [publishedKey, seededKey]);
+
+  const save = useMutation({
+    mutationFn: async (rates: Record<string, number>): Promise<Currencies> =>
+      unwrap(await api.PUT('/api/giving/rates', { body: { rates } })),
+    onSuccess: (data) => {
+      queryClient.setQueryData(CURRENCIES_KEY, data);
+      void queryClient.invalidateQueries({ queryKey: CURRENCIES_KEY });
+      setNotice('Rates published. Members can now choose the currencies priced here.');
+      setError(null);
+    },
+    onError: (err) => {
+      setNotice(null);
+      setError(apiErrorMessage(err, 'We could not save the rates. Check the values and try again.'));
+    }
+  });
+
+  const rows = Object.keys(draft).sort((a, b) => {
+    const ia = (CURRENCY_CHOICES as readonly string[]).indexOf(a);
+    const ib = (CURRENCY_CHOICES as readonly string[]).indexOf(b);
+    return (ia === -1 ? 999 : ia) - (ib === -1 ? 999 : ib);
+  });
+  const candidates = (CURRENCY_CHOICES as readonly string[]).filter((code) => code !== GIVING_CURRENCY && !(code in draft));
+
+  const edit = (code: string, value: string) => {
+    setDraft((d) => ({ ...d, [code]: value.replace(/[^0-9.]/g, '') }));
+    setNotice(null);
+    setError(null);
+  };
+
+  const add = () => {
+    if (!adding) return;
+    const value = addValue.replace(/[^0-9.]/g, '');
+    setDraft((d) => ({ ...d, [adding]: value }));
+    setAdding('');
+    setAddValue('');
+    setNotice(null);
+    setError(null);
+  };
+
+  const remove = (code: string) => {
+    setDraft((d) => {
+      const next = { ...d };
+      delete next[code];
+      return next;
+    });
+    setNotice(null);
+    setError(null);
+  };
+
+  const submit = () => {
+    setNotice(null);
+    setError(null);
+    const parsed: Record<string, number> = {};
+    for (const [code, raw] of Object.entries(draft)) {
+      const text = String(raw).trim();
+      const n = Number(text);
+      if (text === '' || !Number.isFinite(n) || n <= 0) {
+        setError(`Enter a positive shilling value for ${code}.`);
+        return;
+      }
+      parsed[code] = n;
+    }
+    save.mutate(parsed);
+  };
+
+  return (
+    <Card className="mb-3.5 p-4">
+      <CardHead
+        title="Exchange rates"
+        action={
+          <span className="text-[11.5px] text-jbj-muted">
+            {rows.length} {rows.length === 1 ? 'currency' : 'currencies'} published
+          </span>
+        }
+      />
+      <p className="text-[12px] leading-relaxed text-jbj-muted">
+        KES per one unit of each currency. Published rates let members see projects and give in their own currency; the books stay in KES.
+        Card gifts record Stripe’s own captured rate when Stripe converts into KES, otherwise the rate below at the moment the card page was
+        opened. Removing a currency resets members who chose it to KES for display.
+      </p>
+
+      <div className="mt-3 grid gap-2">
+        {rows.length === 0 ? (
+          <p className="text-[12px] leading-relaxed text-jbj-muted">No currencies published yet — members see KES only.</p>
+        ) : (
+          rows.map((code) => (
+            <div key={code} className="flex items-center gap-2">
+              <span className="w-[104px] shrink-0 text-[12.5px] font-bold">
+                {CURRENCY_LABELS[code] ?? code} <span className="font-semibold text-jbj-muted">{code}</span>
+              </span>
+              <span className="flex min-w-0 flex-1 items-center gap-1.5 rounded-[10px] border border-jbj-charcoal/12 bg-jbj-soft px-2.5 py-1.5 focus-within:ring-2 focus-within:ring-jbj-gold/50">
+                <span className="shrink-0 text-[11.5px] font-bold text-jbj-muted">1 {code} = KSh</span>
+                <input
+                  value={draft[code] ?? ''}
+                  onChange={(e) => edit(code, e.target.value)}
+                  inputMode="decimal"
+                  aria-label={`KES per ${code}`}
+                  className="w-full min-w-0 bg-transparent text-[13px] font-bold tabular-nums outline-none"
+                />
+              </span>
+              <button
+                type="button"
+                onClick={() => remove(code)}
+                aria-label={`Remove ${code}`}
+                className="grid h-7 w-7 shrink-0 cursor-pointer place-items-center rounded-full border border-jbj-charcoal/10 text-[14px] leading-none text-jbj-muted transition hover:bg-jbj-soft hover:text-jbj-terracotta"
+              >
+                ×
+              </button>
+            </div>
+          ))
+        )}
+      </div>
+
+      {candidates.length > 0 ? (
+        <div className="mt-2.5 flex flex-wrap items-center gap-2">
+          <select
+            value={adding}
+            onChange={(e) => setAdding(e.target.value)}
+            aria-label="Add a currency"
+            className="h-8 cursor-pointer rounded-[10px] border border-jbj-charcoal/12 bg-jbj-soft px-2 text-[12px] font-bold outline-none focus-visible:ring-2 focus-visible:ring-jbj-gold"
+          >
+            <option value="">Add a currency…</option>
+            {candidates.map((code) => (
+              <option key={code} value={code}>
+                {code} — {CURRENCY_LABELS[code] ?? code}
+              </option>
+            ))}
+          </select>
+          {adding ? (
+            <>
+              <input
+                value={addValue}
+                onChange={(e) => setAddValue(e.target.value.replace(/[^0-9.]/g, ''))}
+                inputMode="decimal"
+                placeholder={`KES per 1 ${adding}`}
+                aria-label={`KES per ${adding}`}
+                className="h-8 w-[120px] rounded-[10px] border border-jbj-charcoal/12 bg-jbj-soft px-2 text-[12px] font-bold outline-none focus-visible:ring-2 focus-visible:ring-jbj-gold"
+              />
+              <Button variant="secondary" size="sm" onClick={add} disabled={!addValue.trim()}>
+                Add
+              </Button>
+            </>
+          ) : null}
+        </div>
+      ) : null}
+
+      {error ? (
+        <div className="mt-2.5">
+          <FormAlert>{error}</FormAlert>
+        </div>
+      ) : null}
+      {notice ? (
+        <div className="mt-2.5">
+          <FormAlert tone="success">{notice}</FormAlert>
+        </div>
+      ) : null}
+
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+        <span className="text-[11px] leading-relaxed text-jbj-muted">
+          Rates are used for display, the Zakat nisab, and gifts paid in another currency.
+        </span>
+        <Button variant="primary" size="sm" onClick={submit} disabled={save.isPending}>
+          {save.isPending ? <Spinner /> : <Check className="h-3 w-3" strokeWidth={2.2} />} Save rates
+        </Button>
+      </div>
+    </Card>
+  );
+}
+
 /* ---------------------------------- page ---------------------------------- */
 
 export default function Give() {
-  const { user } = useAuth();
+  const { user, setUser } = useAuth();
   const queryClient = useQueryClient();
   const [params, setParams] = useSearchParams();
   const isTreasurer = user?.role === 'TREASURER';
@@ -847,25 +1086,21 @@ export default function Give() {
   const paramProject = params.get('project');
   const paramAmount = params.get('amount');
   const initialFund: FundTab = paramProject ? 'project' : 'zakat';
-  function initialAmount(): string {
+  const hasParamAmount = (() => {
     const n = Number(paramAmount);
-    if (paramAmount && Number.isFinite(n) && n >= 100) return sanitizeAmountInput(paramAmount);
+    return Boolean(paramAmount) && Number.isFinite(n) && n > 0;
+  })();
+  function initialAmount(): string {
+    if (hasParamAmount && paramAmount) return sanitizeAmountInput(paramAmount);
     return '17500';
   }
 
   const [fund, setFund] = useState<FundTab>(initialFund);
-  const [values, setValues] = useState<Record<FieldKey, string>>({
-    cash: '100000',
-    bank: '500000',
-    gold: '',
-    silver: '',
-    investments: '',
-    business: '200000',
-    owed: '',
-    liabilities: '100000'
-  });
+  const [values, setValues] = useState<Record<FieldKey, string>>(() => defaultsFor(GIVING_CURRENCY, undefined).values);
   const [basis, setBasis] = useState<'silver' | 'gold'>('silver');
   const [amount, setAmount] = useState(initialAmount);
+  // null until the member's currencies load; then the effective preferred currency.
+  const [currency, setCurrency] = useState<string | null>(null);
   const [causeId, setCauseId] = useState('');
   const [projectId, setProjectId] = useState(paramProject ?? '');
   const [frequency, setFrequency] = useState<ContributionFrequency>('ONE_OFF');
@@ -911,6 +1146,13 @@ export default function Give() {
     refetchInterval: isTreasurer ? 20_000 : false
   });
 
+  const currenciesQuery = useCurrencies();
+  const currencies = currenciesQuery.data;
+  const rates = currencies?.rates;
+  const supportedCurrencies = currencies?.supported ?? [GIVING_CURRENCY];
+  const effectivePreferred = currencies?.preferred ?? GIVING_CURRENCY;
+  const pageCurrency = currency ?? effectivePreferred;
+
   const channels: GivingChannels = channelsQuery.data ?? { mpesa: 'off', card: 'off' };
   const mpesaAuto = channels.mpesa !== 'off';
   const cardOn = channels.card !== 'off';
@@ -921,6 +1163,66 @@ export default function Give() {
   );
   const myContributions = useMemo(() => mineQuery.data ?? [], [mineQuery.data]);
   const queue = useMemo(() => queueQuery.data ?? [], [queueQuery.data]);
+
+  // First load of the member's currencies: start the calculator and amount in their own currency.
+  const defaultsApplied = useRef(false);
+  useEffect(() => {
+    if (defaultsApplied.current || !currenciesQuery.data) return;
+    defaultsApplied.current = true;
+    const cur = currenciesQuery.data.preferred;
+    setCurrency(cur);
+    const defaults = defaultsFor(cur, currenciesQuery.data.rates);
+    setValues(defaults.values);
+    if (!hasParamAmount && defaults.amount) setAmount(defaults.amount);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currenciesQuery.data]);
+
+  const patchCurrency = useMutation({
+    mutationFn: async (next: string) => unwrap(await api.PATCH('/api/me', { body: { preferredCurrency: next } }))
+  });
+
+  /** Moves the calculator figures and the amount from one currency to another at the published rates. */
+  const convertGiftState = (from: string, to: string) => {
+    const convertField = (raw: string) => {
+      if (!raw.trim()) return '';
+      const out = convertMinor(toMinor(parseAmount(raw)), from, to, rates);
+      return out === null ? raw : String(Math.round(out / 100));
+    };
+    setValues((v) => ({
+      cash: convertField(v.cash),
+      bank: convertField(v.bank),
+      gold: convertField(v.gold),
+      silver: convertField(v.silver),
+      investments: convertField(v.investments),
+      business: convertField(v.business),
+      owed: convertField(v.owed),
+      liabilities: convertField(v.liabilities)
+    }));
+    if (amount.trim()) {
+      const out = convertMinor(toMinor(parseAmount(amount)), from, to, rates);
+      if (out !== null) setAmount(String(Math.round(out) / 100));
+    }
+  };
+
+  /** The currency selector: switches the page, converts what is on it, and saves the preference to the member's profile. */
+  const changeCurrency = (next: string) => {
+    if (next === pageCurrency || patchCurrency.isPending) return;
+    const previous = pageCurrency;
+    convertGiftState(previous, next);
+    setCurrency(next);
+    setFormError(null);
+    patchCurrency.mutate(next, {
+      onSuccess: (profile) => {
+        setUser(profile);
+        void queryClient.invalidateQueries({ queryKey: CURRENCIES_KEY });
+      },
+      onError: (error) => {
+        convertGiftState(next, previous);
+        setCurrency(previous);
+        setFormError(apiErrorMessage(error, 'We could not save your currency. Try again in a moment.'));
+      }
+    });
+  };
 
   // A card link opened from a webhook-less state or an old page: if cards were turned off, fall back to M-Pesa.
   useEffect(() => {
@@ -1019,14 +1321,19 @@ export default function Give() {
       parseAmount(values.owed);
     const liabilities = parseAmount(values.liabilities);
     const net = Math.max(0, assets - liabilities);
-    const nisab = basis === 'silver' ? SILVER_NISAB : GOLD_NISAB;
+    const nisabKesMinor = basis === 'silver' ? SILVER_NISAB_KES_MINOR : GOLD_NISAB_KES_MINOR;
+    const nisabMinor = convertMinor(nisabKesMinor, GIVING_CURRENCY, pageCurrency, rates) ?? nisabKesMinor;
+    const nisab = nisabMinor / 100;
     return { assets, liabilities, net, nisab, payable: net >= nisab ? net * 0.025 : 0, reached: net >= nisab };
-  }, [values, basis]);
+  }, [values, basis, pageCurrency, rates]);
 
-  const parsedAmount = giftAmountSchema.safeParse(amount);
+  const amountSchema = useMemo(() => giftAmountSchemaFor(pageCurrency), [pageCurrency]);
+  const parsedAmount = amountSchema.safeParse(amount);
   const amountError = parsedAmount.success ? null : (parsedAmount.error.issues[0]?.message ?? 'Enter a valid amount.');
+  // The gift amount as entered, in the page currency.
   const amountMinor = parsedAmount.success ? toMinor(Number(parsedAmount.data)) : null;
   const numericAmount = parseAmount(amount);
+  const minMinor = minContributionMinor(pageCurrency);
 
   const selectedCause = causes.find((c) => c.id === causeId) ?? null;
   const selectedProject = openProjects.find((p) => p.id === projectId) ?? null;
@@ -1037,12 +1344,33 @@ export default function Give() {
         ? (selectedCause?.name ?? 'Choose a cause')
         : (selectedProject?.title ?? 'Choose a project');
   const destinationMissing = (fund === 'sadaqah' && !causeId) || (fund === 'project' && !projectId);
-  const needsWholeShillings = payWith === 'mpesa' && mpesaAuto && amountMinor !== null && amountMinor % 100 !== 0;
-  const canSubmit = amountMinor !== null && !destinationMissing && !needsWholeShillings && !channelsQuery.isPending;
+
+  // What the chosen rail actually charges. Card charges the page currency;
+  // M-Pesa and bank transfer are KES rails, so a foreign amount is converted
+  // to whole shillings at the published rate and the member sees both figures.
+  const railCurrency = payWith === 'card' ? pageCurrency : GIVING_CURRENCY;
+  let chargeMinor: number | null = null;
+  if (amountMinor !== null) {
+    if (railCurrency === pageCurrency) chargeMinor = amountMinor;
+    else {
+      const converted = convertMinor(amountMinor, pageCurrency, railCurrency, rates);
+      if (converted !== null) chargeMinor = Math.max(100, Math.round(converted / 100) * 100);
+    }
+  }
+  const convertingRail = railCurrency !== pageCurrency;
+  const needsWholeShillings = payWith === 'mpesa' && mpesaAuto && chargeMinor !== null && chargeMinor % 100 !== 0;
+  const canSubmit =
+    amountMinor !== null &&
+    chargeMinor !== null &&
+    !destinationMissing &&
+    !needsWholeShillings &&
+    !channelsQuery.isPending &&
+    !currenciesQuery.isPending &&
+    !patchCurrency.isPending;
 
   const create = useMutation({
     mutationFn: async (): Promise<{ created: Contribution; redirectUrl: string | null }> => {
-      if (amountMinor === null) throw new Error('Enter a valid amount.');
+      if (chargeMinor === null) throw new Error('Enter a valid amount.');
       const method: PaymentMethod = payWith === 'mpesa' ? 'MPESA' : payWith === 'card' ? 'CARD' : 'BANK';
       const created = await unwrap(
         await api.POST('/api/giving/contributions', {
@@ -1050,7 +1378,8 @@ export default function Give() {
             fundKind: FUND_BY_TAB[fund],
             ...(fund === 'sadaqah' ? { causeId } : {}),
             ...(fund === 'project' ? { projectId } : {}),
-            amountMinor,
+            amountMinor: chargeMinor,
+            currency: railCurrency,
             frequency,
             method
           }
@@ -1223,7 +1552,9 @@ export default function Give() {
     review.mutate({ id, action: 'decline', reason: parsed.data.reason });
   };
 
-  const estimateLabel = fund === 'zakat' ? formatMoney(toMinor(zakat.payable)) : formatMoney(toMinor(numericAmount));
+  const estimateLabel =
+    fund === 'zakat' ? formatMoney(toMinor(zakat.payable), pageCurrency) : formatMoney(toMinor(numericAmount), pageCurrency);
+  const railRate = pageCurrency !== GIVING_CURRENCY ? rates?.[pageCurrency] : undefined;
   const sheetTitle =
     sheetContribution?.status === 'CONFIRMED'
       ? 'Gift confirmed'
@@ -1460,6 +1791,8 @@ export default function Give() {
         </Card>
       ) : null}
 
+      {isTreasurer ? <RatesPanel /> : null}
+
       <div className="grid items-start gap-3.5 min-[900px]:grid-cols-[1.45fr_0.75fr]">
         <div className="grid gap-3">
           {fund === 'zakat' ? (
@@ -1468,7 +1801,7 @@ export default function Give() {
                 title="Your zakatable wealth"
                 action={
                   <Pill tone="green">
-                    {basis === 'silver' ? 'Silver' : 'Gold'} nisab · {formatMoneyExact(toMinor(zakat.nisab))}
+                    {basis === 'silver' ? 'Silver' : 'Gold'} nisab · {formatMoneyExact(toMinor(zakat.nisab), pageCurrency)}
                   </Pill>
                 }
               />
@@ -1477,7 +1810,7 @@ export default function Give() {
                   <label key={f.key} className="block">
                     <span className="mb-1 block text-[10px] font-extrabold tracking-[0.13em] text-jbj-bronze uppercase">{f.label}</span>
                     <span className="flex items-center gap-1.5 rounded-[10px] border border-jbj-charcoal/12 bg-jbj-soft px-2.5 py-2 focus-within:ring-2 focus-within:ring-jbj-gold/50">
-                      <span className="text-[12px] font-bold text-jbj-muted">{GIVING_CURRENCY_SYMBOL}</span>
+                      <span className="text-[12px] font-bold text-jbj-muted">{currencySymbol(pageCurrency)}</span>
                       <input
                         value={values[f.key]}
                         onChange={(e) => setValues((v) => ({ ...v, [f.key]: sanitizeAmountInput(e.target.value) }))}
@@ -1493,8 +1826,9 @@ export default function Give() {
               </div>
               <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
                 <span className="text-[11.5px] text-jbj-muted">
-                  Estimate: 2.5% of net wealth above nisab. Silver nisab uses 612.36 g at KES{' '}
-                  {SILVER_PER_GRAM.toLocaleString('en-KE')}/g; gold uses 85 g at KES {GOLD_PER_GRAM.toLocaleString('en-KE')}/g.
+                  Estimate: 2.5% of net wealth above nisab. Nisab: 612.36 g of silver at KES {SILVER_PER_GRAM.toLocaleString('en-KE')}/g
+                  or 85 g of gold at KES {GOLD_PER_GRAM.toLocaleString('en-KE')}/g
+                  {railRate ? `, shown in ${pageCurrency} at KES ${railRate}/${pageCurrency}.` : '.'}
                 </span>
                 <Button
                   variant="ghost"
@@ -1598,7 +1932,7 @@ export default function Give() {
                         <span className="min-w-0 flex-1">
                           <b className="block truncate text-[14px]">{p.title}</b>
                           <span className="block truncate text-[11px] text-jbj-muted">
-                            {formatMoney(p.raisedMinor, p.currency)} of {formatMoney(p.targetMinor, p.currency)} · {pct}% funded
+                            {displayKes(p.raisedMinor, currencies, { approx: true })} of {displayKes(p.targetMinor, currencies, { approx: true })} · {pct}% funded
                           </span>
                         </span>
                         {projectId === p.id ? <Check className="h-4 w-4 shrink-0 text-jbj-emerald" strokeWidth={2} /> : null}
@@ -1617,29 +1951,29 @@ export default function Give() {
                   <div className="text-[10.5px] font-extrabold tracking-[0.18em] text-jbj-sand uppercase">Your estimate</div>
                   <div className="mt-1 font-display text-[48px] leading-[0.9] font-semibold">{estimateLabel}</div>
                 </div>
-                {fund === 'zakat' && zakat.payable >= 100 ? (
+                {fund === 'zakat' && zakat.payable >= minMinor / 100 ? (
                   <button
                     type="button"
                     onClick={() => setAmount(zakat.payable.toFixed(2))}
                     className="cursor-pointer rounded-full border border-jbj-sand/40 bg-jbj-ivory/10 px-3 py-1.5 text-[11.5px] font-bold text-jbj-sand transition hover:bg-jbj-ivory/20"
                   >
-                    Use {formatMoney(toMinor(zakat.payable))}
+                    Use {formatMoney(toMinor(zakat.payable), pageCurrency)}
                   </button>
                 ) : null}
               </div>
               <p className="mt-1 text-[12.5px] text-jbj-ivory/70">
                 {fund === 'zakat'
                   ? zakat.reached
-                    ? `2.5% of ${formatMoney(toMinor(zakat.net))} net zakatable wealth · nisab reached`
-                    : `Below nisab — ${formatMoney(toMinor(Math.max(0, zakat.nisab - zakat.net)))} more to reach the threshold`
+                    ? `2.5% of ${formatMoney(toMinor(zakat.net), pageCurrency)} net zakatable wealth · nisab reached`
+                    : `Below nisab — ${formatMoney(toMinor(Math.max(0, zakat.nisab - zakat.net)), pageCurrency)} more to reach the threshold`
                   : `${destination} · ${CONTRIBUTION_FREQUENCY_LABELS[frequency]}`}
               </p>
               {fund === 'zakat' ? (
                 <div className="mt-3 flex flex-wrap gap-x-6 gap-y-1.5">
                   {[
-                    ['Assets', formatMoney(toMinor(zakat.assets))],
-                    ['Liabilities', `− ${formatMoney(toMinor(zakat.liabilities))}`],
-                    ['Net wealth', formatMoney(toMinor(zakat.net))]
+                    ['Assets', formatMoney(toMinor(zakat.assets), pageCurrency)],
+                    ['Liabilities', `− ${formatMoney(toMinor(zakat.liabilities), pageCurrency)}`],
+                    ['Net wealth', formatMoney(toMinor(zakat.net), pageCurrency)]
                   ].map(([k, v]) => (
                     <div key={k}>
                       <div className="text-[10px] tracking-[0.12em] text-jbj-ivory/45 uppercase">{k}</div>
@@ -1785,17 +2119,37 @@ export default function Give() {
           <Card className="p-4">
             <CardHead
               title={fund === 'zakat' ? 'Pay Zakat now' : fund === 'sadaqah' ? 'Give Sadaqah' : 'Contribute'}
-              action={<Pill tone="green">KES</Pill>}
+              action={
+                supportedCurrencies.length > 1 ? (
+                  <select
+                    aria-label="Currency"
+                    value={pageCurrency}
+                    onChange={(e) => changeCurrency(e.target.value)}
+                    disabled={patchCurrency.isPending}
+                    className="cursor-pointer rounded-full border border-jbj-emerald/20 bg-jbj-emerald/8 px-2.5 py-1 text-[10.5px] font-extrabold tracking-[0.07em] text-jbj-emerald uppercase outline-none focus-visible:ring-2 focus-visible:ring-jbj-gold disabled:cursor-wait"
+                  >
+                    {supportedCurrencies.map((code) => (
+                      <option key={code} value={code}>
+                        {code}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <Pill tone="green">{pageCurrency}</Pill>
+                )
+              }
             />
             <label className="block">
-              <span className="mb-1 block text-[10px] font-extrabold tracking-[0.13em] text-jbj-bronze uppercase">Amount (KES)</span>
+              <span className="mb-1 block text-[10px] font-extrabold tracking-[0.13em] text-jbj-bronze uppercase">
+                Amount ({pageCurrency})
+              </span>
               <span
                 className={cn(
                   'flex items-center gap-1.5 rounded-[10px] border bg-jbj-soft px-3 py-2.5 focus-within:ring-2 focus-within:ring-jbj-gold/50',
                   amountError ? 'border-jbj-terracotta/40' : 'border-jbj-charcoal/12'
                 )}
               >
-                <span className="text-[13px] font-bold text-jbj-muted">{GIVING_CURRENCY_SYMBOL}</span>
+                <span className="text-[13px] font-bold text-jbj-muted">{currencySymbol(pageCurrency)}</span>
                 <input
                   value={amount}
                   onChange={(e) => {
@@ -1803,14 +2157,14 @@ export default function Give() {
                     if (formError) setFormError(null);
                   }}
                   inputMode="decimal"
-                  aria-label="Amount in shillings"
+                  aria-label={`Amount in ${CURRENCY_LABELS[pageCurrency] ?? pageCurrency}`}
                   aria-invalid={Boolean(amountError)}
                   className="w-full bg-transparent text-[15px] font-bold outline-none"
                 />
               </span>
             </label>
             <div className="mt-2 grid grid-cols-4 gap-1.5">
-              {QUICK_AMOUNTS.map((a) => (
+              {quickAmountsFor(pageCurrency).map((a) => (
                 <button
                   key={a}
                   type="button"
@@ -1876,6 +2230,16 @@ export default function Give() {
                   Stripe test mode is on. Use card 4242 4242 4242 4242 with any future date and any CVC; no money moves.
                 </p>
               ) : null}
+              {convertingRail && chargeMinor !== null && amountMinor !== null ? (
+                <p className="mt-1.5 flex items-start gap-1.5 rounded-[10px] border border-jbj-gold/30 bg-jbj-gold/10 px-2.5 py-2 text-[11px] leading-relaxed text-[#6b5a3f]">
+                  <RefreshCw className="mt-px h-3 w-3 shrink-0" strokeWidth={1.8} />
+                  <span>
+                    {payWith === 'mpesa' ? 'M-Pesa' : 'Bank transfer'} is in Kenyan shillings. You will pay{' '}
+                    <b className="text-jbj-charcoal">{formatMoney(chargeMinor, GIVING_CURRENCY)}</b> (≈{' '}
+                    {formatMoneyExact(amountMinor, pageCurrency)} at KES {railRate}/{pageCurrency}).
+                  </span>
+                </p>
+              ) : null}
             </div>
 
             {formError ? (
@@ -1890,7 +2254,7 @@ export default function Give() {
               disabled={!canSubmit || create.isPending}
               onClick={submitContribution}
             >
-              {create.isPending ? <Spinner /> : null} Continue{amountMinor !== null ? ` · ${formatMoney(amountMinor)}` : ''}{' '}
+              {create.isPending ? <Spinner /> : null} Continue{chargeMinor !== null ? ` · ${formatMoney(chargeMinor, railCurrency)}` : ''}{' '}
               <ArrowRight className="h-3 w-3" strokeWidth={1.8} />
             </Button>
             {paymentError && !sheetId ? (

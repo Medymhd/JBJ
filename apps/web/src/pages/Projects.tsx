@@ -6,7 +6,7 @@ import { PROJECT_STATUS_LABELS, apiErrorMessage } from '@jbj/shared';
 import { FormAlert } from '@jbj/ui';
 import { Button, Card, Chip, PageHead, Pill, Progress } from '../components/ui';
 import { api, unwrap } from '../lib/api';
-import { formatMoney } from '../lib/format';
+import { displayKes, useCurrencies } from '../lib/currencies';
 import type { ProjectSummary } from '../lib/types';
 
 const filters = [
@@ -20,6 +20,7 @@ const filters = [
 const FALLBACK_IMAGE = '/images/heritage.jpg';
 
 export function ProjectCard({ project }: { project: ProjectSummary }) {
+  const currencies = useCurrencies().data;
   const pct = project.targetMinor > 0 ? Math.round((project.raisedMinor / project.targetMinor) * 100) : 0;
   const tone = project.status === 'COMPLETED' ? 'green' : project.status === 'PROPOSED' ? 'plain' : 'gold';
   const open = project.status !== 'COMPLETED';
@@ -38,14 +39,14 @@ export function ProjectCard({ project }: { project: ProjectSummary }) {
         <p className="mt-1.5 line-clamp-2 min-h-[28px] text-[12px] leading-relaxed text-jbj-muted">{project.description}</p>
         <div className="mt-2 flex items-baseline justify-between text-[11.5px]">
           <span>
-            <b className="text-[13px] text-jbj-emerald">{formatMoney(project.raisedMinor, project.currency)}</b>{' '}
-            <span className="text-jbj-muted">of {formatMoney(project.targetMinor, project.currency)}</span>
+            <b className="text-[13px] text-jbj-emerald">{displayKes(project.raisedMinor, currencies, { approx: true })}</b>{' '}
+            <span className="text-jbj-muted">of {displayKes(project.targetMinor, currencies, { approx: true })}</span>
           </span>
           <b className="font-display text-[16px] text-jbj-emerald tabular-nums">{pct}%</b>
         </div>
         <Progress value={pct} className="mt-1" />
         <div className="mt-1.5 flex items-center justify-between text-[11px] text-jbj-muted">
-          <span>Budget {formatMoney(project.budgetMinor, project.currency)}</span>
+          <span>Budget {displayKes(project.budgetMinor, currencies, { approx: true })}</span>
           <span>
             {project.contributors} contributor{project.contributors === 1 ? '' : 's'}
           </span>

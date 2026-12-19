@@ -4,6 +4,17 @@ import Stripe from 'stripe';
 
 export type StripeMode = 'off' | 'test' | 'live';
 
+/**
+ * What Stripe's balance shows for the charge behind a payment: the settlement
+ * currency and, when Stripe converted into it, the exchange rate it used
+ * (multiplying the charge's minor units by `exchangeRate` gives `amountMinor`).
+ */
+export interface StripeSettlement {
+  amountMinor: number;
+  currency: string;
+  exchangeRate: number | null;
+}
+
 /** A Checkout Session as the server has just verified it with Stripe. */
 export interface VerifiedStripeSession {
   id: string;
@@ -14,6 +25,7 @@ export interface VerifiedStripeSession {
   contributionId: string | null;
   paymentIntentId: string | null;
   paymentIntentStatus: string | null;
+  settlement: StripeSettlement | null;
 }
 
 /** The parts of a Stripe webhook we act on, after signature verification. */
@@ -51,6 +63,7 @@ export class StripeGateway {
   private readonly client: Stripe | null;
   private readonly webhookSecret: string | undefined;
   private readonly keyMode: StripeMode;
+  private presentmentCache: { value: string[]; expiresAt: number } | null = null;
 
   constructor(config: ConfigService) {
     const secretKey = config.get<string>('STRIPE_SECRET_KEY') || undefined;
@@ -125,8 +138,35 @@ export class StripeGateway {
   /** Reads the session back from Stripe so confirmation never rests on a redirect or an unverified body. */
   async retrieveCheckoutSession(sessionId: string): Promise<VerifiedStripeSession> {
     const client = this.requireClient();
-    const session = await client.checkout.sessions.retrieve(sessionId, { expand: ['payment_intent'] });
+    const session = await client.checkout.sessions.retrieve(sessionId, {
+      expand: ['payment_intent', 'payment_intent.latest_charge.balance_transaction']
+    });
     return this.toVerifiedSession(session);
+  }
+
+  /**
+   * The currencies Stripe can present for this account: the account's country
+   * decides which presentment currencies are supported. Cached for half a day.
+   * Returns null when Stripe is not configured or the lookup fails, in which
+   * case the caller does not restrict the list.
+   */
+  async supportedPresentmentCurrencies(): Promise<string[] | null> {
+    const client = this.client;
+    if (!client) return null;
+    if (this.presentmentCache && this.presentmentCache.expiresAt > Date.now()) return this.presentmentCache.value;
+    try {
+      const account = await client.accounts.retrieve(null);
+      const country = account.country;
+      if (!country) return null;
+      const spec = await client.countrySpecs.retrieve(country);
+      const list = (spec.supported_payment_currencies ?? []).map((code) => code.toUpperCase());
+      if (list.length === 0) return null;
+      this.presentmentCache = { value: list, expiresAt: Date.now() + 12 * 3600_000 };
+      return list;
+    } catch (error) {
+      this.logger.warn(`Stripe presentment currency lookup failed: ${error instanceof Error ? error.message : 'unknown'}`);
+      return null;
+    }
   }
 
   verifyWebhookEvent(rawBody: Buffer, signature: string): VerifiedStripeEvent {
@@ -155,6 +195,27 @@ export class StripeGateway {
     const intent = session.payment_intent;
     const intentId = typeof intent === 'string' ? intent : (intent?.id ?? null);
     const intentStatus = typeof intent === 'string' ? null : (intent?.status ?? null);
+
+    // payment_intent.latest_charge.balance_transaction is expanded when Stripe
+    // has it; the fields are read structurally so an unexpanded id is harmless.
+    let settlement: StripeSettlement | null = null;
+    if (intent && typeof intent === 'object') {
+      const charge = (intent as { latest_charge?: unknown }).latest_charge;
+      if (charge && typeof charge === 'object') {
+        const balance = (charge as { balance_transaction?: unknown }).balance_transaction;
+        if (balance && typeof balance === 'object') {
+          const row = balance as { amount?: unknown; currency?: unknown; exchange_rate?: unknown };
+          if (typeof row.amount === 'number' && typeof row.currency === 'string') {
+            settlement = {
+              amountMinor: row.amount,
+              currency: row.currency.toUpperCase(),
+              exchangeRate: typeof row.exchange_rate === 'number' && row.exchange_rate > 0 ? row.exchange_rate : null
+            };
+          }
+        }
+      }
+    }
+
     return {
       id: session.id,
       status: (session.status ?? 'open') as VerifiedStripeSession['status'],
@@ -163,7 +224,8 @@ export class StripeGateway {
       currency: session.currency ? session.currency.toUpperCase() : null,
       contributionId: session.metadata?.contributionId ?? session.client_reference_id ?? null,
       paymentIntentId: intentId,
-      paymentIntentStatus: intentStatus
+      paymentIntentStatus: intentStatus,
+      settlement
     };
   }
 

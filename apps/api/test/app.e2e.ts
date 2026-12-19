@@ -93,7 +93,9 @@ async function cookieClient(userId: string) {
   const cookie = await sessionCookieFor(userId);
   return {
     get: (url: string) => request(server()).get(url).set('Cookie', cookie),
-    post: (url: string) => request(server()).post(url).set('Cookie', cookie)
+    post: (url: string) => request(server()).post(url).set('Cookie', cookie),
+    put: (url: string) => request(server()).put(url).set('Cookie', cookie),
+    patch: (url: string) => request(server()).patch(url).set('Cookie', cookie)
   };
 }
 
@@ -110,6 +112,8 @@ interface FakeStripeSession {
   piStatus: string;
   url: string;
   expires_at: number;
+  /** What the balance transaction shows once paid: settlement amount, currency and Stripe's conversion rate. */
+  settlement: { amount: number; currency: string; exchangeRate: number | null } | null;
 }
 
 /**
@@ -123,7 +127,26 @@ async function startFakeStripe() {
   const sessions = new Map<string, FakeStripeSession>();
 
   const serialize = (s: FakeStripeSession, expand: boolean) => {
-    const pi = { id: s.piId, object: 'payment_intent', status: s.piStatus, amount: s.amount_total, currency: s.currency };
+    const pi = {
+      id: s.piId,
+      object: 'payment_intent',
+      status: s.piStatus,
+      amount: s.amount_total,
+      currency: s.currency,
+      latest_charge: s.settlement
+        ? {
+            id: `ch_${s.id}`,
+            object: 'charge',
+            balance_transaction: {
+              id: `txn_${s.id}`,
+              object: 'balance_transaction',
+              amount: s.settlement.amount,
+              currency: s.settlement.currency,
+              exchange_rate: s.settlement.exchangeRate
+            }
+          }
+        : null
+    };
     return {
       id: s.id,
       object: 'checkout.session',
@@ -173,7 +196,8 @@ async function startFakeStripe() {
           piId: `pi_test_${seq}`,
           piStatus: 'requires_payment_method',
           url: `http://127.0.0.1:${port}/checkout/${id}`,
-          expires_at: Number(form.get('expires_at') ?? Math.floor(Date.now() / 1000) + 3600)
+          expires_at: Number(form.get('expires_at') ?? Math.floor(Date.now() / 1000) + 3600),
+          settlement: null
         };
         sessions.set(id, session);
         json(200, serialize(session, false));
@@ -183,6 +207,17 @@ async function startFakeStripe() {
         const session = sessions.get(url.pathname.split('/').pop() ?? '');
         if (!session) return json(404, { error: { type: 'invalid_request_error', message: 'No such checkout session' } });
         return json(200, serialize(session, url.search.includes('expand')));
+      }
+      if (req.method === 'GET' && url.pathname === '/v1/account') {
+        return json(200, { id: 'acct_test_suite', object: 'account', country: 'GB', default_currency: 'gbp' });
+      }
+      if (req.method === 'GET' && url.pathname.startsWith('/v1/country_specs/')) {
+        return json(200, {
+          id: url.pathname.split('/').pop(),
+          object: 'country_spec',
+          default_currency: 'gbp',
+          supported_payment_currencies: ['kes', 'gbp', 'usd', 'eur', 'aed', 'cad', 'aud', 'zar', 'sar', 'qar']
+        });
       }
       json(404, { error: { type: 'invalid_request_error', message: 'Not found' } });
     });
@@ -208,12 +243,21 @@ async function startFakeStripe() {
         piId: `pi_test_${seq}`,
         piStatus: 'requires_payment_method',
         url: `http://127.0.0.1:${port}/checkout/${id}`,
-        expires_at: Math.floor(Date.now() / 1000) + 3600
+        expires_at: Math.floor(Date.now() / 1000) + 3600,
+        settlement: null
       };
       sessions.set(id, session);
       return session;
     },
-    pay(sessionId: string, overrides: { amountTotal?: number; currency?: string; amountMinor?: number } = {}) {
+    pay(
+      sessionId: string,
+      overrides: {
+        amountTotal?: number;
+        currency?: string;
+        amountMinor?: number;
+        settlement?: { amount: number; currency: string; exchangeRate?: number | null };
+      } = {}
+    ) {
       const session = sessions.get(sessionId);
       if (!session) throw new Error(`No fake Stripe session ${sessionId}`);
       session.status = 'complete';
@@ -222,6 +266,11 @@ async function startFakeStripe() {
       if (overrides.amountTotal !== undefined) session.amount_total = overrides.amountTotal;
       if (overrides.amountMinor !== undefined) session.amount_total = overrides.amountMinor;
       if (overrides.currency) session.currency = overrides.currency;
+      // By default the balance settles in the charge currency (no conversion);
+      // a test can say Stripe converted into KES and at what rate.
+      session.settlement = overrides.settlement
+        ? { amount: overrides.settlement.amount, currency: overrides.settlement.currency, exchangeRate: overrides.settlement.exchangeRate ?? null }
+        : { amount: session.amount_total, currency: session.currency, exchangeRate: null };
       return session;
     }
   };
@@ -420,6 +469,7 @@ before(async () => {
   await prisma.conversationParticipant.deleteMany();
   await prisma.conversation.deleteMany();
   await prisma.webhookEvent.deleteMany();
+  await prisma.exchangeRate.deleteMany();
   await prisma.ledgerEntry.deleteMany();
   await prisma.payment.deleteMany();
   await prisma.contribution.deleteMany();
@@ -1253,12 +1303,14 @@ test('invite-only membership lifecycle', async (t) => {
 
 test('projects, events, giving, messages and notifications', async (t) => {
   const aminaCookie = await sessionCookieFor(aminaId);
-  const asAmina = (method: 'get' | 'post', url: string, body?: Record<string, unknown>) => {
+  const asAmina = (method: 'get' | 'post' | 'put' | 'patch', url: string, body?: Record<string, unknown>) => {
     const req = request(server())[method](url).set('Cookie', aminaCookie);
-    return (method === 'post' ? req.set('Origin', ALLOWED_ORIGIN) : req).send(body);
+    return (method === 'get' ? req : req.set('Origin', ALLOWED_ORIGIN)).send(body);
   };
   const aminaGet = (url: string) => asAmina('get', url);
   const aminaPost = (url: string, body: Record<string, unknown> = {}) => asAmina('post', url, body);
+  const aminaPut = (url: string, body: Record<string, unknown> = {}) => asAmina('put', url, body);
+  const aminaPatch = (url: string, body: Record<string, unknown> = {}) => asAmina('patch', url, body);
   const inDays = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString();
 
   await t.test('projects: list, detail, committee updates and notifications', async () => {
@@ -2295,5 +2347,178 @@ test('projects, events, giving, messages and notifications', async (t) => {
 
     // The OAuth token was cached: many pushes and queries, one token request.
     assert.equal(fakeDaraja.tokenRequests(), 1);
+  });
+
+  await t.test('currencies: member lens, treasurer rates and multi-currency card gifts', async () => {
+    // Before any rates exist, KES is the only currency on offer.
+    const initial = await aminaGet('/api/giving/currencies').expect(200);
+    assert.deepEqual(initial.body, { base: 'KES', preferred: 'KES', supported: ['KES'], rates: {} });
+    await request(server()).get('/api/giving/currencies').expect(401);
+
+    // Only the treasurer publishes rates.
+    await aminaPut('/api/giving/rates', { rates: { GBP: 188.6 } }).expect(403);
+    await committeeAgent.put('/api/giving/rates').set('Origin', ALLOWED_ORIGIN).send({ rates: { GBP: 188.6 } }).expect(403);
+    await admin.put('/api/giving/rates').set('Origin', ALLOWED_ORIGIN).send({ rates: { GBP: 188.6 } }).expect(403);
+    // Validation: codes, values and shape.
+    await treasurer.put('/api/giving/rates').send({ rates: { KES: 1 } }).expect(400);
+    await treasurer.put('/api/giving/rates').send({ rates: { XYZ: 10 } }).expect(400);
+    await treasurer.put('/api/giving/rates').send({ rates: { GBP: -3 } }).expect(400);
+    await treasurer.put('/api/giving/rates').send({ rates: { GBP: 188.6123456 } }).expect(400);
+    await treasurer.put('/api/giving/rates').send({ rates: { GBP: '188.6' } }).expect(400);
+    await treasurer.put('/api/giving/rates').send({ rates: ['GBP'] }).expect(400);
+    await treasurer.put('/api/giving/rates').send({ other: true }).expect(400);
+    // A member cannot choose a currency before the treasurer has priced it.
+    await aminaPatch('/api/me', { preferredCurrency: 'GBP' }).expect(400);
+
+    // The treasurer publishes GBP, USD, EUR and INR — Stripe's list for this account cannot present INR, so it is not offered.
+    const saved = await treasurer.put('/api/giving/rates').send({ rates: { GBP: 188.6, USD: 145, EUR: 158.25, INR: 1.75 } }).expect(200);
+    assert.deepEqual(saved.body.supported, ['KES', 'GBP', 'USD', 'EUR']);
+    assert.deepEqual(saved.body.rates, { GBP: 188.6, USD: 145, EUR: 158.25 });
+    const ratesAudit = await prisma.auditLog.findFirst({ where: { action: 'giving.rates_updated' } });
+    assert.equal(ratesAudit?.actorId, treasurerId);
+    assert.deepEqual(ratesAudit?.metadata, { currencies: ['EUR', 'GBP', 'INR', 'USD'] });
+
+    // A currency with no published rate cannot be chosen; one Stripe cannot present is stored but falls back to KES.
+    await aminaPatch('/api/me', { preferredCurrency: 'JPY' }).expect(400);
+    await aminaPatch('/api/me', { preferredCurrency: 'INR' }).expect(200);
+    const inrView = await aminaGet('/api/giving/currencies').expect(200);
+    assert.equal(inrView.body.preferred, 'KES');
+    assert.ok(!inrView.body.supported.includes('INR'));
+
+    // The member's preference persists on their profile and drives `/currencies`.
+    const pref = await aminaPatch('/api/me', { preferredCurrency: 'GBP' }).expect(200);
+    assert.equal(pref.body.preferredCurrency, 'GBP');
+    const mine = await aminaGet('/api/auth/me').expect(200);
+    assert.equal(mine.body.preferredCurrency, 'GBP');
+    const view = await aminaGet('/api/giving/currencies').expect(200);
+    assert.deepEqual(view.body, {
+      base: 'KES',
+      preferred: 'GBP',
+      supported: ['KES', 'GBP', 'USD', 'EUR'],
+      rates: { GBP: 188.6, USD: 145, EUR: 158.25 }
+    });
+
+    // M-Pesa and bank claims stay in shillings; a foreign currency is for card gifts only.
+    await aminaPost('/api/giving/contributions', { fundKind: 'ZAKAT', amountMinor: 50_000, method: 'MPESA', currency: 'GBP' }).expect(400);
+    await aminaPost('/api/giving/contributions', { fundKind: 'ZAKAT', amountMinor: 5000, method: 'BANK', currency: 'USD' }).expect(400);
+    // Card in a currency not offered is refused; per-currency minimums apply (100 cents foreign, KES 100 home).
+    await aminaPost('/api/giving/contributions', { fundKind: 'ZAKAT', amountMinor: 5000, method: 'CARD', currency: 'JPY' }).expect(400);
+    await aminaPost('/api/giving/contributions', { fundKind: 'ZAKAT', amountMinor: 50, method: 'CARD', currency: 'GBP' }).expect(400);
+    await aminaPost('/api/giving/contributions', { fundKind: 'ZAKAT', amountMinor: 9999, method: 'CARD', currency: 'KES' }).expect(400);
+
+    const waterBefore = (await aminaGet('/api/projects/prj-water').expect(200)).body.raisedMinor as number;
+
+    // Card gift in pounds: Stripe charges GBP; the fake settles into KES at Stripe's own rate.
+    const gbpGift = await aminaPost('/api/giving/contributions', {
+      fundKind: 'PROJECT',
+      projectId: 'prj-water',
+      amountMinor: 4500,
+      method: 'CARD',
+      currency: 'GBP'
+    }).expect(201);
+    assert.equal(gbpGift.body.currency, 'GBP');
+    assert.equal(gbpGift.body.amountMinor, 4500);
+    const gbpStart = await aminaPost(`/api/giving/contributions/${gbpGift.body.id}/payments`, { channel: 'STRIPE' }).expect(201);
+    const gbpSessionId = (gbpStart.body.redirectUrl as string).split('/').pop() as string;
+    assert.equal(fakeStripe.sessions.get(gbpSessionId)!.amount_total, 4500);
+    assert.equal(fakeStripe.sessions.get(gbpSessionId)!.currency, 'gbp');
+    // The attempt remembers the treasurer's rate as a fallback.
+    const gbpPayment = await prisma.payment.findFirstOrThrow({ where: { channel: 'STRIPE', providerTxnId: gbpSessionId } });
+    assert.equal(Number(gbpPayment.baseRateSnapshot), 188.6);
+
+    // Stripe converts £45 into KES at 190.6667: KES 8,580.00 (858,000 cents) is what the books record.
+    fakeStripe.pay(gbpSessionId, { settlement: { amount: 858_000, currency: 'kes', exchangeRate: 190.6667 } });
+    const gbpEvent = signedStripeWebhook(stripeEvent('checkout.session.completed', { id: gbpSessionId }));
+    await request(server())
+      .post('/api/webhooks/stripe')
+      .set('Content-Type', 'application/json')
+      .set('Stripe-Signature', gbpEvent.header)
+      .send(gbpEvent.payload)
+      .expect(200);
+    const gbpDone = await aminaGet(`/api/giving/contributions/${gbpGift.body.id}`).expect(200);
+    assert.equal(gbpDone.body.contribution.status, 'CONFIRMED');
+    assert.equal(gbpDone.body.contribution.currency, 'GBP');
+    assert.equal(gbpDone.body.contribution.amountMinor, 4500);
+    const gbpEntry = await prisma.ledgerEntry.findUniqueOrThrow({ where: { contributionId: gbpGift.body.id } });
+    assert.equal(gbpEntry.amountMinor, 858_000);
+    assert.equal(gbpEntry.currency, 'KES');
+    assert.equal(gbpEntry.originalAmountMinor, 4500);
+    assert.equal(gbpEntry.originalCurrency, 'GBP');
+    assert.equal(Number(gbpEntry.fxRate), 190.6667);
+    assert.equal(gbpEntry.fxRateSource, 'stripe');
+    assert.equal((await aminaGet('/api/projects/prj-water').expect(200)).body.raisedMinor, waterBefore + 858_000);
+    const gbpNotice = await prisma.notification.findFirst({
+      where: { userId: aminaId, kind: 'GIVING', title: `Gift confirmed · RCPT-${gbpDone.body.contribution.reference}` }
+    });
+    assert.match(gbpNotice!.body, /£45\.00 for Clean Water for Mtwapa Households is confirmed/);
+
+    // Where Stripe settles in the charge currency (no KES conversion), the books use the treasurer
+    // rate captured when the attempt started — even if a new rate is published before the webhook lands.
+    const gbpGift2 = await aminaPost('/api/giving/contributions', {
+      fundKind: 'PROJECT',
+      projectId: 'prj-water',
+      amountMinor: 4500,
+      method: 'CARD',
+      currency: 'GBP'
+    }).expect(201);
+    const gbpStart2 = await aminaPost(`/api/giving/contributions/${gbpGift2.body.id}/payments`, { channel: 'STRIPE' }).expect(201);
+    const gbpSessionId2 = (gbpStart2.body.redirectUrl as string).split('/').pop() as string;
+    await treasurer.put('/api/giving/rates').send({ rates: { GBP: 200, USD: 148, EUR: 160, INR: 1.75 } }).expect(200);
+    fakeStripe.pay(gbpSessionId2, { settlement: { amount: 4500, currency: 'gbp', exchangeRate: null } });
+    const gbpEvent2 = signedStripeWebhook(stripeEvent('checkout.session.completed', { id: gbpSessionId2 }));
+    await request(server())
+      .post('/api/webhooks/stripe')
+      .set('Content-Type', 'application/json')
+      .set('Stripe-Signature', gbpEvent2.header)
+      .send(gbpEvent2.payload)
+      .expect(200);
+    const gbpEntry2 = await prisma.ledgerEntry.findUniqueOrThrow({ where: { contributionId: gbpGift2.body.id } });
+    assert.equal(gbpEntry2.amountMinor, Math.round(4500 * 188.6));
+    assert.equal(Number(gbpEntry2.fxRate), 188.6);
+    assert.equal(gbpEntry2.fxRateSource, 'treasurer_rate');
+    assert.equal(gbpEntry2.originalAmountMinor, 4500);
+    assert.equal(gbpEntry2.originalCurrency, 'GBP');
+
+    // Reconciliation on read works for a foreign-currency gift too (no webhook delivered).
+    const gbpGift3 = await aminaPost('/api/giving/contributions', {
+      fundKind: 'SADAQAH',
+      causeId: 'cause-welfare',
+      amountMinor: 2000,
+      method: 'CARD',
+      currency: 'GBP'
+    }).expect(201);
+    const gbpStart3 = await aminaPost(`/api/giving/contributions/${gbpGift3.body.id}/payments`, { channel: 'STRIPE' }).expect(201);
+    const gbpSessionId3 = (gbpStart3.body.redirectUrl as string).split('/').pop() as string;
+    fakeStripe.pay(gbpSessionId3, { settlement: { amount: 400_000, currency: 'kes', exchangeRate: 200 } });
+    const gbpDone3 = await aminaGet(`/api/giving/contributions/${gbpGift3.body.id}`).expect(200);
+    assert.equal(gbpDone3.body.contribution.status, 'CONFIRMED');
+    const gbpEntry3 = await prisma.ledgerEntry.findUniqueOrThrow({ where: { contributionId: gbpGift3.body.id } });
+    assert.equal(gbpEntry3.amountMinor, 400_000);
+    assert.equal(gbpEntry3.fxRateSource, 'stripe');
+
+    // Withdrawing a currency: members who chose it fall back to KES for display, new card gifts in it
+    // are refused, and a gift whose card attempt already started still settles at the captured rate.
+    const gbp4 = await aminaPost('/api/giving/contributions', { fundKind: 'ZAKAT', amountMinor: 3000, method: 'CARD', currency: 'GBP' }).expect(201);
+    const usdGift = await aminaPost('/api/giving/contributions', { fundKind: 'ZAKAT', amountMinor: 3000, method: 'CARD', currency: 'USD' }).expect(201);
+    const usdStart = await aminaPost(`/api/giving/contributions/${usdGift.body.id}/payments`, { channel: 'STRIPE' }).expect(201);
+    const usdSessionId = (usdStart.body.redirectUrl as string).split('/').pop() as string;
+    await treasurer.put('/api/giving/rates').send({ rates: { USD: 148 } }).expect(200);
+    const afterWithdraw = await aminaGet('/api/giving/currencies').expect(200);
+    assert.deepEqual(afterWithdraw.body.supported, ['KES', 'USD']);
+    assert.equal(afterWithdraw.body.preferred, 'KES');
+    await aminaPost(`/api/giving/contributions/${gbp4.body.id}/payments`, { channel: 'STRIPE' }).expect(400);
+    await treasurer.put('/api/giving/rates').send({ rates: { GBP: 190 } }).expect(200);
+    fakeStripe.pay(usdSessionId, { settlement: { amount: 3000, currency: 'usd', exchangeRate: null } });
+    const usdEvent = signedStripeWebhook(stripeEvent('checkout.session.completed', { id: usdSessionId }));
+    await request(server())
+      .post('/api/webhooks/stripe')
+      .set('Content-Type', 'application/json')
+      .set('Stripe-Signature', usdEvent.header)
+      .send(usdEvent.payload)
+      .expect(200);
+    const usdEntry = await prisma.ledgerEntry.findUniqueOrThrow({ where: { contributionId: usdGift.body.id } });
+    assert.equal(usdEntry.amountMinor, Math.round(3000 * 148));
+    assert.equal(Number(usdEntry.fxRate), 148);
+    assert.equal(usdEntry.fxRateSource, 'treasurer_rate');
   });
 });
