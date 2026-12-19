@@ -11,6 +11,7 @@ import {
 import type { Request } from 'express';
 import type { AuthUser } from '../common/auth-user';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
+import { PasswordChangedDto, SetPasswordDto } from './dto/password.dto';
 import { ProfileDto } from './dto/profile.dto';
 import { UpdateMeDto, UploadAvatarDto } from './dto/update-me.dto';
 import { MembersService } from './members.service';
@@ -29,6 +30,14 @@ export class MeController {
   @ApiConflictResponse({ description: 'Email already belongs to another member' })
   update(@CurrentUser() actor: AuthUser, @Body() dto: UpdateMeDto, @Req() req: Request) {
     return this.members.updateProfile(actor.id, dto, req);
+  }
+
+  @Put('password')
+  @ApiOperation({ summary: 'Set a new password for your own account; signs out your other sessions' })
+  @ApiOkResponse({ type: PasswordChangedDto })
+  @ApiBadRequestResponse({ description: 'Password does not meet the policy, or unknown fields' })
+  setPassword(@CurrentUser() actor: AuthUser, @Body() dto: SetPasswordDto, @Req() req: Request) {
+    return this.members.setPassword(actor.id, dto.newPassword, req);
   }
 
   @Put('avatar')

@@ -8,7 +8,7 @@ import type { NestExpressApplication } from '@nestjs/platform-express';
 import { InvitationStatus, OtpPurpose, PrismaClient, Role, UserStatus } from '@prisma/client';
 import Stripe from 'stripe';
 import request from 'supertest';
-import { hashPassword } from '../src/auth/password';
+import { hashPassword, verifyPassword } from '../src/auth/password';
 
 const TEST_DATABASE_URL = process.env.TEST_DATABASE_URL;
 if (!TEST_DATABASE_URL) {
@@ -2613,5 +2613,39 @@ test('projects, events, giving, messages and notifications', async (t) => {
     await committeeAgent.get('/api/giving/review').expect(403);
     await admin.get('/api/giving/review').expect(403);
     await request(server()).get('/api/giving/review').expect(401);
+  });
+
+  await t.test('password: a signed-in member sets a new one, other sessions end and the old password stops working', async () => {
+    const newPassword = 'NewAmina-pass-2027';
+    await aminaPut('/api/me/password', {}).expect(400);
+    await aminaPut('/api/me/password', { newPassword: 'Ab1' }).expect(400);
+    await aminaPut('/api/me/password', { newPassword: 'lowercase-2026' }).expect(400);
+    await aminaPut('/api/me/password', { newPassword: 'NoNumbersHere' }).expect(400);
+    await aminaPut('/api/me/password', { newPassword, userId: 'someone-else' }).expect(400);
+    await request(server()).put('/api/me/password').send({ newPassword }).expect(401);
+
+    // A second live session for the same member, so revocation is observable.
+    const otherSession = await sessionCookieFor(aminaId);
+    assert.equal((await request(server()).get('/api/auth/me').set('Cookie', otherSession).expect(200)).body.id, aminaId);
+
+    const changed = await aminaPut('/api/me/password', { newPassword }).expect(200);
+    assert.equal(changed.body.changed, true);
+    assert.ok(changed.body.otherSessionsSignedOut >= 1);
+
+    // The session that set the password stays signed in; the other one is out.
+    assert.equal((await aminaGet('/api/auth/me').expect(200)).body.id, aminaId);
+    await request(server()).get('/api/auth/me').set('Cookie', otherSession).expect(401);
+
+    // The stored hash verifies the new password and refuses the old one.
+    const stored = await prisma.user.findUniqueOrThrow({ where: { id: aminaId }, select: { passwordHash: true } });
+    assert.ok(stored.passwordHash && stored.passwordHash !== newPassword);
+    assert.equal(await verifyPassword(stored.passwordHash!, newPassword), true);
+    assert.equal(await verifyPassword(stored.passwordHash!, MEMBER_PASSWORD), false);
+
+    // The audit trail records the change but never the password.
+    const audit = await prisma.auditLog.findFirst({ where: { action: 'auth.password_changed', targetId: aminaId } });
+    assert.equal(audit?.actorId, aminaId);
+    assert.equal(typeof (audit?.metadata as { otherSessionsSignedOut?: number })?.otherSessionsSignedOut, 'number');
+    assert.ok(!JSON.stringify(audit?.metadata).includes(newPassword));
   });
 });

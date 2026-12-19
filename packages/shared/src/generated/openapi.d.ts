@@ -328,6 +328,23 @@ export interface paths {
         patch: operations["MeController_update"];
         trace?: never;
     };
+    "/api/me/password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Set a new password for your own account; signs out your other sessions */
+        put: operations["MeController_setPassword"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/me/avatar": {
         parameters: {
             query?: never;
@@ -1327,6 +1344,19 @@ export interface components {
              * @example GBP
              */
             preferredCurrency?: string;
+        };
+        SetPasswordDto: {
+            /** @description At least 6 characters with an uppercase letter and a number. */
+            newPassword: string;
+        };
+        PasswordChangedDto: {
+            /** @example true */
+            changed: boolean;
+            /**
+             * @description Other open sessions for this member that were signed out.
+             * @example 2
+             */
+            otherSessionsSignedOut: number;
         };
         UploadAvatarDto: {
             /**
@@ -2838,6 +2868,43 @@ export interface operations {
             };
             /** @description Email already belongs to another member */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    MeController_setPassword: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetPasswordDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PasswordChangedDto"];
+                };
+            };
+            /** @description Password does not meet the policy, or unknown fields */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No valid session */
+            401: {
                 headers: {
                     [name: string]: unknown;
                 };

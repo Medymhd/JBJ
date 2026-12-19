@@ -4,7 +4,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import type { z } from 'zod';
+import { z } from 'zod';
 import {
   BadgeCheck,
   CalendarDays,
@@ -12,6 +12,7 @@ import {
   Coins,
   Gift,
   Home,
+  KeyRound,
   LogOut,
   Mail,
   MapPin,
@@ -21,7 +22,15 @@ import {
   Trash2,
   Users
 } from 'lucide-react';
-import { CURRENCY_LABELS, ROLE_LABELS, apiErrorMessage, canManageMembers, prettyPhone, profileUpdateSchema } from '@jbj/shared';
+import {
+  CURRENCY_LABELS,
+  ROLE_LABELS,
+  apiErrorMessage,
+  canManageMembers,
+  passwordProblem,
+  prettyPhone,
+  profileUpdateSchema
+} from '@jbj/shared';
 import {
   Dialog,
   DialogClose,
@@ -29,6 +38,7 @@ import {
   Field,
   FormAlert,
   Input,
+  PasswordInput,
   Select,
   Spinner,
   Textarea
@@ -42,6 +52,21 @@ import type { Profile as ProfileData } from '../lib/types';
 
 type ProfileFormInput = z.input<typeof profileUpdateSchema>;
 type ProfileFormOutput = z.output<typeof profileUpdateSchema>;
+
+const passwordFormSchema = z
+  .object({
+    newPassword: z.string().superRefine((value, ctx) => {
+      const problem = passwordProblem(value);
+      if (problem) ctx.addIssue({ code: 'custom', message: problem });
+    }),
+    confirmPassword: z.string().min(1, 'Type your new password again.')
+  })
+  .refine((values) => values.newPassword === values.confirmPassword, {
+    path: ['confirmPassword'],
+    message: 'The two passwords do not match.'
+  });
+
+type PasswordFormValues = z.infer<typeof passwordFormSchema>;
 
 function defaultsFromUser(user: ProfileData): ProfileFormInput {
   return {
@@ -352,10 +377,111 @@ function EditProfileDialog({
   );
 }
 
+function ChangePasswordDialog({
+  open,
+  onOpenChange,
+  onDone
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onDone: (message: string) => void;
+}) {
+  const [failure, setFailure] = useState<string | null>(null);
+  const form = useForm<PasswordFormValues>({
+    resolver: zodResolver(passwordFormSchema),
+    defaultValues: { newPassword: '', confirmPassword: '' }
+  });
+
+  const save = useMutation({
+    mutationFn: async (values: PasswordFormValues) =>
+      unwrap(await api.PUT('/api/me/password', { body: { newPassword: values.newPassword } })),
+    onSuccess: (result) => {
+      form.reset();
+      setFailure(null);
+      onOpenChange(false);
+      onDone(
+        result.otherSessionsSignedOut > 0
+          ? `Password updated. ${result.otherSessionsSignedOut} other ${result.otherSessionsSignedOut === 1 ? 'session was' : 'sessions were'} signed out.`
+          : 'Password updated.'
+      );
+    },
+    onError: (error) => setFailure(apiErrorMessage(error, 'Could not update your password. Try again in a moment.'))
+  });
+
+  function handleOpenChange(next: boolean) {
+    if (!next) {
+      setFailure(null);
+      form.reset();
+      save.reset();
+    }
+    onOpenChange(next);
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={handleOpenChange}>
+      <DialogContent
+        title="Set a new password"
+        description="Use at least 6 characters with a capital letter and a number. Your current session stays signed in."
+        className="max-w-[440px]"
+      >
+        <form
+          noValidate
+          className="grid gap-3.5"
+          onSubmit={form.handleSubmit((values) => {
+            setFailure(null);
+            save.mutate(values);
+          })}
+        >
+          <Field
+            label="New password"
+            htmlFor="password-new"
+            hint="At least 6 characters, with a capital letter and a number."
+            error={form.formState.errors.newPassword?.message}
+          >
+            <PasswordInput
+              id="password-new"
+              autoComplete="new-password"
+              invalid={Boolean(form.formState.errors.newPassword)}
+              {...form.register('newPassword')}
+            />
+          </Field>
+          <Field label="Confirm new password" htmlFor="password-confirm" error={form.formState.errors.confirmPassword?.message}>
+            <PasswordInput
+              id="password-confirm"
+              autoComplete="new-password"
+              invalid={Boolean(form.formState.errors.confirmPassword)}
+              {...form.register('confirmPassword')}
+            />
+          </Field>
+          {failure ? <FormAlert>{failure}</FormAlert> : null}
+          <div className="mt-1 flex items-center justify-end gap-2">
+            <DialogClose asChild>
+              <Button type="button" variant="ghost" size="sm">
+                Cancel
+              </Button>
+            </DialogClose>
+            <Button type="submit" variant="primary" disabled={save.isPending}>
+              {save.isPending ? (
+                <>
+                  <Spinner /> Saving…
+                </>
+              ) : (
+                'Set password'
+              )}
+            </Button>
+          </div>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 export default function Profile() {
   const { user, setUser, signOut } = useAuth();
   const navigate = useNavigate();
   const [editOpen, setEditOpen] = useState(false);
+  const [passwordOpen, setPasswordOpen] = useState(false);
+  const [passwordSaved, setPasswordSaved] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ tone: 'success' | 'error'; text: string } | null>(null);
   if (!user) return null;
 
@@ -526,7 +652,48 @@ export default function Profile() {
         </div>
       </Card>
 
+      <div className="mt-4 mb-2 flex items-center justify-between px-1">
+        <Eyebrow className="mb-0">Sign-in &amp; security</Eyebrow>
+      </div>
+      <Card className="p-4">
+        <div className="flex items-center gap-3">
+          <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-jbj-emerald/8 text-jbj-emerald">
+            <KeyRound className="h-4 w-4" strokeWidth={1.7} />
+          </span>
+          <div className="min-w-0 flex-1">
+            <div className="font-display text-[18px] leading-none font-semibold">Password</div>
+            <p className="mt-1 text-[12px] leading-relaxed text-jbj-muted">
+              Forgot it? Sign in with a one-time code, then set a new one here. Other devices are signed out when you do.
+            </p>
+            {passwordSaved ? (
+              <p className="mt-1.5 text-[12px] font-bold text-jbj-emerald" role="status">
+                {passwordSaved}
+              </p>
+            ) : null}
+          </div>
+          <Button
+            variant="secondary"
+            size="sm"
+            className="shrink-0"
+            onClick={() => {
+              setPasswordSaved(null);
+              setPasswordOpen(true);
+            }}
+          >
+            Change
+          </Button>
+        </div>
+      </Card>
+
       <EditProfileDialog open={editOpen} onOpenChange={setEditOpen} user={user} onChanged={handleChanged} />
+      <ChangePasswordDialog
+        open={passwordOpen}
+        onOpenChange={setPasswordOpen}
+        onDone={(message) => {
+          setPasswordSaved(message);
+          setNotice({ tone: 'success', text: 'Password updated.' });
+        }}
+      />
     </div>
   );
 }

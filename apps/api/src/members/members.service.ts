@@ -2,9 +2,12 @@ import { BadRequestException, ConflictException, Injectable, NotFoundException }
 import { Prisma, UserStatus } from '@prisma/client';
 import type { Request } from 'express';
 import { AuditService } from '../audit/audit.service';
+import { hashPassword } from '../auth/password';
+import { extractSessionToken, sha256 } from '../auth/session.util';
 import { requestMeta, type AuthUser } from '../common/auth-user';
 import { PrismaService } from '../prisma/prisma.service';
 import type { DirectoryPageDto, ListDirectoryQueryDto } from './dto/directory.dto';
+import type { PasswordChangedDto } from './dto/password.dto';
 import type { BranchDto } from './dto/profile.dto';
 import type { UpdateMeDto } from './dto/update-me.dto';
 import { initialsOf, profileInclude, toProfile } from './profile';
@@ -116,6 +119,36 @@ export class MembersService {
   }
 
   /** PATCH /api/me: members edit their own profile; role and phone stay with the committee. */
+  /**
+   * A signed-in member sets a new password (the recovery path after signing in
+   * with a one-time code). The current session stays open; every other open
+   * session for the account is revoked in the same transaction.
+   */
+  async setPassword(userId: string, newPassword: string, req: Request): Promise<PasswordChangedDto> {
+    const passwordHash = await hashPassword(newPassword);
+    const token = extractSessionToken(req);
+    const currentHash = token ? sha256(token) : null;
+    return this.prisma.$transaction(async (tx) => {
+      await tx.user.update({ where: { id: userId }, data: { passwordHash } });
+      const revoked = await tx.session.updateMany({
+        where: { userId, revokedAt: null, ...(currentHash ? { tokenHash: { not: currentHash } } : {}) },
+        data: { revokedAt: new Date() }
+      });
+      await this.audit.record(
+        {
+          actorId: userId,
+          action: 'auth.password_changed',
+          targetType: 'user',
+          targetId: userId,
+          metadata: { otherSessionsSignedOut: revoked.count },
+          ...requestMeta(req)
+        },
+        tx
+      );
+      return { changed: true, otherSessionsSignedOut: revoked.count };
+    });
+  }
+
   async updateProfile(userId: string, dto: UpdateMeDto, req: Request) {
     const data: Prisma.UserUpdateInput = {};
     const changed: string[] = [];

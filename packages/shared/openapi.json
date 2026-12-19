@@ -844,6 +844,49 @@
         ]
       }
     },
+    "/api/me/password": {
+      "put": {
+        "operationId": "MeController_setPassword",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetPasswordDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasswordChangedDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Password does not meet the policy, or unknown fields"
+          },
+          "401": {
+            "description": "No valid session"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "Set a new password for your own account; signs out your other sessions",
+        "tags": [
+          "me"
+        ]
+      }
+    },
     "/api/me/avatar": {
       "put": {
         "operationId": "MeController_uploadAvatar",
@@ -3719,6 +3762,38 @@
             "description": "ISO code of the currency you think and pay in. Must be KES or a currency the treasurer has published a rate for."
           }
         }
+      },
+      "SetPasswordDto": {
+        "type": "object",
+        "properties": {
+          "newPassword": {
+            "type": "string",
+            "minLength": 6,
+            "maxLength": 128,
+            "description": "At least 6 characters with an uppercase letter and a number."
+          }
+        },
+        "required": [
+          "newPassword"
+        ]
+      },
+      "PasswordChangedDto": {
+        "type": "object",
+        "properties": {
+          "changed": {
+            "type": "boolean",
+            "example": true
+          },
+          "otherSessionsSignedOut": {
+            "type": "number",
+            "example": 2,
+            "description": "Other open sessions for this member that were signed out."
+          }
+        },
+        "required": [
+          "changed",
+          "otherSessionsSignedOut"
+        ]
       },
       "UploadAvatarDto": {
         "type": "object",
