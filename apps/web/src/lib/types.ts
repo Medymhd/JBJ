@@ -17,3 +17,22 @@ export type Post = components['schemas']['PostDto'];
 export type PostPage = components['schemas']['PostPageDto'];
 export type PostComment = components['schemas']['CommentDto'];
 export type CommunityReport = components['schemas']['ReportDto'];
+
+// Projects and the giving ledger.
+export type ProjectSummary = components['schemas']['ProjectSummaryDto'];
+export type ProjectDetail = components['schemas']['ProjectDetailDto'];
+export type ProjectBudgetItem = components['schemas']['ProjectBudgetItemDto'];
+export type ProjectUpdate = components['schemas']['ProjectUpdateDto'];
+export type Cause = components['schemas']['CauseDto'];
+export type PaymentInstructions = components['schemas']['PaymentInstructionsDto'];
+export type Contribution = components['schemas']['ContributionDto'];
+export type TreasurerContribution = components['schemas']['TreasurerContributionDto'];
+
+// Family calendar, direct messages and notifications.
+export type FamilyEvent = components['schemas']['EventDto'];
+export type MemberMini = components['schemas']['MemberMiniDto'];
+export type Message = components['schemas']['MessageDto'];
+export type Conversation = components['schemas']['ConversationDto'];
+export type ConversationDetail = components['schemas']['ConversationDetailDto'];
+export type NotificationItem = components['schemas']['NotificationDto'];
+export type NotificationList = components['schemas']['NotificationListDto'];

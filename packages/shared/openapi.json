@@ -1527,6 +1527,1146 @@
           "community"
         ]
       }
+    },
+    "/api/notifications": {
+      "get": {
+        "operationId": "NotificationsController_list",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationListDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid session"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "Your in-app notifications, newest first, with the unread count",
+        "tags": [
+          "notifications"
+        ]
+      }
+    },
+    "/api/notifications/read-all": {
+      "post": {
+        "operationId": "NotificationsController_markAllRead",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReadAllResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid session"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "Mark every notification as read",
+        "tags": [
+          "notifications"
+        ]
+      }
+    },
+    "/api/notifications/{id}/read": {
+      "post": {
+        "operationId": "NotificationsController_markRead",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid session"
+          },
+          "404": {
+            "description": "Notification not found"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "Mark one of your notifications as read",
+        "tags": [
+          "notifications"
+        ]
+      }
+    },
+    "/api/projects": {
+      "get": {
+        "operationId": "ProjectsController_list",
+        "parameters": [
+          {
+            "name": "status",
+            "required": false,
+            "in": "query",
+            "description": "Only return projects in this stage.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "FUNDRAISING",
+                "IN_PROGRESS",
+                "UPCOMING",
+                "PROPOSED",
+                "COMPLETED"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectListDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Unknown status filter"
+          },
+          "401": {
+            "description": "No valid session"
+          },
+          "403": {
+            "description": "Signed in, but this action is not allowed for this member"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "Every JBJ project with confirmed totals from the ledger",
+        "tags": [
+          "projects"
+        ]
+      }
+    },
+    "/api/projects/{id}": {
+      "get": {
+        "operationId": "ProjectsController_detail",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectDetailDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid session"
+          },
+          "403": {
+            "description": "Signed in, but this action is not allowed for this member"
+          },
+          "404": {
+            "description": "Project not found"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "One project with its budget lines and progress updates",
+        "tags": [
+          "projects"
+        ]
+      }
+    },
+    "/api/projects/{id}/updates": {
+      "post": {
+        "operationId": "ProjectsController_addUpdate",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateProjectUpdateDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectUpdateDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "No valid session"
+          },
+          "403": {
+            "description": "Signed in, but this action is not allowed for this member"
+          },
+          "404": {
+            "description": "Project not found"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "Post a progress or financial update (committee and super admins)",
+        "tags": [
+          "projects"
+        ]
+      }
+    },
+    "/api/events": {
+      "get": {
+        "operationId": "EventsController_list",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EventListDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid session"
+          },
+          "403": {
+            "description": "Signed in, but this action is not allowed for this member"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "Family calendar: published events, cancelled ones, and your own suggestions",
+        "tags": [
+          "events"
+        ]
+      },
+      "post": {
+        "operationId": "EventsController_suggest",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SuggestEventDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EventDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation error or a date in the past"
+          },
+          "401": {
+            "description": "No valid session"
+          },
+          "403": {
+            "description": "Signed in, but this action is not allowed for this member"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "Suggest an event; committee and super admin suggestions publish immediately",
+        "tags": [
+          "events"
+        ]
+      }
+    },
+    "/api/events/{id}": {
+      "get": {
+        "operationId": "EventsController_detail",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EventDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid session"
+          },
+          "403": {
+            "description": "Signed in, but this action is not allowed for this member"
+          },
+          "404": {
+            "description": "Event not found or not visible"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "One visible event with its RSVP counts",
+        "tags": [
+          "events"
+        ]
+      }
+    },
+    "/api/events/{id}/rsvp": {
+      "post": {
+        "operationId": "EventsController_rsvp",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RsvpDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EventDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid session"
+          },
+          "403": {
+            "description": "Signed in, but this action is not allowed for this member"
+          },
+          "404": {
+            "description": "Event not found or not visible"
+          },
+          "409": {
+            "description": "RSVPs are closed or the event is full"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "Record or change your RSVP",
+        "tags": [
+          "events"
+        ]
+      }
+    },
+    "/api/events/{id}/publish": {
+      "post": {
+        "operationId": "EventsController_publish",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EventDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid session"
+          },
+          "403": {
+            "description": "Signed in, but this action is not allowed for this member"
+          },
+          "404": {
+            "description": "Event not found"
+          },
+          "409": {
+            "description": "Event is not waiting for review"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "Publish a member-suggested event (committee and super admins)",
+        "tags": [
+          "events"
+        ]
+      }
+    },
+    "/api/events/{id}/cancel": {
+      "post": {
+        "operationId": "EventsController_cancel",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EventDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid session"
+          },
+          "403": {
+            "description": "Signed in, but this action is not allowed for this member"
+          },
+          "404": {
+            "description": "Event not found"
+          },
+          "409": {
+            "description": "Event is already cancelled"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "Cancel an event (committee, super admins, or the member who suggested it)",
+        "tags": [
+          "events"
+        ]
+      }
+    },
+    "/api/giving/causes": {
+      "get": {
+        "operationId": "GivingController_causes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CauseListDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid session"
+          },
+          "403": {
+            "description": "Signed in, but this action is not allowed for this member"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "Active Sadaqah causes",
+        "tags": [
+          "giving"
+        ]
+      }
+    },
+    "/api/giving/instructions": {
+      "get": {
+        "operationId": "GivingController_instructions",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaymentInstructionsDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid session"
+          },
+          "403": {
+            "description": "Signed in, but this action is not allowed for this member"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "Published Paybill, Till and bank details for manual giving (null fields are not yet published)",
+        "tags": [
+          "giving"
+        ]
+      }
+    },
+    "/api/giving/contributions/mine": {
+      "get": {
+        "operationId": "GivingController_mine",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContributionListDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid session"
+          },
+          "403": {
+            "description": "Signed in, but this action is not allowed for this member"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "Your own giving history, newest first, with receipts",
+        "tags": [
+          "giving"
+        ]
+      }
+    },
+    "/api/giving/contributions": {
+      "post": {
+        "operationId": "GivingController_create",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateContributionDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContributionDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation error or fund combination is not allowed"
+          },
+          "401": {
+            "description": "No valid session"
+          },
+          "403": {
+            "description": "Signed in, but this action is not allowed for this member"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "Start a gift in one fund: Zakat, a Sadaqah cause or a project",
+        "tags": [
+          "giving"
+        ]
+      }
+    },
+    "/api/giving/contributions/{id}/paid": {
+      "post": {
+        "operationId": "GivingController_paid",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MarkPaidDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContributionDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid session"
+          },
+          "403": {
+            "description": "Signed in, but this action is not allowed for this member"
+          },
+          "404": {
+            "description": "Contribution not found for this member"
+          },
+          "409": {
+            "description": "The gift is already confirmed, under review, or changed"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "Say \"I have paid\" with the M-Pesa or bank reference; the treasurer reviews it next",
+        "tags": [
+          "giving"
+        ]
+      }
+    },
+    "/api/giving/queue": {
+      "get": {
+        "operationId": "GivingController_queue",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GivingQueueDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid session"
+          },
+          "403": {
+            "description": "Signed in, but this action is not allowed for this member"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "Gifts members have marked as paid, awaiting the treasurer's confirmation",
+        "tags": [
+          "giving"
+        ]
+      }
+    },
+    "/api/giving/contributions/{id}/confirm": {
+      "post": {
+        "operationId": "GivingController_confirm",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContributionDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid session"
+          },
+          "403": {
+            "description": "Signed in, but this action is not allowed for this member"
+          },
+          "404": {
+            "description": "Contribution not found"
+          },
+          "409": {
+            "description": "Contribution is not awaiting confirmation"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "Confirm a claimed gift: writes the ledger entry and issues a receipt number (treasurer only)",
+        "tags": [
+          "giving"
+        ]
+      }
+    },
+    "/api/giving/contributions/{id}/decline": {
+      "post": {
+        "operationId": "GivingController_decline",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeclineContributionDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContributionDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid session"
+          },
+          "403": {
+            "description": "Signed in, but this action is not allowed for this member"
+          },
+          "404": {
+            "description": "Contribution not found"
+          },
+          "409": {
+            "description": "Contribution is not awaiting confirmation"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "Decline a claimed gift that could not be matched; the member may correct the reference (treasurer only)",
+        "tags": [
+          "giving"
+        ]
+      }
+    },
+    "/api/messages/conversations": {
+      "get": {
+        "operationId": "MessagesController_list",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversationListDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid session"
+          },
+          "403": {
+            "description": "Signed in, but this action is not allowed for this member"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "Your direct conversations, most recently active first, with unread counts",
+        "tags": [
+          "messages"
+        ]
+      },
+      "post": {
+        "operationId": "MessagesController_start",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartConversationDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversationDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "You cannot message yourself"
+          },
+          "401": {
+            "description": "No valid session"
+          },
+          "403": {
+            "description": "Signed in, but this action is not allowed for this member"
+          },
+          "404": {
+            "description": "Member not found or not active"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "Open the direct conversation with another active member (one thread per pair)",
+        "tags": [
+          "messages"
+        ]
+      }
+    },
+    "/api/messages/conversations/{id}": {
+      "get": {
+        "operationId": "MessagesController_detail",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversationDetailDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid session"
+          },
+          "403": {
+            "description": "Signed in, but this action is not allowed for this member"
+          },
+          "404": {
+            "description": "Conversation not found or you are not a participant"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "One conversation with its latest messages (oldest first)",
+        "tags": [
+          "messages"
+        ]
+      }
+    },
+    "/api/messages/conversations/{id}/messages": {
+      "post": {
+        "operationId": "MessagesController_send",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SendMessageDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "No valid session"
+          },
+          "403": {
+            "description": "Signed in, but this action is not allowed for this member"
+          },
+          "404": {
+            "description": "Conversation not found or you are not a participant"
+          },
+          "409": {
+            "description": "The other member is no longer active"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "Send a message in a conversation you belong to",
+        "tags": [
+          "messages"
+        ]
+      }
+    },
+    "/api/messages/conversations/{id}/read": {
+      "post": {
+        "operationId": "MessagesController_read",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReadStateDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid session"
+          },
+          "403": {
+            "description": "Signed in, but this action is not allowed for this member"
+          },
+          "404": {
+            "description": "Conversation not found or you are not a participant"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "Mark a conversation as read up to now",
+        "tags": [
+          "messages"
+        ]
+      }
+    },
+    "/api/messages/unread": {
+      "get": {
+        "operationId": "MessagesController_unread",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnreadDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid session"
+          },
+          "403": {
+            "description": "Signed in, but this action is not allowed for this member"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "How many direct messages from others you have not read yet",
+        "tags": [
+          "messages"
+        ]
+      }
     }
   },
   "info": {
@@ -2502,7 +3642,7 @@
           },
           "reported": {
             "type": "boolean",
-            "description": "True when the signed-in member has an open report on this post."
+            "description": "True when the signed-in member has reported this post."
           }
         },
         "required": [
@@ -2752,6 +3892,1238 @@
         "required": [
           "id",
           "status"
+        ]
+      },
+      "NotificationDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "MEMBERSHIP",
+              "COMMUNITY",
+              "GIVING",
+              "EVENTS",
+              "PROJECTS",
+              "MESSAGES"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "body": {
+            "type": "string"
+          },
+          "link": {
+            "type": "string",
+            "nullable": true,
+            "description": "In-app path to open, when there is one."
+          },
+          "readAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "unread": {
+            "type": "boolean",
+            "description": "True while the notification has not been read."
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "title",
+          "body",
+          "createdAt",
+          "unread"
+        ]
+      },
+      "NotificationListDto": {
+        "type": "object",
+        "properties": {
+          "notifications": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NotificationDto"
+            }
+          },
+          "unreadCount": {
+            "type": "number",
+            "description": "How many of your notifications are still unread."
+          }
+        },
+        "required": [
+          "notifications",
+          "unreadCount"
+        ]
+      },
+      "ReadAllResponseDto": {
+        "type": "object",
+        "properties": {
+          "updated": {
+            "type": "number",
+            "description": "How many notifications were marked as read."
+          }
+        },
+        "required": [
+          "updated"
+        ]
+      },
+      "ProjectSummaryDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "category": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "FUNDRAISING",
+              "IN_PROGRESS",
+              "UPCOMING",
+              "PROPOSED",
+              "COMPLETED"
+            ]
+          },
+          "description": {
+            "type": "string"
+          },
+          "purpose": {
+            "type": "string"
+          },
+          "objectives": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "targetMinor": {
+            "type": "number",
+            "description": "Funding target in minor units (pence)."
+          },
+          "budgetMinor": {
+            "type": "number",
+            "description": "Approved project budget in minor units (pence)."
+          },
+          "currency": {
+            "type": "string",
+            "example": "GBP"
+          },
+          "imageUrl": {
+            "type": "string",
+            "nullable": true
+          },
+          "startAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "endAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "raisedMinor": {
+            "type": "number",
+            "description": "Sum of confirmed ledger entries for this project, in minor units."
+          },
+          "contributors": {
+            "type": "number",
+            "description": "Number of members with a positive confirmed total for this project."
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "category",
+          "status",
+          "description",
+          "purpose",
+          "objectives",
+          "targetMinor",
+          "budgetMinor",
+          "currency",
+          "raisedMinor",
+          "contributors",
+          "updatedAt"
+        ]
+      },
+      "ProjectListDto": {
+        "type": "object",
+        "properties": {
+          "projects": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProjectSummaryDto"
+            }
+          }
+        },
+        "required": [
+          "projects"
+        ]
+      },
+      "ProjectBudgetItemDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "amountMinor": {
+            "type": "number",
+            "description": "Amount in minor units (pence)."
+          },
+          "sortOrder": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "amountMinor",
+          "sortOrder"
+        ]
+      },
+      "ProjectUpdateDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "body": {
+            "type": "string"
+          },
+          "authorName": {
+            "type": "string",
+            "nullable": true,
+            "description": "Name of the committee member who posted it."
+          },
+          "authorRole": {
+            "type": "string",
+            "enum": [
+              "MEMBER",
+              "COMMITTEE",
+              "TREASURER",
+              "SUPER_ADMIN"
+            ],
+            "nullable": true
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "title",
+          "body",
+          "createdAt"
+        ]
+      },
+      "ProjectDetailDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "category": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "FUNDRAISING",
+              "IN_PROGRESS",
+              "UPCOMING",
+              "PROPOSED",
+              "COMPLETED"
+            ]
+          },
+          "description": {
+            "type": "string"
+          },
+          "purpose": {
+            "type": "string"
+          },
+          "objectives": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "targetMinor": {
+            "type": "number",
+            "description": "Funding target in minor units (pence)."
+          },
+          "budgetMinor": {
+            "type": "number",
+            "description": "Approved project budget in minor units (pence)."
+          },
+          "currency": {
+            "type": "string",
+            "example": "GBP"
+          },
+          "imageUrl": {
+            "type": "string",
+            "nullable": true
+          },
+          "startAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "endAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "raisedMinor": {
+            "type": "number",
+            "description": "Sum of confirmed ledger entries for this project, in minor units."
+          },
+          "contributors": {
+            "type": "number",
+            "description": "Number of members with a positive confirmed total for this project."
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "budgetItems": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProjectBudgetItemDto"
+            }
+          },
+          "updates": {
+            "description": "Newest first.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProjectUpdateDto"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "category",
+          "status",
+          "description",
+          "purpose",
+          "objectives",
+          "targetMinor",
+          "budgetMinor",
+          "currency",
+          "raisedMinor",
+          "contributors",
+          "updatedAt",
+          "budgetItems",
+          "updates"
+        ]
+      },
+      "CreateProjectUpdateDto": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "maxLength": 40,
+            "example": "Progress",
+            "description": "A short label such as Progress or Financial update."
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 120,
+            "example": "Foundations complete and stone delivered"
+          },
+          "body": {
+            "type": "string",
+            "maxLength": 1200
+          }
+        },
+        "required": [
+          "kind",
+          "title",
+          "body"
+        ]
+      },
+      "EventDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string",
+            "nullable": true
+          },
+          "venue": {
+            "type": "string"
+          },
+          "tag": {
+            "type": "string"
+          },
+          "startsAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "endsAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "allDay": {
+            "type": "boolean"
+          },
+          "capacity": {
+            "type": "number",
+            "nullable": true
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "PROPOSED",
+              "PUBLISHED",
+              "CANCELLED"
+            ]
+          },
+          "publishedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "createdByName": {
+            "type": "string",
+            "nullable": true,
+            "description": "Name of the member who suggested the event."
+          },
+          "attending": {
+            "type": "number",
+            "description": "Members going."
+          },
+          "maybe": {
+            "type": "number",
+            "description": "Members who answered maybe."
+          },
+          "unable": {
+            "type": "number",
+            "description": "Members who cannot make it."
+          },
+          "myRsvp": {
+            "type": "string",
+            "enum": [
+              "ATTENDING",
+              "MAYBE",
+              "UNABLE"
+            ],
+            "nullable": true,
+            "description": "Your own reply, if you have given one."
+          },
+          "mine": {
+            "type": "boolean",
+            "description": "True when you suggested this event."
+          },
+          "canManage": {
+            "type": "boolean",
+            "description": "True for committee members and super admins."
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "venue",
+          "tag",
+          "startsAt",
+          "allDay",
+          "status",
+          "attending",
+          "maybe",
+          "unable",
+          "mine",
+          "canManage",
+          "createdAt"
+        ]
+      },
+      "EventListDto": {
+        "type": "object",
+        "properties": {
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EventDto"
+            }
+          }
+        },
+        "required": [
+          "events"
+        ]
+      },
+      "SuggestEventDto": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "maxLength": 120,
+            "example": "Community iftar"
+          },
+          "venue": {
+            "type": "string",
+            "maxLength": 160,
+            "example": "Jamnagar House Masjid"
+          },
+          "tag": {
+            "type": "string",
+            "maxLength": 40,
+            "example": "Religious"
+          },
+          "startsAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "ISO 8601 date and time."
+          },
+          "allDay": {
+            "type": "boolean",
+            "description": "True for a whole-day entry, where only the date matters."
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 600
+          },
+          "capacity": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 10000,
+            "description": "Places available; omit for no limit."
+          }
+        },
+        "required": [
+          "title",
+          "venue",
+          "tag",
+          "startsAt",
+          "allDay"
+        ]
+      },
+      "RsvpDto": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "ATTENDING",
+              "MAYBE",
+              "UNABLE"
+            ]
+          }
+        },
+        "required": [
+          "status"
+        ]
+      },
+      "CauseDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "description"
+        ]
+      },
+      "CauseListDto": {
+        "type": "object",
+        "properties": {
+          "causes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CauseDto"
+            }
+          }
+        },
+        "required": [
+          "causes"
+        ]
+      },
+      "PaymentInstructionsDto": {
+        "type": "object",
+        "properties": {
+          "paybill": {
+            "type": "string",
+            "nullable": true,
+            "description": "M-Pesa Paybill number, when published by the treasurer."
+          },
+          "till": {
+            "type": "string",
+            "nullable": true,
+            "description": "M-Pesa Till number, when published by the treasurer."
+          },
+          "bankName": {
+            "type": "string",
+            "nullable": true
+          },
+          "bankAccountName": {
+            "type": "string",
+            "nullable": true
+          },
+          "bankAccountNumber": {
+            "type": "string",
+            "nullable": true
+          },
+          "bankBranch": {
+            "type": "string",
+            "nullable": true
+          },
+          "bankSwift": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "ContributionCauseDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ]
+      },
+      "ContributionProjectDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title"
+        ]
+      },
+      "ContributionDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "reference": {
+            "type": "string",
+            "example": "JBJ-4F8A21CD",
+            "description": "Your private gift reference; quote it with your payment."
+          },
+          "fundKind": {
+            "type": "string",
+            "enum": [
+              "ZAKAT",
+              "SADAQAH",
+              "PROJECT"
+            ]
+          },
+          "cause": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ContributionCauseDto"
+              }
+            ]
+          },
+          "project": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ContributionProjectDto"
+              }
+            ]
+          },
+          "amountMinor": {
+            "type": "number",
+            "description": "Amount in minor units (pence)."
+          },
+          "currency": {
+            "type": "string",
+            "example": "GBP"
+          },
+          "frequency": {
+            "type": "string",
+            "enum": [
+              "ONE_OFF",
+              "WEEKLY",
+              "MONTHLY"
+            ]
+          },
+          "method": {
+            "type": "string",
+            "enum": [
+              "MPESA",
+              "BANK"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "AWAITING_PAYMENT",
+              "AWAITING_CONFIRMATION",
+              "CONFIRMED",
+              "DECLINED"
+            ]
+          },
+          "paymentReference": {
+            "type": "string",
+            "nullable": true
+          },
+          "note": {
+            "type": "string",
+            "nullable": true
+          },
+          "paidAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "confirmedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "declinedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "declineReason": {
+            "type": "string",
+            "nullable": true
+          },
+          "receiptNumber": {
+            "type": "string",
+            "nullable": true,
+            "description": "Issued when the treasurer confirms the gift."
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "reference",
+          "fundKind",
+          "amountMinor",
+          "currency",
+          "frequency",
+          "method",
+          "status",
+          "createdAt",
+          "updatedAt"
+        ]
+      },
+      "ContributionListDto": {
+        "type": "object",
+        "properties": {
+          "contributions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ContributionDto"
+            }
+          }
+        },
+        "required": [
+          "contributions"
+        ]
+      },
+      "CreateContributionDto": {
+        "type": "object",
+        "properties": {
+          "fundKind": {
+            "type": "string",
+            "enum": [
+              "ZAKAT",
+              "SADAQAH",
+              "PROJECT"
+            ],
+            "description": "ZAKAT is its own fund and takes no cause or project; SADAQAH needs a causeId; PROJECT needs a projectId."
+          },
+          "causeId": {
+            "type": "string",
+            "maxLength": 50,
+            "description": "Required when fundKind is SADAQAH."
+          },
+          "projectId": {
+            "type": "string",
+            "maxLength": 50,
+            "description": "Required when fundKind is PROJECT."
+          },
+          "amountMinor": {
+            "type": "number",
+            "minimum": 100,
+            "maximum": 10000000,
+            "description": "Amount in minor units (pence)."
+          },
+          "frequency": {
+            "type": "string",
+            "enum": [
+              "ONE_OFF",
+              "WEEKLY",
+              "MONTHLY"
+            ],
+            "default": "ONE_OFF"
+          },
+          "method": {
+            "type": "string",
+            "enum": [
+              "MPESA",
+              "BANK"
+            ]
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 280
+          }
+        },
+        "required": [
+          "fundKind",
+          "amountMinor",
+          "method"
+        ]
+      },
+      "MarkPaidDto": {
+        "type": "object",
+        "properties": {
+          "paymentReference": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 80,
+            "example": "SJ12AB34CD",
+            "description": "The M-Pesa confirmation code or the bank transfer reference from your payment."
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 280,
+            "description": "Anything the treasurer should know when matching the payment."
+          }
+        },
+        "required": [
+          "paymentReference"
+        ]
+      },
+      "TreasurerGiverDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "fullName": {
+            "type": "string"
+          },
+          "phone": {
+            "type": "string"
+          },
+          "branch": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "id",
+          "fullName",
+          "phone"
+        ]
+      },
+      "TreasurerContributionDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "reference": {
+            "type": "string",
+            "example": "JBJ-4F8A21CD",
+            "description": "Your private gift reference; quote it with your payment."
+          },
+          "fundKind": {
+            "type": "string",
+            "enum": [
+              "ZAKAT",
+              "SADAQAH",
+              "PROJECT"
+            ]
+          },
+          "cause": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ContributionCauseDto"
+              }
+            ]
+          },
+          "project": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ContributionProjectDto"
+              }
+            ]
+          },
+          "amountMinor": {
+            "type": "number",
+            "description": "Amount in minor units (pence)."
+          },
+          "currency": {
+            "type": "string",
+            "example": "GBP"
+          },
+          "frequency": {
+            "type": "string",
+            "enum": [
+              "ONE_OFF",
+              "WEEKLY",
+              "MONTHLY"
+            ]
+          },
+          "method": {
+            "type": "string",
+            "enum": [
+              "MPESA",
+              "BANK"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "AWAITING_PAYMENT",
+              "AWAITING_CONFIRMATION",
+              "CONFIRMED",
+              "DECLINED"
+            ]
+          },
+          "paymentReference": {
+            "type": "string",
+            "nullable": true
+          },
+          "note": {
+            "type": "string",
+            "nullable": true
+          },
+          "paidAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "confirmedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "declinedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "declineReason": {
+            "type": "string",
+            "nullable": true
+          },
+          "receiptNumber": {
+            "type": "string",
+            "nullable": true,
+            "description": "Issued when the treasurer confirms the gift."
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "giver": {
+            "$ref": "#/components/schemas/TreasurerGiverDto"
+          }
+        },
+        "required": [
+          "id",
+          "reference",
+          "fundKind",
+          "amountMinor",
+          "currency",
+          "frequency",
+          "method",
+          "status",
+          "createdAt",
+          "updatedAt",
+          "giver"
+        ]
+      },
+      "GivingQueueDto": {
+        "type": "object",
+        "properties": {
+          "contributions": {
+            "description": "Oldest claim first.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TreasurerContributionDto"
+            }
+          }
+        },
+        "required": [
+          "contributions"
+        ]
+      },
+      "DeclineContributionDto": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "string",
+            "maxLength": 280,
+            "example": "No payment with that code was received."
+          }
+        }
+      },
+      "MemberMiniDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "fullName": {
+            "type": "string"
+          },
+          "initials": {
+            "type": "string",
+            "example": "AA"
+          },
+          "avatarUrl": {
+            "type": "string",
+            "nullable": true
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "MEMBER",
+              "COMMITTEE",
+              "TREASURER",
+              "SUPER_ADMIN"
+            ]
+          },
+          "branch": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "id",
+          "fullName",
+          "initials",
+          "role"
+        ]
+      },
+      "MessageDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "conversationId": {
+            "type": "string"
+          },
+          "body": {
+            "type": "string"
+          },
+          "senderId": {
+            "type": "string"
+          },
+          "mine": {
+            "type": "boolean",
+            "description": "True when you sent this message."
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "conversationId",
+          "body",
+          "senderId",
+          "mine",
+          "createdAt"
+        ]
+      },
+      "ConversationDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "partner": {
+            "$ref": "#/components/schemas/MemberMiniDto"
+          },
+          "lastMessage": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/MessageDto"
+              }
+            ]
+          },
+          "lastMessageAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "unread": {
+            "type": "number",
+            "description": "Messages from your partner you have not opened yet."
+          }
+        },
+        "required": [
+          "id",
+          "partner",
+          "unread"
+        ]
+      },
+      "ConversationListDto": {
+        "type": "object",
+        "properties": {
+          "conversations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConversationDto"
+            }
+          }
+        },
+        "required": [
+          "conversations"
+        ]
+      },
+      "StartConversationDto": {
+        "type": "object",
+        "properties": {
+          "memberId": {
+            "type": "string",
+            "description": "The active member you want to message."
+          }
+        },
+        "required": [
+          "memberId"
+        ]
+      },
+      "ConversationDetailDto": {
+        "type": "object",
+        "properties": {
+          "conversation": {
+            "$ref": "#/components/schemas/ConversationDto"
+          },
+          "messages": {
+            "description": "Oldest first.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MessageDto"
+            }
+          }
+        },
+        "required": [
+          "conversation",
+          "messages"
+        ]
+      },
+      "SendMessageDto": {
+        "type": "object",
+        "properties": {
+          "body": {
+            "type": "string",
+            "maxLength": 2000
+          }
+        },
+        "required": [
+          "body"
+        ]
+      },
+      "ReadStateDto": {
+        "type": "object",
+        "properties": {
+          "readAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "readAt"
+        ]
+      },
+      "UnreadDto": {
+        "type": "object",
+        "properties": {
+          "unread": {
+            "type": "number",
+            "description": "Unread direct messages across all your conversations."
+          }
+        },
+        "required": [
+          "unread"
         ]
       }
     }

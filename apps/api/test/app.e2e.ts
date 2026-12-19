@@ -85,6 +85,15 @@ async function sessionCookieFor(userId: string) {
   return `jbj_session=${token}`;
 }
 
+/** A signed-in caller for use in tests that should not spend the login rate limit. */
+async function cookieClient(userId: string) {
+  const cookie = await sessionCookieFor(userId);
+  return {
+    get: (url: string) => request(server()).get(url).set('Cookie', cookie),
+    post: (url: string) => request(server()).post(url).set('Cookie', cookie)
+  };
+}
+
 before(async () => {
   process.env.NODE_ENV = 'test';
   process.env.DATABASE_URL = TEST_DATABASE_URL;
@@ -106,6 +115,16 @@ before(async () => {
 
   prisma = new PrismaClient({ datasources: { db: { url: TEST_DATABASE_URL } } });
   await prisma.auditLog.deleteMany();
+  await prisma.notification.deleteMany();
+  await prisma.message.deleteMany();
+  await prisma.conversationParticipant.deleteMany();
+  await prisma.conversation.deleteMany();
+  await prisma.ledgerEntry.deleteMany();
+  await prisma.contribution.deleteMany();
+  await prisma.eventRsvp.deleteMany();
+  await prisma.event.deleteMany({ where: { createdById: { not: null } } });
+  await prisma.projectUpdate.deleteMany({ where: { authorId: { not: null } } });
+  await prisma.project.deleteMany({ where: { createdById: { not: null } } });
   await prisma.postReport.deleteMany();
   await prisma.reaction.deleteMany();
   await prisma.comment.deleteMany();
@@ -925,5 +944,652 @@ test('invite-only membership lifecycle', async (t) => {
     ]) {
       assert.ok(actions.has(action), `missing audit action ${action}`);
     }
+  });
+});
+
+test('projects, events, giving, messages and notifications', async (t) => {
+  const aminaCookie = await sessionCookieFor(aminaId);
+  const asAmina = (method: 'get' | 'post', url: string, body?: Record<string, unknown>) => {
+    const req = request(server())[method](url).set('Cookie', aminaCookie);
+    return (method === 'post' ? req.set('Origin', ALLOWED_ORIGIN) : req).send(body);
+  };
+  const aminaGet = (url: string) => asAmina('get', url);
+  const aminaPost = (url: string, body: Record<string, unknown> = {}) => asAmina('post', url, body);
+  const inDays = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString();
+
+  await t.test('projects: list, detail, committee updates and notifications', async () => {
+    await request(server()).get('/api/projects').expect(401);
+
+    const list = await aminaGet('/api/projects').expect(200);
+    assert.equal(list.body.projects.length, 5);
+    assert.deepEqual(
+      list.body.projects.map((project: { id: string }) => project.id).sort(),
+      ['prj-community', 'prj-education', 'prj-health', 'prj-masjid', 'prj-water']
+    );
+    const community = list.body.projects.find((project: { id: string }) => project.id === 'prj-community');
+    assert.equal(community.title, 'Family Community Development Centre');
+    assert.equal(community.raisedMinor, 0);
+    assert.equal(community.contributors, 0);
+    assert.equal(community.targetMinor, 1_000_000);
+    assert.equal(community.budgetItems, undefined);
+
+    const completed = await aminaGet('/api/projects?status=COMPLETED').expect(200);
+    assert.deepEqual(completed.body.projects.map((project: { id: string }) => project.id), ['prj-masjid']);
+    await aminaGet('/api/projects?status=PUBLISHED').expect(400);
+
+    const water = await aminaGet('/api/projects/prj-water').expect(200);
+    assert.equal(water.body.budgetItems.length, 3);
+    assert.deepEqual(water.body.budgetItems.map((item: { label: string }) => item.label), [
+      'Survey and drilling',
+      'Solar pump and panels',
+      'Tank, piping and water points'
+    ]);
+    assert.equal(water.body.budgetItems[0].amountMinor, 210_000);
+    assert.equal(water.body.updates[0].title, 'Water flowing at the first point');
+    assert.equal(water.body.updates[0].authorName, null);
+    assert.equal(water.body.updates[0].authorRole, null);
+    assert.equal(water.body.raisedMinor, 0);
+    await aminaGet('/api/projects/missing-project').expect(404);
+
+    // Only the committee and super admins post official updates.
+    await aminaPost('/api/projects/prj-water/updates', { kind: 'Progress', title: 'Pump tested', body: 'Tested today.' }).expect(403);
+    await committeeAgent
+      .post('/api/projects/prj-water/updates')
+      .send({ kind: 'Progress', title: '  ', body: 'Tested today.' })
+      .expect(400);
+    await committeeAgent
+      .post('/api/projects/prj-water/updates')
+      .send({ kind: 'Progress', title: 'Pump tested', body: 'ok' })
+      .expect(400);
+    await committeeAgent
+      .post('/api/projects/prj-water/updates')
+      .send({ kind: 'Progress', title: 'Pump tested', body: 'The pump was tested today.', pinned: true })
+      .expect(400);
+    await committeeAgent
+      .post('/api/projects/missing-project/updates')
+      .send({ kind: 'Progress', title: 'Pump tested', body: 'The pump was tested today.' })
+      .expect(404);
+
+    const update = await committeeAgent
+      .post('/api/projects/prj-water/updates')
+      .send({ kind: ' Progress ', title: '  Pump tested  ', body: '  The solar pump was tested today and is working.  ' })
+      .expect(201);
+    assert.equal(update.body.kind, 'Progress');
+    assert.equal(update.body.title, 'Pump tested');
+    assert.equal(update.body.body, 'The solar pump was tested today and is working.');
+    assert.equal(update.body.authorName, 'Yusuf Said');
+    assert.equal(update.body.authorRole, 'COMMITTEE');
+
+    const detail = await aminaGet('/api/projects/prj-water').expect(200);
+    assert.equal(detail.body.updates[0].title, 'Pump tested');
+    assert.equal(detail.body.updates.length, 2);
+
+    const projectNotification = await prisma.notification.findFirst({
+      where: { userId: aminaId, kind: 'PROJECTS', title: 'Pump tested' }
+    });
+    assert.ok(projectNotification);
+    assert.equal(projectNotification.link, '/projects/prj-water');
+    assert.match(projectNotification.body, /^Clean Water for Mtwapa Households — The solar pump was tested/);
+    const updateAudit = await prisma.auditLog.findFirst({ where: { action: 'project.update_posted', targetId: 'prj-water' } });
+    assert.equal(updateAudit?.actorId, committeeId);
+    assert.deepEqual(updateAudit?.metadata, { kind: 'Progress', role: 'COMMITTEE' });
+  });
+
+  await t.test('events: member suggestions, moderation, RSVPs, capacity and cancellation', async () => {
+    await request(server()).get('/api/events').expect(401);
+
+    const initial = await aminaGet('/api/events').expect(200);
+    const seededIds = initial.body.events.map((event: { id: string }) => event.id);
+    assert.ok(seededIds.includes('evt-gathering'));
+    assert.ok(seededIds.includes('evt-ramadan'));
+    const gathering = initial.body.events.find((event: { id: string }) => event.id === 'evt-gathering');
+    assert.equal(gathering.allDay, false);
+    assert.equal(gathering.myRsvp, null);
+    assert.equal(gathering.canManage, false);
+    assert.equal(gathering.mine, false);
+
+    const startsAt = inDays(10);
+    await aminaPost('/api/events', { title: 'X', venue: 'Masjid', tag: 'Religious', startsAt, allDay: false }).expect(400);
+    await aminaPost('/api/events', { title: 'Test iftar', venue: 'Masjid', tag: 'Religious', startsAt, allDay: false, capacity: 0 }).expect(400);
+    await aminaPost('/api/events', { title: 'Test iftar', venue: 'Masjid', tag: 'Religious', startsAt, allDay: false, reminder: true }).expect(400);
+    await aminaPost('/api/events', { title: 'Test iftar', venue: 'Masjid', tag: 'Religious', startsAt, allDay: false, capacity: 2.5 }).expect(400);
+    await aminaPost('/api/events', { title: 'Old iftar', venue: 'Masjid', tag: 'Religious', startsAt: new Date(Date.now() - 86_400_000).toISOString(), allDay: false }).expect(400);
+    await aminaPost('/api/events', { title: 'Old iftar', venue: 'Masjid', tag: 'Religious', startsAt: 'not-a-date', allDay: false }).expect(400);
+
+    const suggested = await aminaPost('/api/events', {
+      title: '  Community iftar  ',
+      venue: ' Jamnagar House Masjid ',
+      tag: ' Religious ',
+      startsAt,
+      allDay: false,
+      description: '  Bring a dish if you can.  ',
+      capacity: 2
+    }).expect(201);
+    const eventId = suggested.body.id as string;
+    assert.equal(suggested.body.title, 'Community iftar');
+    assert.equal(suggested.body.venue, 'Jamnagar House Masjid');
+    assert.equal(suggested.body.status, 'PROPOSED');
+    assert.equal(suggested.body.publishedAt, null);
+    assert.equal(suggested.body.description, 'Bring a dish if you can.');
+    assert.equal(suggested.body.capacity, 2);
+    assert.equal(suggested.body.mine, true);
+    assert.equal(suggested.body.canManage, false);
+    assert.equal(suggested.body.createdByName, 'Amina Abdalla');
+    assert.deepEqual(
+      [suggested.body.attending, suggested.body.maybe, suggested.body.unable, suggested.body.myRsvp],
+      [0, 0, 0, null]
+    );
+
+    // Pending suggestions are visible to their author and to moderators only.
+    assert.ok((await aminaGet('/api/events').expect(200)).body.events.some((event: { id: string }) => event.id === eventId));
+    const fromCommittee = await committeeAgent.get('/api/events').expect(200);
+    assert.ok(fromCommittee.body.events.some((event: { id: string }) => event.id === eventId));
+    await aminaPost(`/api/events/${eventId}/rsvp`, { status: 'ATTENDING' }).expect(409);
+    await aminaPost(`/api/events/${eventId}/publish`).expect(403);
+    await aminaPost(`/api/events/${eventId}/rsvp`, { status: 'GOING' }).expect(400);
+    await aminaPost('/api/events/missing-event/rsvp', { status: 'ATTENDING' }).expect(404);
+
+    const beforePublishNotifications = await prisma.notification.count({ where: { title: { contains: 'Community iftar' } } });
+    assert.equal(beforePublishNotifications, 0);
+
+    const published = await committeeAgent.post(`/api/events/${eventId}/publish`).send({}).expect(200);
+    assert.equal(published.body.status, 'PUBLISHED');
+    assert.ok(published.body.publishedAt);
+    assert.equal(published.body.canManage, true);
+    await committeeAgent.post(`/api/events/${eventId}/publish`).send({}).expect(409);
+    await committeeAgent.post('/api/events/missing-event/publish').send({}).expect(404);
+
+    const publishAudit = await prisma.auditLog.findFirst({ where: { action: 'event.published', targetId: eventId } });
+    assert.equal(publishAudit?.actorId, committeeId);
+    assert.deepEqual(publishAudit?.metadata, { suggested: true });
+    const eventNotice = await prisma.notification.findFirst({
+      where: { userId: aminaId, kind: 'EVENTS', title: 'New family event: Community iftar' }
+    });
+    assert.ok(eventNotice);
+    assert.equal(eventNotice.link, '/events');
+    assert.match(eventNotice.body, /Jamnagar House Masjid$/);
+
+    // A second member, for capacity and visibility checks.
+    const other = await inviteAndRegister(admin, {
+      phone: '+254766000006',
+      fullName: 'Treasurer Test',
+      role: Role.TREASURER,
+      password: 'Treasurer-pass-2026'
+    });
+    const otherId = other.user.id as string;
+    await admin.post(`/api/admin/approvals/${otherId}/approve`).expect(200);
+    const otherAgent = await cookieClient(otherId);
+
+    const attending1 = await aminaPost(`/api/events/${eventId}/rsvp`, { status: 'ATTENDING' }).expect(200);
+    assert.deepEqual([attending1.body.attending, attending1.body.maybe, attending1.body.myRsvp], [1, 0, 'ATTENDING']);
+    // Repeating the same answer is idempotent.
+    const attendingAgain = await aminaPost(`/api/events/${eventId}/rsvp`, { status: 'ATTENDING' }).expect(200);
+    assert.equal(attendingAgain.body.attending, 1);
+
+    const attending2 = await otherAgent.post(`/api/events/${eventId}/rsvp`).send({ status: 'ATTENDING' }).expect(200);
+    assert.equal(attending2.body.attending, 2);
+    // The event is full for a new attendee, but not for a "maybe".
+    await admin.post(`/api/events/${eventId}/rsvp`).send({ status: 'ATTENDING' }).expect(409);
+    const maybeAdmin = await admin.post(`/api/events/${eventId}/rsvp`).send({ status: 'MAYBE' }).expect(200);
+    assert.equal(maybeAdmin.body.maybe, 1);
+    assert.equal(maybeAdmin.body.myRsvp, 'MAYBE');
+
+    // Someone already attending can change their mind without losing their place.
+    const aminaMaybe = await aminaPost(`/api/events/${eventId}/rsvp`, { status: 'MAYBE' }).expect(200);
+    assert.deepEqual([aminaMaybe.body.attending, aminaMaybe.body.maybe], [1, 2]);
+    const adminBack = await admin.post(`/api/events/${eventId}/rsvp`).send({ status: 'ATTENDING' }).expect(200);
+    assert.deepEqual([adminBack.body.attending, adminBack.body.maybe], [2, 1]);
+    assert.equal(adminBack.body.myRsvp, 'ATTENDING');
+
+    // Only the committee, super admins or the author may cancel.
+    await otherAgent.post(`/api/events/${eventId}/cancel`).send({}).expect(403);
+    const cancelled = await committeeAgent.post(`/api/events/${eventId}/cancel`).send({}).expect(200);
+    assert.equal(cancelled.body.status, 'CANCELLED');
+    await committeeAgent.post(`/api/events/${eventId}/cancel`).send({}).expect(409);
+    const cancelAudit = await prisma.auditLog.findFirst({ where: { action: 'event.cancelled', targetId: eventId } });
+    assert.equal(cancelAudit?.actorId, committeeId);
+    assert.deepEqual(cancelAudit?.metadata, { wasPublished: true });
+    const cancelledNotice = await prisma.notification.findFirst({
+      where: { userId: aminaId, kind: 'EVENTS', title: 'Cancelled: Community iftar' }
+    });
+    assert.ok(cancelledNotice, 'member who answered maybe is told about the cancellation');
+    assert.ok(await prisma.notification.findFirst({ where: { userId: adminId, title: 'Cancelled: Community iftar' } }));
+    assert.equal(await prisma.notification.findFirst({ where: { userId: committeeId, title: 'Cancelled: Community iftar' } }), null);
+    await aminaPost(`/api/events/${eventId}/rsvp`, { status: 'ATTENDING' }).expect(409);
+
+    // A member can withdraw their own pending suggestion quietly (no audit row).
+    const second = await aminaPost('/api/events', {
+      title: 'Iftar planning',
+      venue: 'Committee room',
+      tag: 'Committee',
+      startsAt: inDays(12),
+      allDay: true
+    }).expect(201);
+    assert.equal(second.body.allDay, true);
+    assert.equal(second.body.capacity, null);
+    const withdrawn = await aminaPost(`/api/events/${second.body.id}/cancel`).expect(200);
+    assert.equal(withdrawn.body.status, 'CANCELLED');
+    assert.equal(await prisma.auditLog.findFirst({ where: { action: 'event.cancelled', targetId: second.body.id } }), null);
+
+    // Committee suggestions publish at once, with allDay accepted and no notification to the actor.
+    const immediate = await committeeAgent
+      .post('/api/events')
+      .send({ title: 'Monthly Jammat meeting', venue: 'Committee room', tag: 'Committee', startsAt: inDays(14), allDay: false })
+      .expect(201);
+    assert.equal(immediate.body.status, 'PUBLISHED');
+    assert.ok(immediate.body.publishedAt);
+    assert.ok(await prisma.notification.findFirst({ where: { userId: aminaId, title: 'New family event: Monthly Jammat meeting' } }));
+    assert.equal(await prisma.notification.findFirst({ where: { userId: committeeId, title: 'New family event: Monthly Jammat meeting' } }), null);
+  });
+
+  let treasurerId = '';
+  let treasurer: Awaited<ReturnType<typeof cookieClient>>;
+  let zakatId = '';
+  let zakatReference = '';
+  let sadaqahId = '';
+  let projectGiftId = '';
+
+  await t.test('giving: separate funds, manual "I have paid" flow and treasurer-only confirmation', async () => {
+    await request(server()).get('/api/giving/causes').expect(401);
+
+    const causes = await aminaGet('/api/giving/causes').expect(200);
+    assert.equal(causes.body.causes.length, 7);
+    assert.deepEqual(causes.body.causes[0], {
+      id: 'cause-welfare',
+      name: 'Family welfare',
+      description: 'Direct support for Jamnagar families through illness, bereavement or hardship.'
+    });
+    for (const cause of causes.body.causes) {
+      assert.equal(cause.raised, undefined);
+      assert.equal(cause.contributors, undefined);
+    }
+
+    const instructions = await aminaGet('/api/giving/instructions').expect(200);
+    assert.deepEqual(instructions.body, {
+      paybill: null,
+      till: null,
+      bankName: null,
+      bankAccountName: null,
+      bankAccountNumber: null,
+      bankBranch: null,
+      bankSwift: null
+    });
+
+    // Zakat: its own fund, never assigned to a cause or project.
+    await aminaPost('/api/giving/contributions', { fundKind: 'ZAKAT', amountMinor: 5000, method: 'MPESA', causeId: 'cause-welfare' }).expect(400);
+    await aminaPost('/api/giving/contributions', { fundKind: 'ZAKAT', amountMinor: 5000, method: 'MPESA', projectId: 'prj-water' }).expect(400);
+    // Sadaqah needs an active cause; projects need an open project.
+    await aminaPost('/api/giving/contributions', { fundKind: 'SADAQAH', amountMinor: 5000, method: 'MPESA' }).expect(400);
+    await aminaPost('/api/giving/contributions', { fundKind: 'SADAQAH', amountMinor: 5000, method: 'MPESA', causeId: 'missing-cause' }).expect(400);
+    await aminaPost('/api/giving/contributions', { fundKind: 'SADAQAH', amountMinor: 5000, method: 'MPESA', causeId: 'cause-welfare', projectId: 'prj-water' }).expect(400);
+    await aminaPost('/api/giving/contributions', { fundKind: 'PROJECT', amountMinor: 5000, method: 'MPESA' }).expect(400);
+    await aminaPost('/api/giving/contributions', { fundKind: 'PROJECT', amountMinor: 5000, method: 'MPESA', projectId: 'missing-project' }).expect(400);
+    await aminaPost('/api/giving/contributions', { fundKind: 'PROJECT', amountMinor: 5000, method: 'MPESA', projectId: 'prj-masjid' }).expect(400);
+    // Amount, method and vocabulary checks.
+    await aminaPost('/api/giving/contributions', { fundKind: 'ZAKAT', amountMinor: 99, method: 'MPESA' }).expect(400);
+    await aminaPost('/api/giving/contributions', { fundKind: 'ZAKAT', amountMinor: 10_000_001, method: 'MPESA' }).expect(400);
+    await aminaPost('/api/giving/contributions', { fundKind: 'ZAKAT', amountMinor: 500.5, method: 'MPESA' }).expect(400);
+    await aminaPost('/api/giving/contributions', { fundKind: 'ZAKAT', amountMinor: '5000', method: 'MPESA' }).expect(400);
+    await aminaPost('/api/giving/contributions', { fundKind: 'ZAKAT', amountMinor: 5000, method: 'CARD' }).expect(400);
+    await aminaPost('/api/giving/contributions', { fundKind: 'ZAKAT', amountMinor: 5000, method: 'MPESA', frequency: 'DAILY' }).expect(400);
+    await aminaPost('/api/giving/contributions', { fundKind: 'ZAKAT', amountMinor: 5000, method: 'MPESA', currency: 'USD' }).expect(400);
+    await aminaPost('/api/giving/contributions', { fundKind: 'ZAKAT', amountMinor: 5000, method: 'MPESA', note: 'x'.repeat(281) }).expect(400);
+
+    const zakat = await aminaPost('/api/giving/contributions', { fundKind: 'ZAKAT', amountMinor: 5000, method: 'MPESA', note: '  Ramadan zakat  ' }).expect(201);
+    zakatId = zakat.body.id;
+    zakatReference = zakat.body.reference;
+    assert.match(zakatReference, /^JBJ-[0-9A-F]{10}$/);
+    assert.equal(zakat.body.status, 'AWAITING_PAYMENT');
+    assert.equal(zakat.body.fundKind, 'ZAKAT');
+    assert.equal(zakat.body.cause, null);
+    assert.equal(zakat.body.project, null);
+    assert.equal(zakat.body.amountMinor, 5000);
+    assert.equal(zakat.body.currency, 'GBP');
+    assert.equal(zakat.body.frequency, 'ONE_OFF');
+    assert.equal(zakat.body.method, 'MPESA');
+    assert.equal(zakat.body.note, 'Ramadan zakat');
+    assert.equal(zakat.body.receiptNumber, null);
+    assert.equal(zakat.body.paymentReference, null);
+
+    const sadaqah = await aminaPost('/api/giving/contributions', {
+      fundKind: 'SADAQAH',
+      causeId: 'cause-welfare',
+      amountMinor: 2500,
+      method: 'MPESA',
+      frequency: 'MONTHLY'
+    }).expect(201);
+    sadaqahId = sadaqah.body.id;
+    assert.equal(sadaqah.body.fundKind, 'SADAQAH');
+    assert.deepEqual(sadaqah.body.cause, { id: 'cause-welfare', name: 'Family welfare' });
+    assert.equal(sadaqah.body.project, null);
+    assert.equal(sadaqah.body.frequency, 'MONTHLY');
+    assert.notEqual(sadaqah.body.reference, zakatReference);
+
+    const projectGift = await aminaPost('/api/giving/contributions', {
+      fundKind: 'PROJECT',
+      projectId: 'prj-water',
+      amountMinor: 3000,
+      method: 'BANK',
+      note: 'For the solar pump'
+    }).expect(201);
+    projectGiftId = projectGift.body.id;
+    assert.deepEqual(projectGift.body.project, { id: 'prj-water', title: 'Clean Water for Mtwapa Households' });
+    assert.equal(projectGift.body.cause, null);
+
+    const mine = await aminaGet('/api/giving/contributions/mine').expect(200);
+    assert.deepEqual(
+      mine.body.contributions.map((row: { id: string }) => row.id),
+      [projectGiftId, sadaqahId, zakatId]
+    );
+    for (const row of mine.body.contributions) assert.equal(row.giver, undefined);
+
+    // The queue is treasurer-only: not members, not committee, and not super admins
+    // (Zakat must stay visible only to the giver and the treasurer).
+    await aminaGet('/api/giving/queue').expect(403);
+    await committeeAgent.get('/api/giving/queue').expect(403);
+    await admin.get('/api/giving/queue').expect(403);
+
+    const invitedTreasurer = await inviteAndRegister(admin, {
+      phone: '+254777000007',
+      fullName: 'Halima Treasurer',
+      role: Role.TREASURER,
+      password: 'Treasurer-pass-2026'
+    });
+    treasurerId = invitedTreasurer.user.id as string;
+    await admin.post(`/api/admin/approvals/${treasurerId}/approve`).expect(200);
+    treasurer = await cookieClient(treasurerId);
+
+    const emptyQueue = await treasurer.get('/api/giving/queue').expect(200);
+    assert.deepEqual(emptyQueue.body, { contributions: [] });
+    await treasurer.get('/api/giving/contributions/mine').expect(200).expect((res) => {
+      assert.deepEqual(res.body, { contributions: [] });
+    });
+
+    // "I have paid": owned gifts only, reference required, one claim at a time.
+    await treasurer.post(`/api/giving/contributions/${zakatId}/paid`).send({ paymentReference: 'NOT-MINE-123' }).expect(404);
+    await aminaPost(`/api/giving/contributions/${zakatId}/paid`, { paymentReference: 'ab' }).expect(400);
+    await aminaPost(`/api/giving/contributions/${zakatId}/paid`, { paymentReference: 'TXN123456', amountMinor: 100 }).expect(400);
+    await treasurer.post(`/api/giving/contributions/${sadaqahId}/confirm`).send({}).expect(409);
+
+    const zakatPaid = await aminaPost(`/api/giving/contributions/${zakatId}/paid`, { paymentReference: '  TXN123456  ' }).expect(200);
+    assert.equal(zakatPaid.body.status, 'AWAITING_CONFIRMATION');
+    assert.equal(zakatPaid.body.paymentReference, 'TXN123456');
+    assert.ok(zakatPaid.body.paidAt);
+    assert.equal(zakatPaid.body.receiptNumber, null);
+    await aminaPost(`/api/giving/contributions/${zakatId}/paid`, { paymentReference: 'TXN999999' }).expect(409);
+
+    const sadaqahPaid = await aminaPost(`/api/giving/contributions/${sadaqahId}/paid`, { paymentReference: 'BANK-778899' }).expect(200);
+    assert.equal(sadaqahPaid.body.status, 'AWAITING_CONFIRMATION');
+    const projectPaid = await aminaPost(`/api/giving/contributions/${projectGiftId}/paid`, { paymentReference: 'SJ12AB34CD', note: 'Paid at the bank counter' }).expect(200);
+    assert.equal(projectPaid.body.status, 'AWAITING_CONFIRMATION');
+    assert.equal(projectPaid.body.note, 'Paid at the bank counter');
+
+    // The treasurer is notified of each claim, with the details needed to match it.
+    const queueNotices = await prisma.notification.findMany({
+      where: { userId: treasurerId, kind: 'GIVING', title: 'Gift waiting for confirmation' }
+    });
+    assert.equal(queueNotices.length, 3);
+    assert.ok(queueNotices.some((notice) => /Amina Abdalla says they have paid £50\.00 for the Family Zakat fund \(M-Pesa, ref TXN123456\)/.test(notice.body)));
+    assert.ok(queueNotices.every((notice) => notice.link === '/give'));
+
+    const queue = await treasurer.get('/api/giving/queue').expect(200);
+    assert.equal(queue.body.contributions.length, 3);
+    assert.deepEqual(
+      queue.body.contributions.map((row: { id: string }) => row.id),
+      [zakatId, sadaqahId, projectGiftId]
+    );
+    const queuedZakat = queue.body.contributions.find((row: { id: string }) => row.id === zakatId);
+    assert.equal(queuedZakat.giver.fullName, 'Amina Abdalla');
+    assert.equal(queuedZakat.giver.phone, MEMBER_PHONE);
+    assert.equal(queuedZakat.giver.branch, 'Mombasa');
+    assert.equal(queuedZakat.reference, zakatReference);
+
+    // Zakat confirmation: receipt, one append-only ledger row, private audit row.
+    const zakatConfirmed = await treasurer.post(`/api/giving/contributions/${zakatId}/confirm`).send({}).expect(200);
+    assert.equal(zakatConfirmed.body.status, 'CONFIRMED');
+    assert.equal(zakatConfirmed.body.receiptNumber, `RCPT-${zakatReference}`);
+    assert.ok(zakatConfirmed.body.confirmedAt);
+    assert.equal(zakatConfirmed.body.confirmedBy, undefined);
+    await treasurer.post(`/api/giving/contributions/${zakatId}/confirm`).send({}).expect(409);
+    await treasurer.post(`/api/giving/contributions/${zakatId}/decline`).send({}).expect(409);
+    await aminaPost(`/api/giving/contributions/${zakatId}/paid`, { paymentReference: 'TXN123456' }).expect(409);
+
+    const zakatEntry = await prisma.ledgerEntry.findUniqueOrThrow({ where: { contributionId: zakatId } });
+    assert.equal(zakatEntry.fundKind, 'ZAKAT');
+    assert.equal(zakatEntry.causeId, null);
+    assert.equal(zakatEntry.projectId, null);
+    assert.equal(zakatEntry.type, 'CONTRIBUTION');
+    assert.equal(zakatEntry.amountMinor, 5000);
+    assert.equal(zakatEntry.currency, 'GBP');
+    assert.equal(zakatEntry.userId, aminaId);
+    assert.equal(zakatEntry.createdById, treasurerId);
+
+    const zakatAudit = await prisma.auditLog.findFirst({ where: { action: 'giving.confirmed', targetId: zakatId } });
+    assert.equal(zakatAudit?.actorId, treasurerId);
+    assert.equal(zakatAudit?.metadata, null, 'a Zakat audit row must not reveal the fund or the amount');
+    const confirmedNotice = await prisma.notification.findFirst({
+      where: { userId: aminaId, kind: 'GIVING', title: `Gift confirmed · RCPT-${zakatReference}` }
+    });
+    assert.ok(confirmedNotice);
+    assert.match(confirmedNotice.body, /£50\.00 for the Family Zakat fund is confirmed and recorded\. Receipt RCPT-JBJ-[0-9A-F]{10}\./);
+
+    // Project confirmation: the ledger row lands on prj-water and nowhere else.
+    await treasurer.post(`/api/giving/contributions/${projectGiftId}/decline`).send({ reason: 'Wrong code' }).expect(200)
+      .expect((res) => assert.equal(res.body.status, 'DECLINED'));
+    // (Project gift above was declined; confirm a fresh project gift below to test project totals.)
+    assert.equal((await aminaGet('/api/projects/prj-water').expect(200)).body.raisedMinor, 0);
+
+    // Sadaqah decline, reason, notification and resubmission with a corrected reference.
+    const declined = await treasurer.post(`/api/giving/contributions/${sadaqahId}/decline`).send({ reason: '  No transfer with that reference.  ' }).expect(200);
+    assert.equal(declined.body.status, 'DECLINED');
+    assert.equal(declined.body.declineReason, 'No transfer with that reference.');
+    assert.ok(declined.body.declinedAt);
+    assert.equal(declined.body.receiptNumber, null);
+    assert.equal(await prisma.ledgerEntry.findUnique({ where: { contributionId: sadaqahId } }), null);
+    const declineAudit = await prisma.auditLog.findFirst({ where: { action: 'giving.declined', targetId: sadaqahId } });
+    assert.equal(declineAudit?.actorId, treasurerId);
+    assert.deepEqual(declineAudit?.metadata, { fundKind: 'SADAQAH' });
+    const declineNotice = await prisma.notification.findMany({
+      where: { userId: aminaId, kind: 'GIVING', title: 'Gift payment could not be matched' }
+    });
+    assert.ok(declineNotice.some((notice) => /No transfer with that reference\./.test(notice.body)));
+    await treasurer.post(`/api/giving/contributions/${sadaqahId}/decline`).send({}).expect(409);
+
+    const resubmitted = await aminaPost(`/api/giving/contributions/${sadaqahId}/paid`, { paymentReference: 'BANK-778900', note: '  Corrected reference  ' }).expect(200);
+    assert.equal(resubmitted.body.status, 'AWAITING_CONFIRMATION');
+    assert.equal(resubmitted.body.paymentReference, 'BANK-778900');
+    assert.equal(resubmitted.body.note, 'Corrected reference');
+    assert.equal(resubmitted.body.declineReason, null);
+    assert.equal(resubmitted.body.declinedAt, null);
+    const confirmedSadaqah = await treasurer.post(`/api/giving/contributions/${sadaqahId}/confirm`).send({}).expect(200);
+    assert.equal(confirmedSadaqah.body.status, 'CONFIRMED');
+    assert.equal(confirmedSadaqah.body.receiptNumber, `RCPT-${confirmedSadaqah.body.reference}`);
+    const sadaqahEntry = await prisma.ledgerEntry.findUniqueOrThrow({ where: { contributionId: sadaqahId } });
+    assert.equal(sadaqahEntry.fundKind, 'SADAQAH');
+    assert.equal(sadaqahEntry.causeId, 'cause-welfare');
+    assert.equal(sadaqahEntry.projectId, null);
+
+    // A fresh project gift confirms and counts on prj-water (Zakat and Sadaqah do not).
+    const projectGift2 = await aminaPost('/api/giving/contributions', {
+      fundKind: 'PROJECT',
+      projectId: 'prj-water',
+      amountMinor: 3000,
+      method: 'BANK'
+    }).expect(201);
+    await aminaPost(`/api/giving/contributions/${projectGift2.body.id}/paid`, { paymentReference: 'SJ99ZZ88YY' }).expect(200);
+    const confirmedProject = await treasurer.post(`/api/giving/contributions/${projectGift2.body.id}/confirm`).send({}).expect(200);
+    assert.equal(confirmedProject.body.status, 'CONFIRMED');
+    const projectAudit = await prisma.auditLog.findFirst({ where: { action: 'giving.confirmed', targetId: projectGift2.body.id } });
+    assert.deepEqual(projectAudit?.metadata, { fundKind: 'PROJECT' });
+    const water = await aminaGet('/api/projects/prj-water').expect(200);
+    assert.equal(water.body.raisedMinor, 3000);
+    assert.equal(water.body.contributors, 1);
+    const otherProject = await aminaGet('/api/projects/prj-community').expect(200);
+    assert.equal(otherProject.body.raisedMinor, 0);
+    assert.equal(otherProject.body.contributors, 0);
+
+    // A confirmed gift cannot be declined, and only one ledger row exists per gift.
+    await treasurer.post(`/api/giving/contributions/${projectGift2.body.id}/decline`).send({}).expect(409);
+    assert.equal(await prisma.ledgerEntry.count({ where: { contributionId: projectGift2.body.id } }), 1);
+
+    const finalQueue = await treasurer.get('/api/giving/queue').expect(200);
+    const queuedIds = finalQueue.body.contributions.map((row: { id: string }) => row.id);
+    assert.ok(!queuedIds.includes(zakatId));
+    assert.ok(!queuedIds.includes(sadaqahId));
+    assert.equal(queuedIds.filter((id: string) => id === projectGift2.body.id).length, 0);
+
+    // Super admin still cannot see the treasurer queue; audit rows for money carry no free text.
+    await admin.get('/api/giving/queue').expect(403);
+    const confirmedAudits = await prisma.auditLog.findMany({ where: { action: 'giving.confirmed' } });
+    assert.ok(confirmedAudits.every((row) => !JSON.stringify(row.metadata ?? {}).includes('reason')));
+  });
+
+  let conversationId = '';
+  let firstMessageBody = '';
+
+  await t.test('messages: one thread per pair, unread counts, read state and notifications', async () => {
+    await request(server()).get('/api/messages/conversations').expect(401);
+    await request(server()).get('/api/messages/unread').expect(401);
+    await aminaGet('/api/messages/conversations').expect(200).expect((res) => assert.deepEqual(res.body, { conversations: [] }));
+    await aminaGet('/api/messages/unread').expect(200).expect((res) => assert.deepEqual(res.body, { unread: 0 }));
+
+    await aminaPost('/api/messages/conversations', { memberId: aminaId }).expect(400);
+    await aminaPost('/api/messages/conversations', { memberId: 'missing-member' }).expect(404);
+    const rejected = await prisma.user.findUniqueOrThrow({ where: { phone: '+254744000004' }, select: { id: true } });
+    await aminaPost('/api/messages/conversations', { memberId: rejected.id }).expect(404);
+    await aminaPost('/api/messages/conversations', { memberId: committeeId, extra: true }).expect(400);
+
+    const started = await aminaPost('/api/messages/conversations', { memberId: committeeId }).expect(201);
+    conversationId = started.body.id;
+    assert.equal(started.body.partner.id, committeeId);
+    assert.equal(started.body.partner.fullName, 'Yusuf Said');
+    assert.equal(started.body.partner.initials, 'YS');
+    assert.equal(started.body.partner.branch, 'Mombasa');
+    assert.equal(started.body.partner.phone, undefined);
+    assert.equal(started.body.lastMessage, null);
+    assert.equal(started.body.lastMessageAt, null);
+    assert.equal(started.body.unread, 0);
+
+    const again = await aminaPost('/api/messages/conversations', { memberId: committeeId }).expect(201);
+    assert.equal(again.body.id, conversationId);
+    const fromCommittee = await committeeAgent.post('/api/messages/conversations').send({ memberId: aminaId }).expect(201);
+    assert.equal(fromCommittee.body.id, conversationId);
+
+    // Someone outside the conversation cannot see it at all.
+    await treasurer.get(`/api/messages/conversations/${conversationId}`).expect(404);
+    await treasurer.post(`/api/messages/conversations/${conversationId}/messages`).send({ body: 'Sneaking in' }).expect(404);
+    await treasurer.post(`/api/messages/conversations/${conversationId}/read`).send({}).expect(404);
+    await aminaGet('/api/messages/conversations/missing-thread').expect(404);
+
+    firstMessageBody = `Assalamu Alaikum, can you help with the water project? ${'Please advise. '.repeat(12)}`.trim();
+    assert.ok(firstMessageBody.length > 120 && firstMessageBody.length <= 2000);
+    await aminaPost(`/api/messages/conversations/${conversationId}/messages`, { body: '   ' }).expect(400);
+    await aminaPost(`/api/messages/conversations/${conversationId}/messages`, { body: 'x'.repeat(2001) }).expect(400);
+    await aminaPost(`/api/messages/conversations/${conversationId}/messages`, { body: 'Hi', attachment: 'nope' }).expect(400);
+    const sent = await aminaPost(`/api/messages/conversations/${conversationId}/messages`, { body: `  ${firstMessageBody}  ` }).expect(201);
+    assert.equal(sent.body.body, firstMessageBody);
+    assert.equal(sent.body.mine, true);
+    assert.equal(sent.body.senderId, aminaId);
+    assert.equal(sent.body.conversationId, conversationId);
+
+    // Sender has nothing unread; recipient has one and sees it in the list.
+    await aminaGet('/api/messages/unread').expect(200).expect((res) => assert.deepEqual(res.body, { unread: 0 }));
+    const committeeList = await committeeAgent.get('/api/messages/conversations').expect(200);
+    assert.equal(committeeList.body.conversations.length, 1);
+    const listed = committeeList.body.conversations[0];
+    assert.equal(listed.id, conversationId);
+    assert.equal(listed.partner.fullName, 'Amina Abdalla');
+    assert.equal(listed.lastMessage.body, firstMessageBody);
+    assert.equal(listed.lastMessage.mine, false);
+    assert.equal(listed.unread, 1);
+    await committeeAgent.get('/api/messages/unread').expect(200).expect((res) => assert.deepEqual(res.body, { unread: 1 }));
+
+    const messageNotice = await prisma.notification.findFirst({
+      where: { userId: committeeId, kind: 'MESSAGES', title: 'Amina Abdalla sent you a message' }
+    });
+    assert.ok(messageNotice);
+    assert.equal(messageNotice.link, `/messages?c=${conversationId}`);
+    assert.equal(messageNotice.body.length, 120);
+    assert.ok(messageNotice.body.endsWith('…'));
+    assert.equal(await prisma.notification.findFirst({ where: { userId: aminaId, kind: 'MESSAGES', title: 'Amina Abdalla sent you a message' } }), null);
+
+    // Reading the thread does not happen on GET; it needs the explicit read call.
+    const detail = await committeeAgent.get(`/api/messages/conversations/${conversationId}`).expect(200);
+    assert.equal(detail.body.messages.length, 1);
+    assert.equal(detail.body.messages[0].mine, false);
+    assert.equal(detail.body.conversation.unread, 1);
+    const read = await committeeAgent.post(`/api/messages/conversations/${conversationId}/read`).send({}).expect(200);
+    assert.ok(read.body.readAt);
+    await committeeAgent.get('/api/messages/unread').expect(200).expect((res) => assert.deepEqual(res.body, { unread: 0 }));
+    const readDetail = await committeeAgent.get(`/api/messages/conversations/${conversationId}`).expect(200);
+    assert.equal(readDetail.body.conversation.unread, 0);
+
+    // Reply: roles reverse; messages stay oldest-first.
+    const reply = await committeeAgent
+      .post(`/api/messages/conversations/${conversationId}/messages`)
+      .send({ body: '  In sha Allah, yes.  ' })
+      .expect(201);
+    assert.equal(reply.body.body, 'In sha Allah, yes.');
+    assert.equal(reply.body.mine, true);
+    await aminaGet('/api/messages/unread').expect(200).expect((res) => assert.deepEqual(res.body, { unread: 1 }));
+    const aminaList = await aminaGet('/api/messages/conversations').expect(200);
+    assert.equal(aminaList.body.conversations.length, 1);
+    assert.equal(aminaList.body.conversations[0].partner.fullName, 'Yusuf Said');
+    assert.equal(aminaList.body.conversations[0].unread, 1);
+    assert.equal(aminaList.body.conversations[0].lastMessage.mine, false);
+    const aminaDetail = await aminaGet(`/api/messages/conversations/${conversationId}`).expect(200);
+    assert.deepEqual(aminaDetail.body.messages.map((m: { mine: boolean }) => m.mine), [true, false]);
+    assert.deepEqual(aminaDetail.body.messages.map((m: { body: string }) => m.body), [firstMessageBody, 'In sha Allah, yes.']);
+    assert.equal(aminaDetail.body.conversation.unread, 1);
+    assert.ok(await prisma.notification.findFirst({ where: { userId: aminaId, kind: 'MESSAGES', title: 'Yusuf Said sent you a message' } }));
+
+    await aminaPost(`/api/messages/conversations/${conversationId}/read`).expect(200);
+    await aminaGet('/api/messages/unread').expect(200).expect((res) => assert.deepEqual(res.body, { unread: 0 }));
+  });
+
+  await t.test('notifications: own list, mark one, mark all, and privacy between members', async () => {
+    await request(server()).get('/api/notifications').expect(401);
+    await request(server()).post('/api/notifications/read-all').set('Origin', ALLOWED_ORIGIN).expect(401);
+
+    const listed = await aminaGet('/api/notifications').expect(200);
+    assert.ok(listed.body.notifications.length >= 8);
+    const kinds = new Set(listed.body.notifications.map((n: { kind: string }) => n.kind));
+    for (const kind of ['MEMBERSHIP', 'COMMUNITY', 'PROJECTS', 'EVENTS', 'GIVING', 'MESSAGES']) {
+      assert.ok(kinds.has(kind), `missing notification kind ${kind}`);
+    }
+    const timestamps = listed.body.notifications.map((n: { createdAt: string }) => new Date(n.createdAt).getTime());
+    assert.deepEqual(timestamps, [...timestamps].sort((a, b) => b - a));
+    for (const notification of listed.body.notifications) {
+      assert.equal(notification.userId, undefined);
+      assert.equal(typeof notification.unread, 'boolean');
+      assert.equal(notification.unread, notification.readAt === null);
+    }
+    const unreadBefore = listed.body.unreadCount as number;
+    assert.ok(unreadBefore > 0);
+    assert.equal(listed.body.notifications.filter((n: { unread: boolean }) => n.unread).length, unreadBefore);
+
+    await aminaPost('/api/notifications/missing-notification/read').expect(404);
+    const committeeNotice = await prisma.notification.findFirstOrThrow({ where: { userId: committeeId, readAt: null } });
+    await aminaPost(`/api/notifications/${committeeNotice.id}/read`).expect(404);
+
+    const target = listed.body.notifications.find((n: { unread: boolean }) => n.unread);
+    const readOne = await aminaPost(`/api/notifications/${target.id}/read`).expect(200);
+    assert.equal(readOne.body.unread, false);
+    assert.ok(readOne.body.readAt);
+    const repeatRead = await aminaPost(`/api/notifications/${target.id}/read`).expect(200);
+    assert.equal(repeatRead.body.readAt, readOne.body.readAt);
+
+    const afterOne = await aminaGet('/api/notifications').expect(200);
+    assert.equal(afterOne.body.unreadCount, unreadBefore - 1);
+
+    const readAll = await aminaPost('/api/notifications/read-all').expect(200);
+    assert.equal(readAll.body.updated, unreadBefore - 1);
+    await aminaPost('/api/notifications/read-all').expect(200).expect((res) => assert.deepEqual(res.body, { updated: 0 }));
+    const afterAll = await aminaGet('/api/notifications').expect(200);
+    assert.equal(afterAll.body.unreadCount, 0);
+    assert.ok(afterAll.body.notifications.every((n: { unread: boolean; readAt: string | null }) => !n.unread && n.readAt));
+    // Marking everything read for Amina left the committee member's notifications alone.
+    const committeeUnread = await prisma.notification.count({ where: { userId: committeeId, readAt: null } });
+    assert.ok(committeeUnread > 0);
   });
 });

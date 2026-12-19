@@ -6,13 +6,14 @@ import {
   NotFoundException
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { InvitationStatus, Prisma, Role, UserStatus } from '@prisma/client';
+import { InvitationStatus, NotificationKind, Prisma, Role, UserStatus } from '@prisma/client';
 import type { Request } from 'express';
 import { AuditService } from '../audit/audit.service';
 import { randomToken, sha256 } from '../auth/session.util';
 import { requestMeta, type AuthUser } from '../common/auth-user';
 import type { BranchDto } from '../members/dto/profile.dto';
 import { profileInclude, toProfile } from '../members/profile';
+import { NotificationsService } from '../notifications/notifications.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { SmsService } from '../sms/sms.service';
 import type {
@@ -57,7 +58,8 @@ export class AdminService {
     private readonly prisma: PrismaService,
     private readonly config: ConfigService,
     private readonly sms: SmsService,
-    private readonly audit: AuditService
+    private readonly audit: AuditService,
+    private readonly notifications: NotificationsService
   ) {}
 
   private inviteBaseUrl() {
@@ -223,6 +225,16 @@ export class AdminService {
           targetId: user.id,
           metadata: { role: user.role },
           ...requestMeta(req)
+        },
+        tx
+      );
+      await this.notifications.notify(
+        {
+          userIds: [user.id],
+          kind: NotificationKind.MEMBERSHIP,
+          title: 'Welcome to JBJ',
+          body: 'Assalamu Alaikum. Your membership has been approved. Your profile, the directory and the community are now open to you.',
+          link: '/'
         },
         tx
       );

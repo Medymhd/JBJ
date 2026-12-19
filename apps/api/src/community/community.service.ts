@@ -5,11 +5,12 @@ import {
   Injectable,
   NotFoundException
 } from '@nestjs/common';
-import { PostKind, Prisma, ReportStatus, Role, UserStatus } from '@prisma/client';
+import { NotificationKind, PostKind, Prisma, ReportStatus, Role, UserStatus } from '@prisma/client';
 import type { Request } from 'express';
 import { AuditService } from '../audit/audit.service';
 import { requestMeta, type AuthUser } from '../common/auth-user';
 import { initialsOf } from '../members/profile';
+import { NotificationsService } from '../notifications/notifications.service';
 import { PrismaService } from '../prisma/prisma.service';
 import type {
   CommentDto,
@@ -82,7 +83,8 @@ type CommentRow = PostRow['comments'][number];
 export class CommunityService {
   constructor(
     private readonly prisma: PrismaService,
-    private readonly audit: AuditService
+    private readonly audit: AuditService,
+    private readonly notifications: NotificationsService
   ) {}
 
   private toComment(comment: CommentRow, viewer: AuthUser, moderator: boolean): CommentDto {
@@ -159,6 +161,25 @@ export class CommunityService {
         },
         tx
       );
+      // A notice goes to every other active member's notification centre; an
+      // ordinary note stays in the feed and does not buzz anyone's phone.
+      if (kind === PostKind.ANNOUNCEMENT) {
+        const recipients = await tx.user.findMany({
+          where: { status: UserStatus.ACTIVE, id: { not: viewer.id } },
+          select: { id: true }
+        });
+        const preview = post.body.length > 140 ? `${post.body.slice(0, 139)}…` : post.body;
+        await this.notifications.notify(
+          {
+            userIds: recipients.map((user) => user.id),
+            kind: NotificationKind.COMMUNITY,
+            title: 'New notice from the committee',
+            body: preview,
+            link: '/community'
+          },
+          tx
+        );
+      }
       return post;
     });
     return this.toPost(created, viewer, moderator);
@@ -209,7 +230,7 @@ export class CommunityService {
   async createComment(viewer: AuthUser, postId: string, dto: CreateCommentDto): Promise<CommentDto> {
     const post = await this.prisma.post.findUnique({
       where: { id: postId },
-      select: { id: true, removedAt: true }
+      select: { id: true, authorId: true, removedAt: true }
     });
     if (!post || post.removedAt) throw new NotFoundException('That post could not be found.');
 
@@ -217,6 +238,16 @@ export class CommunityService {
       data: { postId, authorId: viewer.id, body: dto.body },
       include: { author: { select: authorSelect } }
     });
+    if (post.authorId !== viewer.id) {
+      const preview = comment.body.length > 120 ? `${comment.body.slice(0, 119)}…` : comment.body;
+      await this.notifications.notify({
+        userIds: [post.authorId],
+        kind: NotificationKind.COMMUNITY,
+        title: `${viewer.fullName} commented on your post`,
+        body: preview,
+        link: '/community'
+      });
+    }
     return this.toComment(comment, viewer, isModerator(viewer.role));
   }
 

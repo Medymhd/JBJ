@@ -120,6 +120,18 @@ model User {
   reactions       Reaction[]
   reportsFiled    PostReport[] @relation("ReportsFiled")
   reportsReviewed PostReport[] @relation("ReportsReviewed")
+  projectsCreated Project[]    @relation("ProjectsCreated")
+  projectUpdates  ProjectUpdate[]
+  contributions   Contribution[] @relation("ContributionsMade")
+  confirmedGifts  Contribution[] @relation("ContributionsConfirmed")
+  ledgerEntries   LedgerEntry[] @relation("LedgerEntries")
+  ledgerRecorded  LedgerEntry[] @relation("LedgerEntriesRecorded")
+  eventsCreated   Event[]      @relation("EventsCreated")
+  rsvps           EventRsvp[]
+  conversationsStarted Conversation[] @relation("ConversationsStarted")
+  conversations   ConversationParticipant[]
+  messagesSent    Message[]
+  notifications   Notification[]
 
   @@index([status])
   @@index([branchId])
@@ -254,4 +266,295 @@ model AuditLog {
   @@index([createdAt])
   @@index([actorId])
   @@index([action, createdAt])
+}
+
+/* ---------------------------------- Projects --------------------------------- */
+
+enum ProjectStatus {
+  FUNDRAISING
+  IN_PROGRESS
+  UPCOMING
+  PROPOSED
+  COMPLETED
+}
+
+// Money is stored in minor units (pence) so arithmetic is integer arithmetic.
+// The concept keeps the family's presentation currency as GBP; the ledger
+// carries a currency on every entry so multi-currency channels can be added
+// without touching the table.
+model Project {
+  id           String           @id @default(cuid())
+  title        String
+  category     String
+  status       ProjectStatus    @default(PROPOSED)
+  description  String
+  purpose      String
+  objectives   String[]
+  targetMinor  Int
+  budgetMinor  Int
+  currency     String           @default("GBP")
+  imageUrl     String?
+  startAt      DateTime?
+  endAt        DateTime?
+  createdById  String?
+  createdBy    User?            @relation("ProjectsCreated", fields: [createdById], references: [id], onDelete: SetNull)
+  budgetItems  ProjectBudgetItem[]
+  updates      ProjectUpdate[]
+  contributions Contribution[]
+  ledgerEntries LedgerEntry[]
+  createdAt    DateTime         @default(now())
+  updatedAt    DateTime         @updatedAt
+
+  @@index([status])
+}
+
+model ProjectBudgetItem {
+  id          String  @id @default(cuid())
+  projectId   String
+  project     Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  label       String
+  amountMinor Int
+  sortOrder   Int     @default(0)
+
+  @@index([projectId, sortOrder])
+}
+
+model ProjectUpdate {
+  id          String   @id @default(cuid())
+  projectId   String
+  project     Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  authorId    String?
+  author      User?    @relation(fields: [authorId], references: [id], onDelete: SetNull)
+  kind        String
+  title       String
+  body        String
+  createdAt   DateTime @default(now())
+
+  @@index([projectId, createdAt])
+}
+
+/* ----------------------------------- Events ---------------------------------- */
+
+enum EventStatus {
+  PROPOSED
+  PUBLISHED
+  CANCELLED
+}
+
+enum RsvpStatus {
+  ATTENDING
+  MAYBE
+  UNABLE
+}
+
+model Event {
+  id          String     @id @default(cuid())
+  title       String
+  description String?
+  venue       String
+  tag         String
+  startsAt    DateTime
+  endsAt      DateTime?
+  allDay      Boolean    @default(false)
+  capacity    Int?
+  status      EventStatus @default(PUBLISHED)
+  createdById String?
+  createdBy   User?      @relation("EventsCreated", fields: [createdById], references: [id], onDelete: SetNull)
+  publishedAt DateTime?
+  rsvps       EventRsvp[]
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+
+  @@index([startsAt])
+  @@index([status])
+}
+
+model EventRsvp {
+  eventId   String
+  event     Event      @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  status    RsvpStatus
+  createdAt DateTime   @default(now())
+  updatedAt DateTime   @updatedAt
+
+  @@id([eventId, userId])
+  @@index([userId])
+}
+
+/* ------------------------------- Giving ledger ------------------------------- */
+
+enum FundKind {
+  ZAKAT
+  SADAQAH
+  PROJECT
+}
+
+enum ContributionFrequency {
+  ONE_OFF
+  WEEKLY
+  MONTHLY
+}
+
+enum PaymentMethod {
+  MPESA
+  BANK
+}
+
+enum ContributionStatus {
+  AWAITING_PAYMENT
+  AWAITING_CONFIRMATION
+  CONFIRMED
+  DECLINED
+}
+
+enum LedgerEntryType {
+  CONTRIBUTION
+  REFUND
+}
+
+// Sadaqah causes are the standing voluntary funds. Zakat is a singleton fund
+// and projects are their own funds, so neither needs a row here.
+model Cause {
+  id            String         @id @default(cuid())
+  name          String
+  description   String
+  active        Boolean        @default(true)
+  sortOrder     Int            @default(0)
+  createdAt     DateTime       @default(now())
+  contributions Contribution[]
+  ledgerEntries LedgerEntry[]
+
+  @@index([active, sortOrder])
+}
+
+// The member-facing record of a gift from the moment they choose an amount,
+// through "I have paid", up to the treasurer's confirmation or decline. It is
+// not the ledger: a LedgerEntry is written only when the treasurer confirms.
+model Contribution {
+  id              String                @id @default(cuid())
+  reference       String                @unique
+  userId          String
+  user            User                  @relation("ContributionsMade", fields: [userId], references: [id], onDelete: Restrict)
+  fundKind        FundKind
+  causeId         String?
+  cause           Cause?                @relation(fields: [causeId], references: [id], onDelete: Restrict)
+  projectId       String?
+  project         Project?              @relation(fields: [projectId], references: [id], onDelete: Restrict)
+  amountMinor     Int
+  currency        String                @default("GBP")
+  frequency       ContributionFrequency @default(ONE_OFF)
+  method          PaymentMethod
+  status          ContributionStatus    @default(AWAITING_PAYMENT)
+  paymentReference String?
+  note            String?
+  paidAt          DateTime?
+  confirmedAt     DateTime?
+  confirmedById   String?
+  confirmedBy     User?                 @relation("ContributionsConfirmed", fields: [confirmedById], references: [id], onDelete: SetNull)
+  declinedAt      DateTime?
+  declineReason   String?
+  receiptNumber   String?               @unique
+  ledgerEntry     LedgerEntry?
+  createdAt       DateTime              @default(now())
+  updatedAt       DateTime              @updatedAt
+
+  @@index([userId, createdAt])
+  @@index([status, createdAt])
+  @@index([projectId])
+  @@index([causeId])
+}
+
+// Append-only. A correction is a new compensating entry, never an edit or a
+// delete; a confirmed contribution writes exactly one row in its transaction.
+model LedgerEntry {
+  id             String          @id @default(cuid())
+  contributionId String          @unique
+  contribution   Contribution    @relation(fields: [contributionId], references: [id], onDelete: Restrict)
+  userId         String
+  user           User            @relation("LedgerEntries", fields: [userId], references: [id], onDelete: Restrict)
+  fundKind       FundKind
+  causeId        String?
+  cause          Cause?          @relation(fields: [causeId], references: [id], onDelete: Restrict)
+  projectId      String?
+  project        Project?        @relation(fields: [projectId], references: [id], onDelete: Restrict)
+  type           LedgerEntryType @default(CONTRIBUTION)
+  // Signed minor units: positive for a gift, negative for a refund.
+  amountMinor    Int
+  currency       String          @default("GBP")
+  createdById    String?
+  createdBy      User?           @relation("LedgerEntriesRecorded", fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt      DateTime        @default(now())
+
+  @@index([fundKind, createdAt])
+  @@index([projectId])
+  @@index([causeId])
+  @@index([userId])
+}
+
+/* --------------------------------- Messages --------------------------------- */
+
+// Direct conversations only for v1. `directKey` (sorted member ids) makes sure
+// two members have one thread, not a new one every time they tap "Message".
+model Conversation {
+  id            String                    @id @default(cuid())
+  directKey     String?                   @unique
+  createdById   String?
+  createdBy     User?                     @relation("ConversationsStarted", fields: [createdById], references: [id], onDelete: SetNull)
+  participants  ConversationParticipant[]
+  messages      Message[]
+  lastMessageAt DateTime?
+  createdAt     DateTime                  @default(now())
+  updatedAt     DateTime                  @updatedAt
+}
+
+model ConversationParticipant {
+  conversationId String
+  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  userId         String
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  lastReadAt     DateTime?
+  createdAt      DateTime     @default(now())
+
+  @@id([conversationId, userId])
+  @@index([userId])
+}
+
+model Message {
+  id             String       @id @default(cuid())
+  conversationId String
+  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  senderId       String
+  sender         User         @relation(fields: [senderId], references: [id], onDelete: Cascade)
+  body           String
+  createdAt      DateTime     @default(now())
+
+  @@index([conversationId, createdAt])
+  @@index([senderId])
+}
+
+/* ------------------------------- Notifications ------------------------------ */
+
+enum NotificationKind {
+  MEMBERSHIP
+  COMMUNITY
+  GIVING
+  EVENTS
+  PROJECTS
+  MESSAGES
+}
+
+model Notification {
+  id        String           @id @default(cuid())
+  userId    String
+  user      User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  kind      NotificationKind
+  title     String
+  body      String
+  link      String?
+  readAt    DateTime?
+  createdAt DateTime         @default(now())
+
+  @@index([userId, createdAt])
+  @@index([userId, readAt])
 }

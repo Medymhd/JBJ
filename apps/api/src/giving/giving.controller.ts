@@ -1,0 +1,107 @@
+import { Body, Controller, Get, HttpCode, HttpStatus, Param, Post, Req } from '@nestjs/common';
+import {
+  ApiBadRequestResponse,
+  ApiConflictResponse,
+  ApiCookieAuth,
+  ApiCreatedResponse,
+  ApiForbiddenResponse,
+  ApiNotFoundResponse,
+  ApiOkResponse,
+  ApiOperation,
+  ApiTags,
+  ApiUnauthorizedResponse
+} from '@nestjs/swagger';
+import { Role } from '@prisma/client';
+import type { Request } from 'express';
+import type { AuthUser } from '../common/auth-user';
+import { CurrentUser } from '../common/decorators/current-user.decorator';
+import { Roles } from '../common/decorators/roles.decorator';
+import {
+  CauseListDto,
+  ContributionDto,
+  ContributionListDto,
+  CreateContributionDto,
+  DeclineContributionDto,
+  GivingQueueDto,
+  MarkPaidDto,
+  PaymentInstructionsDto
+} from './dto/giving.dto';
+import { GivingService } from './giving.service';
+
+@ApiTags('giving')
+@ApiCookieAuth()
+@ApiUnauthorizedResponse({ description: 'No valid session' })
+@ApiForbiddenResponse({ description: 'Signed in, but this action is not allowed for this member' })
+@Controller('giving')
+export class GivingController {
+  constructor(private readonly giving: GivingService) {}
+
+  @Get('causes')
+  @ApiOperation({ summary: 'Active Sadaqah causes' })
+  @ApiOkResponse({ type: CauseListDto })
+  causes() {
+    return this.giving.causes();
+  }
+
+  @Get('instructions')
+  @ApiOperation({ summary: 'Published Paybill, Till and bank details for manual giving (null fields are not yet published)' })
+  @ApiOkResponse({ type: PaymentInstructionsDto })
+  instructions() {
+    return this.giving.instructions();
+  }
+
+  @Get('contributions/mine')
+  @ApiOperation({ summary: 'Your own giving history, newest first, with receipts' })
+  @ApiOkResponse({ type: ContributionListDto })
+  mine(@CurrentUser() viewer: AuthUser) {
+    return this.giving.listMine(viewer);
+  }
+
+  @Post('contributions')
+  @ApiOperation({ summary: 'Start a gift in one fund: Zakat, a Sadaqah cause or a project' })
+  @ApiCreatedResponse({ type: ContributionDto })
+  @ApiBadRequestResponse({ description: 'Validation error or fund combination is not allowed' })
+  create(@CurrentUser() viewer: AuthUser, @Body() dto: CreateContributionDto) {
+    return this.giving.create(viewer, dto);
+  }
+
+  @Post('contributions/:id/paid')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Say "I have paid" with the M-Pesa or bank reference; the treasurer reviews it next' })
+  @ApiOkResponse({ type: ContributionDto })
+  @ApiNotFoundResponse({ description: 'Contribution not found for this member' })
+  @ApiConflictResponse({ description: 'The gift is already confirmed, under review, or changed' })
+  paid(@CurrentUser() viewer: AuthUser, @Param('id') id: string, @Body() dto: MarkPaidDto) {
+    return this.giving.markPaid(viewer, id, dto);
+  }
+
+  @Get('queue')
+  @Roles(Role.TREASURER)
+  @ApiOperation({ summary: "Gifts members have marked as paid, awaiting the treasurer's confirmation" })
+  @ApiOkResponse({ type: GivingQueueDto })
+  queue() {
+    return this.giving.queue();
+  }
+
+  @Post('contributions/:id/confirm')
+  @Roles(Role.TREASURER)
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Confirm a claimed gift: writes the ledger entry and issues a receipt number (treasurer only)' })
+  @ApiOkResponse({ type: ContributionDto })
+  @ApiNotFoundResponse({ description: 'Contribution not found' })
+  @ApiConflictResponse({ description: 'Contribution is not awaiting confirmation' })
+  confirm(@CurrentUser() actor: AuthUser, @Param('id') id: string, @Req() req: Request) {
+    return this.giving.confirm(actor, id, req);
+  }
+
+  @Post('contributions/:id/decline')
+  @Roles(Role.TREASURER)
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Decline a claimed gift that could not be matched; the member may correct the reference (treasurer only)' })
+  @ApiOkResponse({ type: ContributionDto })
+  @ApiNotFoundResponse({ description: 'Contribution not found' })
+  @ApiConflictResponse({ description: 'Contribution is not awaiting confirmation' })
+  decline(@CurrentUser() actor: AuthUser, @Param('id') id: string, @Body() dto: DeclineContributionDto, @Req() req: Request) {
+    return this.giving.decline(actor, id, dto, req);
+  }
+}

@@ -537,6 +537,416 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/notifications": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Your in-app notifications, newest first, with the unread count */
+        get: operations["NotificationsController_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/notifications/read-all": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Mark every notification as read */
+        post: operations["NotificationsController_markAllRead"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/notifications/{id}/read": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Mark one of your notifications as read */
+        post: operations["NotificationsController_markRead"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Every JBJ project with confirmed totals from the ledger */
+        get: operations["ProjectsController_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One project with its budget lines and progress updates */
+        get: operations["ProjectsController_detail"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{id}/updates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post a progress or financial update (committee and super admins) */
+        post: operations["ProjectsController_addUpdate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Family calendar: published events, cancelled ones, and your own suggestions */
+        get: operations["EventsController_list"];
+        put?: never;
+        /** Suggest an event; committee and super admin suggestions publish immediately */
+        post: operations["EventsController_suggest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/events/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One visible event with its RSVP counts */
+        get: operations["EventsController_detail"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/events/{id}/rsvp": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Record or change your RSVP */
+        post: operations["EventsController_rsvp"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/events/{id}/publish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Publish a member-suggested event (committee and super admins) */
+        post: operations["EventsController_publish"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/events/{id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Cancel an event (committee, super admins, or the member who suggested it) */
+        post: operations["EventsController_cancel"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/giving/causes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Active Sadaqah causes */
+        get: operations["GivingController_causes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/giving/instructions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Published Paybill, Till and bank details for manual giving (null fields are not yet published) */
+        get: operations["GivingController_instructions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/giving/contributions/mine": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Your own giving history, newest first, with receipts */
+        get: operations["GivingController_mine"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/giving/contributions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start a gift in one fund: Zakat, a Sadaqah cause or a project */
+        post: operations["GivingController_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/giving/contributions/{id}/paid": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Say "I have paid" with the M-Pesa or bank reference; the treasurer reviews it next */
+        post: operations["GivingController_paid"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/giving/queue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Gifts members have marked as paid, awaiting the treasurer's confirmation */
+        get: operations["GivingController_queue"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/giving/contributions/{id}/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Confirm a claimed gift: writes the ledger entry and issues a receipt number (treasurer only) */
+        post: operations["GivingController_confirm"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/giving/contributions/{id}/decline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Decline a claimed gift that could not be matched; the member may correct the reference (treasurer only) */
+        post: operations["GivingController_decline"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/messages/conversations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Your direct conversations, most recently active first, with unread counts */
+        get: operations["MessagesController_list"];
+        put?: never;
+        /** Open the direct conversation with another active member (one thread per pair) */
+        post: operations["MessagesController_start"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/messages/conversations/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One conversation with its latest messages (oldest first) */
+        get: operations["MessagesController_detail"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/messages/conversations/{id}/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Send a message in a conversation you belong to */
+        post: operations["MessagesController_send"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/messages/conversations/{id}/read": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Mark a conversation as read up to now */
+        post: operations["MessagesController_read"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/messages/unread": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** How many direct messages from others you have not read yet */
+        get: operations["MessagesController_unread"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -862,7 +1272,7 @@ export interface components {
             mine: boolean;
             /** @description True when the signed-in member may remove this post. */
             canRemove: boolean;
-            /** @description True when the signed-in member has an open report on this post. */
+            /** @description True when the signed-in member has reported this post. */
             reported: boolean;
         };
         PostPageDto: {
@@ -932,6 +1342,381 @@ export interface components {
             status: "OPEN" | "RESOLVED" | "DISMISSED";
             /** Format: date-time */
             reviewedAt?: string | null;
+        };
+        NotificationDto: {
+            id: string;
+            /** @enum {string} */
+            kind: "MEMBERSHIP" | "COMMUNITY" | "GIVING" | "EVENTS" | "PROJECTS" | "MESSAGES";
+            title: string;
+            body: string;
+            /** @description In-app path to open, when there is one. */
+            link?: string | null;
+            /** Format: date-time */
+            readAt?: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            /** @description True while the notification has not been read. */
+            unread: boolean;
+        };
+        NotificationListDto: {
+            notifications: components["schemas"]["NotificationDto"][];
+            /** @description How many of your notifications are still unread. */
+            unreadCount: number;
+        };
+        ReadAllResponseDto: {
+            /** @description How many notifications were marked as read. */
+            updated: number;
+        };
+        ProjectSummaryDto: {
+            id: string;
+            title: string;
+            category: string;
+            /** @enum {string} */
+            status: "FUNDRAISING" | "IN_PROGRESS" | "UPCOMING" | "PROPOSED" | "COMPLETED";
+            description: string;
+            purpose: string;
+            objectives: string[];
+            /** @description Funding target in minor units (pence). */
+            targetMinor: number;
+            /** @description Approved project budget in minor units (pence). */
+            budgetMinor: number;
+            /** @example GBP */
+            currency: string;
+            imageUrl?: string | null;
+            /** Format: date-time */
+            startAt?: string | null;
+            /** Format: date-time */
+            endAt?: string | null;
+            /** @description Sum of confirmed ledger entries for this project, in minor units. */
+            raisedMinor: number;
+            /** @description Number of members with a positive confirmed total for this project. */
+            contributors: number;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        ProjectListDto: {
+            projects: components["schemas"]["ProjectSummaryDto"][];
+        };
+        ProjectBudgetItemDto: {
+            id: string;
+            label: string;
+            /** @description Amount in minor units (pence). */
+            amountMinor: number;
+            sortOrder: number;
+        };
+        ProjectUpdateDto: {
+            id: string;
+            kind: string;
+            title: string;
+            body: string;
+            /** @description Name of the committee member who posted it. */
+            authorName?: string | null;
+            /** @enum {string|null} */
+            authorRole?: "MEMBER" | "COMMITTEE" | "TREASURER" | "SUPER_ADMIN" | null;
+            /** Format: date-time */
+            createdAt: string;
+        };
+        ProjectDetailDto: {
+            id: string;
+            title: string;
+            category: string;
+            /** @enum {string} */
+            status: "FUNDRAISING" | "IN_PROGRESS" | "UPCOMING" | "PROPOSED" | "COMPLETED";
+            description: string;
+            purpose: string;
+            objectives: string[];
+            /** @description Funding target in minor units (pence). */
+            targetMinor: number;
+            /** @description Approved project budget in minor units (pence). */
+            budgetMinor: number;
+            /** @example GBP */
+            currency: string;
+            imageUrl?: string | null;
+            /** Format: date-time */
+            startAt?: string | null;
+            /** Format: date-time */
+            endAt?: string | null;
+            /** @description Sum of confirmed ledger entries for this project, in minor units. */
+            raisedMinor: number;
+            /** @description Number of members with a positive confirmed total for this project. */
+            contributors: number;
+            /** Format: date-time */
+            updatedAt: string;
+            budgetItems: components["schemas"]["ProjectBudgetItemDto"][];
+            /** @description Newest first. */
+            updates: components["schemas"]["ProjectUpdateDto"][];
+        };
+        CreateProjectUpdateDto: {
+            /**
+             * @description A short label such as Progress or Financial update.
+             * @example Progress
+             */
+            kind: string;
+            /** @example Foundations complete and stone delivered */
+            title: string;
+            body: string;
+        };
+        EventDto: {
+            id: string;
+            title: string;
+            description?: string | null;
+            venue: string;
+            tag: string;
+            /** Format: date-time */
+            startsAt: string;
+            /** Format: date-time */
+            endsAt?: string | null;
+            allDay: boolean;
+            capacity?: number | null;
+            /** @enum {string} */
+            status: "PROPOSED" | "PUBLISHED" | "CANCELLED";
+            /** Format: date-time */
+            publishedAt?: string | null;
+            /** @description Name of the member who suggested the event. */
+            createdByName?: string | null;
+            /** @description Members going. */
+            attending: number;
+            /** @description Members who answered maybe. */
+            maybe: number;
+            /** @description Members who cannot make it. */
+            unable: number;
+            /**
+             * @description Your own reply, if you have given one.
+             * @enum {string|null}
+             */
+            myRsvp?: "ATTENDING" | "MAYBE" | "UNABLE" | null;
+            /** @description True when you suggested this event. */
+            mine: boolean;
+            /** @description True for committee members and super admins. */
+            canManage: boolean;
+            /** Format: date-time */
+            createdAt: string;
+        };
+        EventListDto: {
+            events: components["schemas"]["EventDto"][];
+        };
+        SuggestEventDto: {
+            /** @example Community iftar */
+            title: string;
+            /** @example Jamnagar House Masjid */
+            venue: string;
+            /** @example Religious */
+            tag: string;
+            /**
+             * Format: date-time
+             * @description ISO 8601 date and time.
+             */
+            startsAt: string;
+            /** @description True for a whole-day entry, where only the date matters. */
+            allDay: boolean;
+            description?: string;
+            /** @description Places available; omit for no limit. */
+            capacity?: number;
+        };
+        RsvpDto: {
+            /** @enum {string} */
+            status: "ATTENDING" | "MAYBE" | "UNABLE";
+        };
+        CauseDto: {
+            id: string;
+            name: string;
+            description: string;
+        };
+        CauseListDto: {
+            causes: components["schemas"]["CauseDto"][];
+        };
+        PaymentInstructionsDto: {
+            /** @description M-Pesa Paybill number, when published by the treasurer. */
+            paybill?: string | null;
+            /** @description M-Pesa Till number, when published by the treasurer. */
+            till?: string | null;
+            bankName?: string | null;
+            bankAccountName?: string | null;
+            bankAccountNumber?: string | null;
+            bankBranch?: string | null;
+            bankSwift?: string | null;
+        };
+        ContributionCauseDto: {
+            id: string;
+            name: string;
+        };
+        ContributionProjectDto: {
+            id: string;
+            title: string;
+        };
+        ContributionDto: {
+            id: string;
+            /**
+             * @description Your private gift reference; quote it with your payment.
+             * @example JBJ-4F8A21CD
+             */
+            reference: string;
+            /** @enum {string} */
+            fundKind: "ZAKAT" | "SADAQAH" | "PROJECT";
+            cause?: components["schemas"]["ContributionCauseDto"] | null;
+            project?: components["schemas"]["ContributionProjectDto"] | null;
+            /** @description Amount in minor units (pence). */
+            amountMinor: number;
+            /** @example GBP */
+            currency: string;
+            /** @enum {string} */
+            frequency: "ONE_OFF" | "WEEKLY" | "MONTHLY";
+            /** @enum {string} */
+            method: "MPESA" | "BANK";
+            /** @enum {string} */
+            status: "AWAITING_PAYMENT" | "AWAITING_CONFIRMATION" | "CONFIRMED" | "DECLINED";
+            paymentReference?: string | null;
+            note?: string | null;
+            /** Format: date-time */
+            paidAt?: string | null;
+            /** Format: date-time */
+            confirmedAt?: string | null;
+            /** Format: date-time */
+            declinedAt?: string | null;
+            declineReason?: string | null;
+            /** @description Issued when the treasurer confirms the gift. */
+            receiptNumber?: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        ContributionListDto: {
+            contributions: components["schemas"]["ContributionDto"][];
+        };
+        CreateContributionDto: {
+            /**
+             * @description ZAKAT is its own fund and takes no cause or project; SADAQAH needs a causeId; PROJECT needs a projectId.
+             * @enum {string}
+             */
+            fundKind: "ZAKAT" | "SADAQAH" | "PROJECT";
+            /** @description Required when fundKind is SADAQAH. */
+            causeId?: string;
+            /** @description Required when fundKind is PROJECT. */
+            projectId?: string;
+            /** @description Amount in minor units (pence). */
+            amountMinor: number;
+            /**
+             * @default ONE_OFF
+             * @enum {string}
+             */
+            frequency: "ONE_OFF" | "WEEKLY" | "MONTHLY";
+            /** @enum {string} */
+            method: "MPESA" | "BANK";
+            note?: string;
+        };
+        MarkPaidDto: {
+            /**
+             * @description The M-Pesa confirmation code or the bank transfer reference from your payment.
+             * @example SJ12AB34CD
+             */
+            paymentReference: string;
+            /** @description Anything the treasurer should know when matching the payment. */
+            note?: string;
+        };
+        TreasurerGiverDto: {
+            id: string;
+            fullName: string;
+            phone: string;
+            branch?: string | null;
+        };
+        TreasurerContributionDto: {
+            id: string;
+            /**
+             * @description Your private gift reference; quote it with your payment.
+             * @example JBJ-4F8A21CD
+             */
+            reference: string;
+            /** @enum {string} */
+            fundKind: "ZAKAT" | "SADAQAH" | "PROJECT";
+            cause?: components["schemas"]["ContributionCauseDto"] | null;
+            project?: components["schemas"]["ContributionProjectDto"] | null;
+            /** @description Amount in minor units (pence). */
+            amountMinor: number;
+            /** @example GBP */
+            currency: string;
+            /** @enum {string} */
+            frequency: "ONE_OFF" | "WEEKLY" | "MONTHLY";
+            /** @enum {string} */
+            method: "MPESA" | "BANK";
+            /** @enum {string} */
+            status: "AWAITING_PAYMENT" | "AWAITING_CONFIRMATION" | "CONFIRMED" | "DECLINED";
+            paymentReference?: string | null;
+            note?: string | null;
+            /** Format: date-time */
+            paidAt?: string | null;
+            /** Format: date-time */
+            confirmedAt?: string | null;
+            /** Format: date-time */
+            declinedAt?: string | null;
+            declineReason?: string | null;
+            /** @description Issued when the treasurer confirms the gift. */
+            receiptNumber?: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+            giver: components["schemas"]["TreasurerGiverDto"];
+        };
+        GivingQueueDto: {
+            /** @description Oldest claim first. */
+            contributions: components["schemas"]["TreasurerContributionDto"][];
+        };
+        DeclineContributionDto: {
+            /** @example No payment with that code was received. */
+            reason?: string;
+        };
+        MemberMiniDto: {
+            id: string;
+            fullName: string;
+            /** @example AA */
+            initials: string;
+            avatarUrl?: string | null;
+            /** @enum {string} */
+            role: "MEMBER" | "COMMITTEE" | "TREASURER" | "SUPER_ADMIN";
+            branch?: string | null;
+        };
+        MessageDto: {
+            id: string;
+            conversationId: string;
+            body: string;
+            senderId: string;
+            /** @description True when you sent this message. */
+            mine: boolean;
+            /** Format: date-time */
+            createdAt: string;
+        };
+        ConversationDto: {
+            id: string;
+            partner: components["schemas"]["MemberMiniDto"];
+            lastMessage?: components["schemas"]["MessageDto"] | null;
+            /** Format: date-time */
+            lastMessageAt?: string | null;
+            /** @description Messages from your partner you have not opened yet. */
+            unread: number;
+        };
+        ConversationListDto: {
+            conversations: components["schemas"]["ConversationDto"][];
+        };
+        StartConversationDto: {
+            /** @description The active member you want to message. */
+            memberId: string;
+        };
+        ConversationDetailDto: {
+            conversation: components["schemas"]["ConversationDto"];
+            /** @description Oldest first. */
+            messages: components["schemas"]["MessageDto"][];
+        };
+        SendMessageDto: {
+            body: string;
+        };
+        ReadStateDto: {
+            /** Format: date-time */
+            readAt: string;
+        };
+        UnreadDto: {
+            /** @description Unread direct messages across all your conversations. */
+            unread: number;
         };
     };
     responses: never;
@@ -2256,6 +3041,1093 @@ export interface operations {
             };
             /** @description Report was already reviewed */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    NotificationsController_list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationListDto"];
+                };
+            };
+            /** @description No valid session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    NotificationsController_markAllRead: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReadAllResponseDto"];
+                };
+            };
+            /** @description No valid session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    NotificationsController_markRead: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationDto"];
+                };
+            };
+            /** @description No valid session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Notification not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_list: {
+        parameters: {
+            query?: {
+                /** @description Only return projects in this stage. */
+                status?: "FUNDRAISING" | "IN_PROGRESS" | "UPCOMING" | "PROPOSED" | "COMPLETED";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectListDto"];
+                };
+            };
+            /** @description Unknown status filter */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No valid session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Signed in, but this action is not allowed for this member */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_detail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectDetailDto"];
+                };
+            };
+            /** @description No valid session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Signed in, but this action is not allowed for this member */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Project not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_addUpdate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateProjectUpdateDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectUpdateDto"];
+                };
+            };
+            /** @description Validation error */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No valid session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Signed in, but this action is not allowed for this member */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Project not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    EventsController_list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EventListDto"];
+                };
+            };
+            /** @description No valid session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Signed in, but this action is not allowed for this member */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    EventsController_suggest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SuggestEventDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EventDto"];
+                };
+            };
+            /** @description Validation error or a date in the past */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No valid session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Signed in, but this action is not allowed for this member */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    EventsController_detail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EventDto"];
+                };
+            };
+            /** @description No valid session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Signed in, but this action is not allowed for this member */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Event not found or not visible */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    EventsController_rsvp: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RsvpDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EventDto"];
+                };
+            };
+            /** @description No valid session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Signed in, but this action is not allowed for this member */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Event not found or not visible */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description RSVPs are closed or the event is full */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    EventsController_publish: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EventDto"];
+                };
+            };
+            /** @description No valid session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Signed in, but this action is not allowed for this member */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Event not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Event is not waiting for review */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    EventsController_cancel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EventDto"];
+                };
+            };
+            /** @description No valid session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Signed in, but this action is not allowed for this member */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Event not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Event is already cancelled */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    GivingController_causes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CauseListDto"];
+                };
+            };
+            /** @description No valid session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Signed in, but this action is not allowed for this member */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    GivingController_instructions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentInstructionsDto"];
+                };
+            };
+            /** @description No valid session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Signed in, but this action is not allowed for this member */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    GivingController_mine: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContributionListDto"];
+                };
+            };
+            /** @description No valid session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Signed in, but this action is not allowed for this member */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    GivingController_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateContributionDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContributionDto"];
+                };
+            };
+            /** @description Validation error or fund combination is not allowed */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No valid session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Signed in, but this action is not allowed for this member */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    GivingController_paid: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MarkPaidDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContributionDto"];
+                };
+            };
+            /** @description No valid session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Signed in, but this action is not allowed for this member */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Contribution not found for this member */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The gift is already confirmed, under review, or changed */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    GivingController_queue: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GivingQueueDto"];
+                };
+            };
+            /** @description No valid session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Signed in, but this action is not allowed for this member */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    GivingController_confirm: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContributionDto"];
+                };
+            };
+            /** @description No valid session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Signed in, but this action is not allowed for this member */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Contribution not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Contribution is not awaiting confirmation */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    GivingController_decline: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeclineContributionDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContributionDto"];
+                };
+            };
+            /** @description No valid session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Signed in, but this action is not allowed for this member */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Contribution not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Contribution is not awaiting confirmation */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    MessagesController_list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationListDto"];
+                };
+            };
+            /** @description No valid session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Signed in, but this action is not allowed for this member */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    MessagesController_start: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StartConversationDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationDto"];
+                };
+            };
+            /** @description You cannot message yourself */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No valid session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Signed in, but this action is not allowed for this member */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Member not found or not active */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    MessagesController_detail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationDetailDto"];
+                };
+            };
+            /** @description No valid session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Signed in, but this action is not allowed for this member */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Conversation not found or you are not a participant */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    MessagesController_send: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SendMessageDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageDto"];
+                };
+            };
+            /** @description Validation error */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No valid session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Signed in, but this action is not allowed for this member */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Conversation not found or you are not a participant */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The other member is no longer active */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    MessagesController_read: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReadStateDto"];
+                };
+            };
+            /** @description No valid session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Signed in, but this action is not allowed for this member */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Conversation not found or you are not a participant */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    MessagesController_unread: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnreadDto"];
+                };
+            };
+            /** @description No valid session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Signed in, but this action is not allowed for this member */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

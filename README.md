@@ -59,12 +59,12 @@ JBJ gives the family one private place for all of it:
 
 | Role | Can see | Can do |
 |---|---|---|
-| **Member** | Directory, projects, notices, events, polls, own giving | Give, RSVP, vote, post, comment, message, update own profile |
-| **Committee** | Everything a member sees, plus approvals and content | Approve members, publish notices, manage events, moderate content |
-| **Treasurer** | All funds, donations, receipts, reconciliation | Confirm, refund, export, reconcile, publish financial updates |
-| **Super admin** | Everything, including settings and audit | Roles, platform settings, security, recovery, integrations |
+| **Member** | Directory, projects, notices, events, own giving, own conversations and notifications | Give, RSVP, suggest events, post, comment, message, update own profile |
+| **Committee** | Everything a member sees, plus approvals and moderation | Approve members, publish notices and events, post project updates, moderate content |
+| **Treasurer** | The giving queue: every contribution marked paid, its giver and its reference | Confirm or decline gifts, issue receipts, reconcile giving — never member approvals or content moderation |
+| **Super admin** | Everything a member or the committee sees, plus roles and the audit trail | Invitations above member, roles, audit; finance review belongs to the treasurer |
 
-Least privilege is a rule, not a preference: the person who publishes an announcement does not automatically see the Zakat ledger, and the committee never sees an individual's Zakat detail. Every role sees enough to serve and nothing more.
+Least privilege is a rule, not a preference: the person who publishes an announcement does not automatically see the Zakat ledger, and the committee never sees an individual's Zakat detail. Every role sees enough to serve and nothing more. Giving review is the treasurer's alone — the queue, confirm and decline routes refuse every other role, super admin included — and the queue is where a gift's fund and amount are visible. That is how "Zakat is visible only to the giver and the treasurer" is enforced in code rather than in the interface.
 
 ### The member journey
 
@@ -118,16 +118,16 @@ Both surfaces share one backend, one database and one typed contract. There is n
 | `/projects` | **Projects** | What the family is building together and how far along each project is |
 | `/projects/:id` | **Project** | What is this, how much is left, what happens to my money? |
 | `/events` | **Events** | Islamic dates, committee meetings and family gatherings on one calendar, with RSVP |
-| `/give` | **Give** | Zakat with a clear calculator, Sadaqah causes and project giving |
-| `/messages` | **Messages** | One-to-one and group conversations within the family |
+| `/give` | **Give** | Zakat with a clear calculator, Sadaqah causes and project giving, with "I have paid" and a private receipt |
+| `/messages` | **Messages** | One-to-one private conversations within the family |
 | `/notifications` | **Notifications** | Everything the Jammat has shared with you, in one centre |
-| `/profile` | **Profile** | A member's real identity, household, branch, role and privacy (giving history arrives with the ledger) |
+| `/profile` | **Profile** | A member's real identity, household, branch, role and privacy |
 | `/admin` | **Administration** | The committee's real desk: approvals, invitations and the audit trail |
 
 Three journeys hold the product together:
 
 - **Member:** notice → event → RSVP → reminder.
-- **Giving:** project → amount → M-Pesa or card → receipt.
+- **Giving:** fund → amount → Paybill / Till / bank → "I have paid" → treasurer confirms → receipt.
 - **Committee:** request → approval → audit.
 
 Everything except `/join` and `/signin` requires an active session; a visitor without one is sent to sign in and returned to the page they asked for.
@@ -136,7 +136,7 @@ Everything except `/join` and `/signin` requires an active session; a visitor wi
 
 ## What is built today
 
-The membership slice is real end to end: a committee member can invite someone from the browser, the invited person joins from the link on their phone, the committee approves them, and they sign in. Members own their profile too — name, household, branch, contact details and a photo — and the family can now find one another in the directory and talk in the community feed. Projects, events, giving, messages and notifications still run on local mock data.
+Every screen now runs on the real API. A committee member invites someone from the browser, the invited person joins from the link on their phone, the committee approves them, and they sign in. Members own their profile and photo, find one another in the directory, talk in the community feed, follow and fund projects, RSVP to events, give through the manual Paybill / Till / bank flow with the treasurer confirming each gift, message each other privately and read their notifications. No screen is mock-backed any more; the only sample data left in the web bundle is the static prayer timetable on Home.
 
 **Web (`apps/web`)**
 
@@ -150,13 +150,18 @@ The membership slice is real end to end: a committee member can invite someone f
 - **Installable on the phone (PWA).** Web app manifest, 192/512 and maskable icons, a 180px `apple-touch-icon`, iOS standalone meta tags and a service worker. Navigations are network-first with the cached shell as the offline fallback; hashed assets are cached and refreshed quietly; `/api/*` and non-GET requests are never intercepted or cached. Registered only in production builds.
 - **Real directory (`/directory`).** Approved members only, alphabetically, with a photo (or initials), branch, town, household and role pill. Search runs on the server across name, household, town and branch, every word having to match; a branch filter narrows it further. Opening a member shows their full introduction, household, town and the date they joined — never a phone number, email or account status. Committee members and super admins can invite someone new from here, and the one-time link card behaves the same as on the committee desk.
 - **Real community feed (`/community`).** Notices, notes, comments and a single heart reaction, all on real data. Anyone active can post a note and comment; only the committee and super admins get the "Notice" composer option. Authors can remove their own posts and comments; moderators can remove anyone's. Reactions toggle optimistically and reconcile with the server's count. A member can report a post once with a reason and optional note; the committee and super admins get a Reports tab with the open count, where they can dismiss a report or remove the post (which settles every open report on it). Removed posts and comments are soft-deleted, never shown again in the feed.
-- **Still on mock data:** projects, events, Zakat/Give calculator, messages and notifications. Messages has working conversation switching on phone and desktop, a "New message" picker that starts a direct conversation with any member in the directory, and per-conversation drafts — but the conversations still live in the browser session, so nothing reaches another person yet. The other screens are interactive too (the Give screen still shows sample pound figures), and nothing persists.
+- **Real projects (`/projects`, `/projects/:id`).** The five seeded family projects open from the API with live totals, status filters and progress bars. A project page shows its story, budget lines, timeline, latest updates and how many members have given; "Contribute" carries the project and amount straight into Give. Committee members and super admins can post an update in a dialog, which notifies every other active member.
+- **Real events (`/events`).** The month calendar shows Gregorian and Hijri dates side by side, opening on the current month in Nairobi time with today selected; days with events carry a gold dot, and the selected day lists its events. Any active member can suggest an event, which waits as `PROPOSED` for the committee to publish; the committee and super admins publish directly. Published events take RSVPs (Going / Maybe / Can't) with capacity checks, and "Add to my calendar" downloads a real `.ics` file in the browser. Cancelled events are struck through and closed to RSVPs.
+- **Real giving (`/give`).** Zakat with the wealth calculator (cash, bank, gold, silver, investments, business assets, money owed, less deductible liabilities; silver or gold nisab shown with its metal price), Sadaqah causes and project giving, all in GBP for now. Creating a gift opens a sheet with the JBJ reference and the payment instructions the committee has published (`GIVING_*` environment variables) for M-Pesa or bank transfer; no fake numbers are ever shown — an empty instruction says so plainly. The member pays from their own phone or bank, enters the payment reference and presses "I have paid". The treasurer sees the claim in a queue at the top of the same screen, matches it against the statement and confirms (receipt number issued, ledger entry written, giver notified) or declines with a reason so the member can resubmit. Giving history shows each gift's status, reference and receipt; every member sees only their own gifts and no public totals, amounts or leaderboards exist.
+- **Real messages (`/messages`).** One-to-one conversations, private to the two participants. The conversation list updates unread counts and previews from the server; opening a conversation marks it read; sending a message notifies the other person. "New message" searches the live directory and opens or reuses the direct conversation. On phones the list and the thread are separate views with a back button; on desktop the most recent conversation opens automatically.
+- **Real notifications (`/notifications`).** One centre for membership, community, projects, events, giving and message notices, with the same unread count that badges the bell in the top bar and the sidebar. Opening a notification marks it read and follows its link to the gift, event, project or conversation it is about; "Mark all read" clears them in one go.
+- **Receipt delivery is in-app only for now.** A confirmed gift records `receiptNumber` (`RCPT-<reference>`) and the giver sees and can reopen it on Give; no email provider is wired in the concept, so nothing claims an email was sent. Wiring the receipt email is a small job once an email provider exists.
 
 **API (`apps/api`)**
 
 - NestJS modular monolith on port 4000 with a global `/api` prefix, strict environment validation, Helmet, CORS allowlist, request validation, per-route rate limits and an origin check on state-changing browser requests.
 - Swagger UI at `/api/docs` and the OpenAPI document at `/api/docs/openapi.json` (also `.yaml`). `pnpm generate:api` exports that document to `packages/shared/openapi.json` and regenerates the typed client.
-- PostgreSQL schema and migrations for branches, invitations, users, sessions, OTP challenges, the audit log, member photos (`UserPhoto`), the community feed (`Post`, `Comment`, `Reaction`, `PostReport`).
+- PostgreSQL schema and migrations for branches, invitations, users, sessions, OTP challenges, the audit log, member photos (`UserPhoto`), the community feed (`Post`, `Comment`, `Reaction`, `PostReport`), projects (`Project`, `ProjectBudgetItem`, `ProjectUpdate`), events (`Event`, `EventRsvp`), giving (`Cause`, `Contribution`, `LedgerEntry`) and messages (`Conversation`, `Message`). A second migration seeds five reference projects with budgets and updates, seven Sadaqah causes and the first calendar events so a fresh concept deployment has something true to show; the seed is idempotent and never overwrites edited rows.
 - **Invite-only membership.** A committee member or super admin creates an invitation; the invited person verifies their phone with a one-time code, sets a password hashed with Argon2id, and waits in `PENDING_APPROVAL`. Only after the committee approves does the account become `ACTIVE`.
 - **Sessions in PostgreSQL.** Phone + password or phone + one-time code sign-in issues an opaque session token in an HttpOnly, `SameSite=Lax` cookie (`Secure` in production). Only the SHA-256 hash is stored, in the `Session` table. Logout revokes the session server-side.
 - **Roles.** `MEMBER`, `COMMITTEE`, `TREASURER` and `SUPER_ADMIN`, enforced by server-side guards. Only a super admin can invite above member, change roles or read the audit trail; nobody can change their own role. Treasurer is deliberately kept out of member approvals.
@@ -164,12 +169,17 @@ The membership slice is real end to end: a committee member can invite someone f
 - **Self-service profile and photo.** `PATCH /api/me` lets a member change their own name, email, household, town, introduction and branch; phone, role and status are rejected as unknown fields. `PUT /api/me/avatar` accepts a JPEG, PNG or WebP data URL up to 1.2 MB decoded, checks the file's bytes rather than its label, and stores one photo per member; `DELETE /api/me/avatar` removes it. Photos are served through `GET /api/members/:id/avatar` to signed-in members only, with a versioned URL so a new upload shows immediately and an old one is never shown from cache.
 - **Private directory.** `GET /api/members` returns active members only, alphabetically, with an optional case-insensitive search across full name, household, town and branch (every word must match one of them), an optional branch filter and a limit. Each entry carries a photo URL, initials, role, branch, household, town, introduction and join date; phone numbers, emails and account status are not part of the response shape at all.
 - **Community feed and moderation.** `GET /api/community/posts` pages newest-first with a cursor and can show notices only. Members create notes and comments, toggle one heart per post, and file one report per post with a reason and optional note. Committee members and super admins post `ANNOUNCEMENT` notices (members are refused), can remove any post or comment, and read or settle reports through committee-only routes. Removing a post settles its open reports; authors removing their own post settle reports too, with no reviewer recorded. Post creation and removal, comment removal, report filing and report resolution write audit rows in the same transaction — everyday comments and reactions do not — and the audit metadata keeps a report's category, never the reporter's note or the post's text.
+- **Projects and updates.** `GET /api/projects` returns every project with `raisedMinor` derived live from the ledger (a signed sum of entries, never a stored counter) and a contributor count of members holding a positive net entry. `GET /api/projects/:id` adds the budget lines, update history and whether you may post. `POST /api/projects/:id/updates` is limited to committee and super admins, notifies every other active member and writes a `project.update_posted` audit row carrying only the kind and role, not the text.
+- **Events and RSVPs.** `GET /api/events` returns the whole calendar with `mine` and `canManage` flags. Any active member may suggest an event (`PROPOSED`) and may cancel their own suggestion; committee and super admin events are created `PUBLISHED`. Publishing and cancelling are committee/super-admin actions, notify members, and audit rows are written only for moderator decisions. RSVPs are accepted only on published events, respect capacity, are idempotent, and moving from Going to Maybe keeps your place.
+- **Manual giving and the ledger.** `POST /api/giving/contributions` starts a gift against exactly one fund — Zakat, Sadaqah (a cause) or a project — and the server issues the `JBJ-<hex>` reference. `POST /api/giving/contributions/:id/paid` records the member's payment reference (resubmission allowed after a decline). The queue (`GET /api/giving/queue`) and confirm/decline are treasurer-only. Confirming writes one append-only `LedgerEntry` (never edited or deleted) in the same transaction as the status change, `receiptNumber` (`RCPT-<reference>`) and the giver's notification; declining stores an optional reason and asks the member to try again. Zakat confirm/decline audit metadata deliberately omits fund kind and amount. Instructions come from `GET /api/giving/instructions` and return nulls until the committee sets `GIVING_*` variables.
+- **Private messages.** `GET /api/messages/conversations` lists your direct conversations newest first with partner, preview and unread count; `POST /api/messages/conversations` finds or creates the one conversation for a pair of members (`directKey` of sorted ids). Non-participants get 404, not 403, so conversations cannot be probed. Sending notifies the partner with a preview capped at 120 characters; `POST .../:id/read` advances `lastReadAt` and unread counts are derived from messages after it. `GET /api/messages/unread` feeds the shell badge.
+- **Notifications.** `GET /api/notifications` returns the latest 50 notices with `unreadCount`; single and bulk mark-read are idempotent and only ever touch your own rows. Notices are written alongside the event that causes them, and the ones that matter for money or membership (approval, giving confirmation and decline, project updates, event publish/cancel, new messages) share the transaction: membership approval, notices, comments on your post, project updates, event publish/cancel, giving submitted/confirmed/declined and new messages.
 - **Rate limits.** In-process counters by default (one API node). Set `THROTTLE_STORAGE=redis` with `REDIS_URL` and every node shares the same counters through one atomic Redis script; if Redis becomes unreachable, limits fall back to the node's memory with a single warning instead of blocking sign-in.
 - **Ports for later work.** SMS goes through one service (the console adapter is local-only); background work goes through a `JobsService` that runs inline by default and switches to a BullMQ queue on Redis when configured.
 - **Concept hosting.** `SERVE_WEB=true` makes the API serve the built web app from the same origin (SPA fallback for client routes, hashed assets immutable, `/api/*` untouched, missing files still 404). `CONCEPT_AUTH_CODES=true` is a concept-only switch that shows one-time codes on screen and in the log even in production, so the join flow can be demonstrated without an SMS provider. Both are off by default; `render.yaml` wires them up for a Render concept deploy.
-- **Tests.** An end-to-end suite runs against PostgreSQL and covers health and docs, the full invitation-to-approval lifecycle, password and OTP sign-in, logout, role enforcement, origin rejection, audit filters, validation, member profile edits, email conflicts, avatar validation, serving and removal, the directory's visibility rules and privacy, and the community feed through to reports and moderation.
+- **Tests.** An end-to-end suite runs against PostgreSQL and covers health and docs, the full invitation-to-approval lifecycle, password and OTP sign-in, logout, role enforcement, origin rejection, audit filters, validation, member profile edits, email conflicts, avatar validation, serving and removal, the directory's visibility rules and privacy, the community feed through to reports and moderation, project totals and update permissions, event suggestion/publish/cancel and RSVP rules, the full manual giving flow including treasurer-only review, Zakat privacy and resubmission after decline, direct messages and their 404 boundary, and notifications mark-read. Twenty-two tests, all passing.
 
-**Not built yet:** the backend domains behind the remaining mock screens (projects, events, giving ledger, messages, notifications), media pipeline (object storage and Sharp variants; concept profile photos currently live in PostgreSQL), real SMS delivery, the manual Paybill / Till / bank giving flow with the "I have paid" reference, live payment gateways, password recovery, 2FA, Turnstile on auth, rotating mobile refresh tokens, Docker/Caddy/CI, and the Android app. The agreed friends-and-family scope is web-only with manual giving; none of the above is a silent omission.
+**Not built yet:** email delivery (so receipts are in-app only for now), media pipeline (object storage and Sharp variants; concept profile photos live in PostgreSQL), real SMS delivery, live payment gateways (the channel assessment and recommended order are recorded under decisions), treasurer exports and refunds, group messages and message reporting, password recovery, 2FA, Turnstile on auth, rotating mobile refresh tokens, Docker/Caddy/CI, and the Android app. The agreed friends-and-family scope is web-only with manual giving; none of the above is a silent omission.
 
 ---
 
@@ -325,7 +335,7 @@ Money is the most sensitive part of the product, so it is modelled first and dec
 - **Zakat stays Zakat.** A separate fund enforced by the ledger, not just the interface. Zakat can never pay for project costs or administration and is never visible to anyone except the giver and the treasurer.
 - **Channels behind ports.** Daraja (M-Pesa), Pesapal and Stripe each implement the same payment-channel interface. A **manual Paybill / Till / bank mode** is a first-class channel for v1: the member pays from their phone or bank, submits the reference with "I have paid", and the treasurer confirms it against the statement. Confirmation posts the ledger entry and issues the receipt.
 - **Signed, idempotent webhooks.** Provider callbacks are verified, de-duplicated and processed through an outbox so a retried webhook can never double-credit a fund.
-- **Receipts by email.** Every confirmed gift produces a receipt; a pending gift is never left in limbo.
+- **Receipts.** Every confirmed gift produces a numbered receipt (`RCPT-<reference>`); a pending gift is never left in limbo. In the current concept the receipt is shown and re-openable in the app, and the gift history states plainly that email delivery is not connected yet — no provider is wired, so nothing pretends an email was sent.
 - **The Zakat calculator** takes cash, bank balances, gold, silver, investments, business assets, money owed to the member, and deductible liabilities. Nisab is shown with its source — silver or gold basis, the metal price and the date checked.
 
 ### Identity and access
@@ -396,7 +406,7 @@ The build follows the architecture documents. Where the implementation deliberat
 
 10. **The development OTP hint only appears when the API sends it.** Outside production with the console SMS adapter, the API returns `devCode`; the join and sign-in screens show it in a clearly labelled "Local development only" box. In production the field is absent, the hint is absent, and codes are never logged.
 
-11. **What is deliberately not built in this scope.** The agreed friends-and-family scope is web-only, with manual giving via Paybill / Till / bank details and an "I have paid" reference that the treasurer confirms — no live payment gateway (Daraja, Pesapal, Stripe) and no credentials in the app. The remaining content screens (projects, events, Give, messages, notifications) stay on mock data; the Give screen still shows sample pound figures. Turnstile, password recovery, 2FA, rotating mobile refresh tokens, media storage, a real SMS adapter, Docker Compose / Caddy / CI, and the Android app are later milestones. Live payments and gateways remain in the architecture as Phase 5.
+11. **What is deliberately not built in this scope.** The agreed friends-and-family scope is web-only, with manual giving via Paybill / Till / bank details and an "I have paid" reference that the treasurer confirms — no live payment gateway (Daraja, Pesapal, Stripe) and no credentials in the app. Turnstile, password recovery, 2FA, rotating mobile refresh tokens, media storage, a real SMS adapter, Docker Compose / Caddy / CI, and the Android app are later milestones. Live payments and gateways remain in the architecture as Phase 5, with the recommended order recorded in decision 22.
 
 12. **A Render path for publishing the concept.** The production architecture is unchanged (Cloudflare + Caddy on an OVH VPS). To put a concept in front of reviewers quickly, the API can also serve the built web app itself (`SERVE_WEB=true`, single-origin mode): hashed `/assets` are immutable, other files revalidate, client routes fall back to `index.html`, and `/api/*` plus missing files keep their proper responses. That keeps the `SameSite=Lax` session cookie first-party on the service's onrender.com URL (`https://jbj-concept.onrender.com`) without a proxy and gives the PWA its HTTPS origin. On Render, `WEB_ORIGIN` is optional: it falls back to the injected `RENDER_EXTERNAL_URL`. Because production hides one-time codes and the console SMS adapter sends nothing, the concept blueprint sets `CONCEPT_AUTH_CODES=true`, which returns codes to the join and sign-in screens (and logs them) even with `NODE_ENV=production`; it is concept-only and must be off before any real member data exists. `render.yaml` encodes the whole setup: one Node web service, migrate-on-boot, no Redis, with the database on Neon's free plan in Frankfurt (Render's free Postgres is deleted after 30 days and its Shell is paid-only, so the concept database lives on Neon — `DATABASE_URL` is a `sync: false` dashboard value, not a blueprint resource).
 
@@ -407,6 +417,18 @@ The build follows the architecture documents. Where the implementation deliberat
 15. **The community feed is notes, committee notices, comments, hearts and reports — no polls, photos or mock sidebars.** A post is either a `NOTE` anyone active can write or an `ANNOUNCEMENT` only the committee and super admins can write; `POST /api/community/posts` refuses anything above a member's role, and `kind` accepts only those two values. Comments are returned inline with each post (oldest first) so a page of the feed renders without N+1 calls, and one heart per member per post toggles through `POST /api/community/posts/:id/reaction`. Deleting a post or comment is a soft delete (`removedAt`, `removedById`) that disappears from every read at once; authors may remove their own, and moderators may remove anyone's. Reports (`PostReport`) hold one row per member per post — a settled report still marks the post as "Reported" for that member — and only the committee and super admins can list or resolve them (`RESOLVED` or `DISMISSED`; an already-settled report answers 409). Removing a post settles its open reports in the same transaction: a moderator becomes `reviewedById`, while an author removing their own post leaves it null. Audit rows are written for post creation/removal, comment removal, report filing (the reason only, never the note) and report resolution; ordinary comments and reactions skip the audit log so it stays a record of moderation, not chatter. The "Polls" tab and the sample "Here now" / "Next gathering" cards were removed rather than faked; the right rail now carries real guidance and the daily hadith.
 
 16. **The directory shows members, not contact details.** `GET /api/members` lists only `ACTIVE` members, alphabetically, with full name, initials, photo URL, role, branch, household, town, introduction and join date. Phone numbers, emails and account status are not in the DTO, so no client can leak what the API never sends. Search (`q`, up to 80 characters) splits on whitespace into at most five words; each word must appear case-insensitively in the member's name, household, town or branch name. `branchId` and `limit` (1–200, default 100) narrow the list; the response also carries `total` and `truncated` so the UI can say when more members match than were returned. The "Verified" filter and any "contact via…" claims were dropped because every listed member is already approved and nobody's contact details are exposed here. The invite dialog from the committee desk was extracted to `InviteMemberDialog` and reused on `/directory` for committee members and super admins, so there is one invitation flow, not two.
+
+17. **Giving is manual first, and the ledger is written only when the treasurer confirms.** A contribution starts in `AWAITING_PAYMENT` with a server-generated `JBJ-<hex>` reference; the member pays by M-Pesa Paybill/Till or bank transfer and submits the payment reference ("I have paid"), which moves it to `AWAITING_CONFIRMATION`. Only the treasurer can confirm or decline. Confirmation runs in one transaction: status to `CONFIRMED`, `receiptNumber` = `RCPT-<reference>`, one append-only `LedgerEntry` (+amount, `CONTRIBUTION`), the giver's notification and an audit row. Declining (`DECLINED`, optional reason) writes no ledger entry and reopens the contribution for a corrected reference. Ledger entries are never edited or deleted; corrections will be compensating entries. One gift carries exactly one fund: `ZAKAT`, `SADAQAH` (with a cause) or `PROJECT`; the API refuses mixes and mismatches, and Zakat never pays project costs or administration. Amounts are stored in minor units; the concept currency is GBP (the shared `GIVING_CURRENCY` constant), ready to change to KES per deployment. The Zakat calculator's nisab prices are static, labelled estimates for the concept — a production calculator should take the day's metal price from a configured source.
+
+18. **Only the treasurer can see the giving queue or review a gift, and the queue already reveals the fund.** This is stricter than the role table implies: `GET /api/giving/queue`, confirm and decline are guarded with `@Roles(Role.TREASURER)` alone, so even a super admin receives 403. The reason is the Zakat promise: the queue includes every awaiting-confirmation gift with its fund, giver and amount, and the only way to keep Zakat visible solely to the giver and the treasurer is to keep everyone else out of that screen. Zakat confirm/decline audit rows deliberately omit fund kind and amount. A super admin assigns the treasurer role through Administration. Members see only their own contributions (`/api/giving/contributions/mine`); there is no route that lists totals per member, and no leaderboard or public amount exists in any screen.
+
+19. **Giving instructions are configuration, not sample data.** `GET /api/giving/instructions` returns the Paybill, Till and bank fields from optional `GIVING_PAYBILL`, `GIVING_TILL`, `GIVING_BANK_NAME`, `GIVING_BANK_ACCOUNT_NAME`, `GIVING_BANK_ACCOUNT_NUMBER`, `GIVING_BANK_BRANCH` and `GIVING_BANK_SWIFT` environment variables. Unset values return `null`; the sheet shows each method's real fields when present and says plainly that the committee has not published them yet when absent. No fake paybill, account number or "demo" instruction exists anywhere. The "I have paid" step still works without instructions, so members can give from a statement the treasurer will match.
+
+20. **Projects, events, messages and notifications are real, and deliberately narrow.** *Projects:* raised totals come from the ledger at read time; posting an update is committee/super-admin only and notifies members. *Events:* every active member may suggest one (`PROPOSED`), committee and super admin publish directly, only moderators publish or cancel (a member may withdraw their own suggestion), RSVPs exist only on published events with capacity checks and keep a place when moving Going → Maybe; times are stored in UTC and shown in `Africa/Nairobi`; the calendar's Hijri dates use the tabular Islamic calendar already in the web app, and calendar files are generated in the browser. *Messages:* one-to-one only for now; a pair has one conversation (`directKey`), non-participants receive 404, unread counts derive from `lastReadAt` and the UI refreshes on a short interval rather than pretending to be real-time. *Notifications:* in-app only (no browser push), latest 50, links only. Screens show loading, empty and error states, and no button pretends to do something the API cannot.
+
+21. **Receipt email is a documented gap, not a fake.** No email provider is wired in the concept. A confirmed gift therefore records its receipt number and shows the receipt in the app with one honest line saying email delivery is not connected yet. Wiring the provider later only needs to send the already-stored receipt details; no schema change is required.
+
+22. **Payment channels: manual first, then Daraja, then Pesapal, then Stripe — and "Daraja + Stripe only" is not the right cut today.** The channel layer in the architecture names Daraja (M-Pesa), Pesapal and Stripe. The honest sequencing for this family is: (a) manual Paybill/Till/bank, live now, because it costs nothing and works for every member; (b) Daraja first for automated M-Pesa, since most Kenya-based members pay by phone and STK push removes the reference-matching work from the treasurer; (c) Pesapal next for KES card payments, because it is the lighter integration for local cards and wallets; (d) Stripe last, for diaspora cards in GBP/USD/AED/EUR. Stripe's hosted Checkout is genuinely easy to add: the API creates a one-time `mode: 'payment'` Checkout Session, redirects the member to Stripe's page, and confirms the contribution on a signed webhook — card data never touches JBJ and the flow mirrors an existing channel port. Stripe supports Kenya-based and UK businesses, KES presentment where needed and multi-currency presentment/settlement; UK card pricing is around 1.5% + 20p for UK cards, 2.5% + 20p for EEA cards and 3.15% + 20p for international cards, plus roughly 2% where currency conversion applies and a £20 dispute fee. That makes Stripe worthwhile specifically for diaspora card volume; if donors prove to be mostly diaspora cards, it is easy enough to bring ahead of Pesapal. Building all three at once, or choosing Daraja + Stripe while skipping Pesapal for local cards, adds maintenance before there is evidence of volume. (These rates were checked in December 2026 from published pricing and should be re-checked before contracting.)
 
 ---
 
@@ -420,10 +442,10 @@ jbj-platform/
 │  │  │                     sw.js, icons/ (192, 512, maskable, apple-touch-icon 180)
 │  │  ├─ src/
 │  │  │  ├─ components/     Layout (sidebar, topbar, bottom nav), AuthLayout, RequireAuth,
-│  │  │  │                  ui.tsx (re-exports @jbj/ui)
-│  │  │  ├─ data/           Mock domain data for the screens not yet backed by the API
-│  │  │  ├─ lib/            api (typed client), auth (session context), format, motion, types
-│  │  │  ├─ pages/          One component per route, incl. Join.tsx and SignIn.tsx
+│  │  │  │                  PageLoading, ui.tsx (re-exports @jbj/ui)
+│  │  │  ├─ data/           Static prayer timetable (the only sample data left in the bundle)
+│  │  │  ├─ lib/            api (typed client), auth (session context), format, hijri, motion, types
+│  │  │  ├─ pages/          One component per route, incl. Join.tsx and SignIn.tsx; all on real data
 │  │  │  ├─ App.tsx         Route table: public /join and /signin, guarded member shell
 │  │  │  ├─ main.tsx        QueryClient, AuthProvider, service worker registration
 │  │  │  └─ index.css       Tailwind v4, @source for packages/ui, @theme JBJ tokens, base surface
@@ -443,10 +465,15 @@ jbj-platform/
 │     │  ├─ common/         Decorators, request types, phone normalisation, origin guard,
 │     │  │                  throttler/ (optional Redis-backed rate-limit storage)
 │     │  ├─ config/         Zod environment schema
+│     │  ├─ events/         Calendar, suggestions, publish/cancel and RSVPs
+│     │  ├─ giving/         Causes, instructions, contributions, treasurer queue and ledger
 │     │  ├─ health/         /api/health readiness report
 │     │  ├─ jobs/           Queue port: inline or BullMQ on Redis
-│     │  ├─ members/        Profile shape and mapper
+│     │  ├─ members/        Profile shape, directory, branches and avatar mapper
+│     │  ├─ messages/       One-to-one conversations, read state and unread counts
+│     │  ├─ notifications/  In-app notification centre and writer
 │     │  ├─ prisma/         PrismaService lifecycle (lazy connection)
+│     │  ├─ projects/       Project list/detail with ledger-derived totals, updates
 │     │  ├─ sms/            SMS port; console adapter for local development
 │     │  ├─ app.module.ts   Modules, throttler storage choice and global guard order
 │     │  ├─ app.setup.ts    Shared HTTP, CORS, validation and Swagger setup
@@ -465,6 +492,10 @@ jbj-platform/
 │  │  │  ├─ password.ts     Password policy shared by forms, API and seed
 │  │  │  ├─ roles.ts        Roles, labels, `canManageMembers`
 │  │  │  ├─ schemas.ts      Zod schemas for join, sign-in and invitation forms
+│  │  │  ├─ projects.ts     Project statuses, labels, update form schema
+│  │  │  ├─ events.ts       Event/RSVP enums, labels, suggestion schema
+│  │  │  ├─ giving.ts       Fund kinds, statuses, methods, gift/paid/decline schemas
+│  │  │  ├─ messages.ts     Message limits and body schema
 │  │  │  └─ index.ts
 │  │  ├─ tsup.config.ts     Dual ESM + CJS build with declarations
 │  │  └─ package.json
@@ -507,7 +538,7 @@ corepack pnpm install
 corepack pnpm dev:web                      # build @jbj/shared and @jbj/ui, then Vite on http://127.0.0.1:5173
 ```
 
-The web app calls the API on its own origin at `/api`. Vite proxies `/api` to `http://127.0.0.1:4000` in both dev and preview, so the API must be running for sign-in, join, profile and the committee desk. Screens such as Home, Community, Projects, Events, Give and Messages still render their mock data without it.
+The web app calls the API on its own origin at `/api`. Vite proxies `/api` to `http://127.0.0.1:4000` in both dev and preview, so the API and PostgreSQL must be running for every screen — sign-in, join, profile, the committee desk, projects, events, giving, messages and notifications all read and write live data.
 
 ### Build and preview the web app
 
@@ -667,6 +698,13 @@ Copy `apps/api/.env.example` to `apps/api/.env`. Real environment variables over
 | `SERVE_WEB` | `false` | Single-origin mode: the API also serves the built web app from `apps/web/dist` (with SPA fallback; `/api/*` untouched). Used by the Render blueprint |
 | `WEB_DIST_DIR` | — | Path to the web build when it is not at `apps/web/dist` |
 | `CONCEPT_AUTH_CODES` | `false` | Concept demos only: returns one-time codes in API responses and logs them even when `NODE_ENV=production`. Never enable for real members |
+| `GIVING_PAYBILL` | — | M-Pesa Paybill number shown in the giving sheet. Unset = the sheet says details are not published yet |
+| `GIVING_TILL` | — | M-Pesa Till (Buy Goods) number shown in the giving sheet |
+| `GIVING_BANK_NAME` | — | Bank name for bank transfer giving |
+| `GIVING_BANK_ACCOUNT_NAME` | — | Account name for bank transfer giving |
+| `GIVING_BANK_ACCOUNT_NUMBER` | — | Account number for bank transfer giving |
+| `GIVING_BANK_BRANCH` | — | Bank branch shown with the instructions |
+| `GIVING_BANK_SWIFT` | — | SWIFT/BIC code, useful for diaspora transfers |
 
 **Redis and sessions.** Sessions are stored in PostgreSQL, never in Redis: the `Session` table holds the SHA-256 hash of each cookie token, its expiry, revocation time and last use. Redis is used in two optional, independent ways:
 
@@ -711,8 +749,34 @@ Copy `apps/api/.env.example` to `apps/api/.env`. Real environment variables over
 | `POST /api/admin/approvals/:id/reject` | Committee, Super admin | Decline a pending member |
 | `PATCH /api/admin/users/:id/role` | Super admin | Change a member's role; self-change and removing the last super admin are refused |
 | `GET /api/admin/audit` | Super admin | Audit rows, newest first; supports `limit`, `action` and `actorId` |
+| `GET /api/projects` | Session | All projects with ledger-derived `raisedMinor`, target, budget, status and contributor count |
+| `GET /api/projects/:id` | Session | One project with budget lines, updates and `canPostUpdate` |
+| `POST /api/projects/:id/updates` | Committee, Super admin | Post a progress update; notifies every other active member |
+| `GET /api/events` | Session | Whole calendar with status, my RSVP, `mine` and `canManage` |
+| `POST /api/events` | Session | Suggest an event (`PROPOSED`); committee and super admin events are created `PUBLISHED` |
+| `GET /api/events/:id` | Session | One event with its RSVPs and flags |
+| `POST /api/events/:id/rsvp` | Session | Set `ATTENDING`, `MAYBE` or `UNABLE` on a published event; capacity-checked, idempotent |
+| `POST /api/events/:id/publish` | Committee, Super admin | Publish a proposed event; notifies members |
+| `POST /api/events/:id/cancel` | Committee, Super admin (own suggestion: any member) | Cancel an event; notifies members when it was published |
+| `GET /api/giving/causes` | Session | Open Sadaqah causes |
+| `GET /api/giving/instructions` | Session | Paybill / Till / bank fields from `GIVING_*` env; nulls when unset |
+| `GET /api/giving/contributions/mine` | Session | Your own gifts, newest first, with status, reference, payment reference and receipt |
+| `POST /api/giving/contributions` | Session | Start a gift against one fund (Zakat; Sadaqah + an active cause; or a project that is not completed); returns the `JBJ-…` reference |
+| `POST /api/giving/contributions/:id/paid` | Session, own gift | Record the payment reference ("I have paid"); allowed from `AWAITING_PAYMENT` or `DECLINED` |
+| `GET /api/giving/queue` | Treasurer only | Gifts awaiting confirmation with giver, fund, destination, references and note |
+| `POST /api/giving/contributions/:id/confirm` | Treasurer only | Confirm receipt: ledger entry, receipt number, notification, audit |
+| `POST /api/giving/contributions/:id/decline` | Treasurer only | Decline with an optional reason; the member is notified and may resubmit |
+| `GET /api/messages/conversations` | Session | Your direct conversations with partner, last message and unread count |
+| `POST /api/messages/conversations` | Session | Find or create the direct conversation with `{ memberId }` |
+| `GET /api/messages/conversations/:id` | Participant | Messages in a conversation; 404 for anyone else |
+| `POST /api/messages/conversations/:id/messages` | Participant | Send `{ body }` (1–2000 chars); notifies the partner |
+| `POST /api/messages/conversations/:id/read` | Participant | Advance your `lastReadAt`; idempotent |
+| `GET /api/messages/unread` | Session | Total unread messages for the shell badge |
+| `GET /api/notifications` | Session | Latest 50 notifications with `unreadCount` |
+| `POST /api/notifications/:id/read` | Session, own | Mark one notification read; idempotent |
+| `POST /api/notifications/read-all` | Session | Mark all your unread notifications read; returns `{ updated }` |
 
-Of the four roles, only `COMMITTEE` and `SUPER_ADMIN` reach `/api/admin/*`; `TREASURER` has no admin routes until the giving ledger endpoints land.
+Of the four roles, only `COMMITTEE` and `SUPER_ADMIN` reach `/api/admin/*`. The giving queue, confirm and decline reach `/api/giving/*` for the `TREASURER` only — no other role, super admin included, can list or review gifts. Project updates, event publish and event cancellation for moderator decisions are committee/super-admin actions.
 
 ### Test the API
 
@@ -733,7 +797,7 @@ $env:TEST_DATABASE_URL=$env:DATABASE_URL
 corepack pnpm test:api
 ```
 
-The suite covers health and OpenAPI, anonymous access, the full invitation → OTP → password → approval → sign-in journey, OTP sign-in, logout, committee and treasurer boundaries, role changes, invitation withdrawal, audit filters, input validation, member profile edits and photos, the directory's search, privacy and branch rules, and the community feed: notes, notices, comments, reactions, reports, resolution and moderation. For schema work, use `corepack pnpm --filter @jbj/api prisma:dev` or `corepack pnpm db:dev`; it reads `DATABASE_URL` and creates a new migration.
+The suite has twenty-two tests and covers health and OpenAPI, anonymous access, the full invitation → OTP → password → approval → sign-in journey, OTP sign-in, logout, committee and treasurer boundaries, role changes, invitation withdrawal, audit filters, input validation, member profile edits and photos, the directory's search, privacy and branch rules, the community feed through reports and moderation, projects and their ledger-derived totals, events (suggest, publish, cancel, RSVP capacity and permissions), giving (fund rules, references, instructions, treasurer-only queue, confirm → ledger + receipt, decline → resubmit, Zakat privacy), direct messages (404 for outsiders, unread counts, read state) and notifications (mark one, mark all). For schema work, use `corepack pnpm --filter @jbj/api prisma:dev` or `corepack pnpm db:dev`; it reads `DATABASE_URL` and creates a new migration.
 
 ### Root scripts
 
@@ -764,7 +828,8 @@ Turborepo drives `dev:*`, `build:*`, `typecheck:*`, `build` and `typecheck`. It 
 - `packages/ui/src/` — the JBJ primitives plus restyled Radix Dialog and Tabs (re-exported by `apps/web/src/components/ui.tsx`)
 - `packages/shared/src/` — shared phone/password/role rules, Zod form schemas, the generated OpenAPI types and the typed client
 - `apps/web/src/lib/auth.tsx` — session context built on TanStack Query and `/api/auth/me`
-- `apps/web/src/pages/Join.tsx`, `SignIn.tsx`, `Admin.tsx`, `Profile.tsx`, `Directory.tsx`, `Community.tsx` — the screens wired to the real API
+- `apps/web/src/pages/` — every screen is wired to the real API: `Join`, `SignIn`, `Admin`, `Profile`, `Directory`, `Community`, `Home`, `Projects`, `ProjectDetail`, `Events`, `Give`, `Messages`, `Notifications`
+- `apps/web/src/lib/format.ts` — money, dates and Africa/Nairobi event helpers; `apps/web/src/lib/hijri.ts` — tabular Hijri conversion used by the calendar
 - `apps/web/src/App.tsx` — public `/join` and `/signin`, then the guarded member shell
 - `apps/web/public/manifest.webmanifest`, `sw.js`, `index.html` — PWA and iOS Home Screen support
 - `apps/web/vite.config.ts` — the `/api` proxy for dev and preview
@@ -773,6 +838,8 @@ Turborepo drives `dev:*`, `build:*`, `typecheck:*`, `build` and `typecheck`. It 
 - `apps/api/src/admin/` — invitations, approvals, roles and audit endpoints
 - `apps/api/src/members/` — directory listing, branch list, own profile and avatar
 - `apps/api/src/community/` — feed, comments, reactions, reports and moderation
+- `apps/api/src/projects/`, `events/`, `giving/`, `messages/`, `notifications/` — the domains behind the remaining screens
+- `packages/shared/src/{projects,events,giving,messages}.ts` — shared enums, labels and Zod form schemas for those domains
 - `apps/api/src/common/throttler/redis-throttler.storage.ts` — optional shared rate-limit storage and its fail-soft fallback
 - `apps/api/src/app.setup.ts` — HTTP security, CORS, validation, Swagger, `buildOpenApiDocument()` and single-origin static serving
 - `apps/api/scripts/export-openapi.cjs` — writes `packages/shared/openapi.json`
@@ -792,8 +859,8 @@ The build moves in phases, each one shippable and reviewable on its own.
 | **1. Shell and design system** | Tokens, fonts, emblem, sidebar/top bar, bottom nav, shared primitives, responsive shell | Done |
 | **2. Every screen, mock data** | All eleven screens clickable in the browser with realistic local state | Done |
 | **3. Motion and interaction polish** | Motion tokens, press feedback, page rise, nav indicators, sheet spring, count-up, gift seal, emblem draw, direction-aware Give steps, calendar month transitions | Done |
-| **4. API, database and web integration** | **Shipped:** Turborepo + pnpm workspaces; `@jbj/shared` (Zod rules, generated OpenAPI client) and `@jbj/ui` (primitives, restyled Radix Dialog/Tabs); PostgreSQL schema and migrations; NestJS bootstrap with OpenAPI export; invite-only auth with OTP, Argon2id, hashed sessions in PostgreSQL, RBAC and audit trail; optional Redis-backed rate limits; BullMQ queue port and SMS port; join, sign-in, editable profile with photo upload and committee desk wired to the real API with TanStack Query, React Hook Form and Zod; installable PWA with an offline shell and no API caching; a real directory with server-side search, branch filter and privacy-safe fields; a real community feed with notices, comments, reactions, reports and moderation; end-to-end tests. **Still open:** events, giving ledger and messages modules, Sharp media pipeline, manual Paybill / Till / bank giving and reconciliation, notifications, recovery, 2FA, Turnstile, mobile refresh tokens, a production SMS adapter, Docker/Caddy/CI | In progress |
-| **5. Payments and launch** | Daraja and Pesapal channels, receipts, backups, monitoring, user acceptance testing with real members | Planned |
+| **4. API, database and web integration** | **Shipped:** Turborepo + pnpm workspaces; `@jbj/shared` (Zod rules, generated OpenAPI client) and `@jbj/ui` (primitives, restyled Radix Dialog/Tabs); PostgreSQL schema and migrations; NestJS bootstrap with OpenAPI export; invite-only auth with OTP, Argon2id, hashed sessions in PostgreSQL, RBAC and audit trail; optional Redis-backed rate limits; BullMQ queue port and SMS port; join, sign-in, editable profile with photo upload and committee desk wired to the real API with TanStack Query, React Hook Form and Zod; installable PWA with an offline shell and no API caching; a real directory with server-side search, branch filter and privacy-safe fields; a real community feed with notices, comments, reactions, reports and moderation; real projects and updates; a real dual-calendar events screen with suggestions, publish/cancel and RSVPs; the manual giving flow with Zakat calculator, Sadaqah causes, project giving, "I have paid", a treasurer-only review queue, ledger entries, in-app receipts and giving history; one-to-one private messages; the notification centre and shell badges; twenty-two end-to-end tests. **Still open:** receipt email delivery, Sharp media pipeline, password recovery, 2FA, Turnstile, mobile refresh tokens, a production SMS adapter, treasurer exports/refunds, group messages, Docker/Caddy/CI | In progress |
+| **5. Payments and launch** | Receipt email, then Daraja (M-Pesa) for automated giving, Pesapal for KES cards, Stripe for diaspora cards — in that order, each only when volume justifies it (decision 22); backups, monitoring, user acceptance testing with real members | Planned |
 | **6. Android** | Expo app sharing `packages/shared`, push notifications, deep links, offline tolerance | Planned |
 
 The agreed friends-and-family scope is **web-only**, with **manual giving** (Paybill / Till / bank details plus an "I have paid" reference that the treasurer confirms) and no live payment gateway. Phases 5 and 6 stay in the plan; they are later, not cancelled.

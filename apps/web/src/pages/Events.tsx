@@ -1,43 +1,65 @@
-import { useMemo, useState } from 'react';
-import { CalendarPlus, ChevronLeft, ChevronRight, Download, Pin, Plus } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import type { FormEvent } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  CalendarDays,
+  CalendarPlus,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Pin,
+  Plus,
+  Users
+} from 'lucide-react';
+import {
+  EVENT_STATUS_LABELS,
+  RSVP_LABELS,
+  RSVP_STATUSES,
+  apiErrorMessage,
+  eventSuggestionSchema,
+  type RsvpStatus
+} from '@jbj/shared';
+import { Dialog, DialogContent, Field, FormAlert, Input, Select, Spinner, Textarea } from '@jbj/ui';
 import { Button, Card, CardHead, PageHead, Pill, cn } from '../components/ui';
-import { events } from '../data/mock';
+import { api, unwrap } from '../lib/api';
+import { useAuth } from '../lib/auth';
+import {
+  eventTile,
+  formatEventTime,
+  formatEventWhen,
+  nairobiDayKey,
+  nairobiTodayKey
+} from '../lib/format';
+import { HIJRI_MONTHS, toHijri } from '../lib/hijri';
+import type { FamilyEvent } from '../lib/types';
 
-const GREG_MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
-const HIJRI_MONTHS = ['Muharram', 'Safar', "Rabi' al-Awwal", "Rabi' al-Thani", 'Jumada al-Ula', 'Jumada al-Akhirah', 'Rajab', "Sha'ban", 'Ramadan', 'Shawwal', "Dhu al-Qa'dah", 'Dhu al-Hijjah'];
+const GREG_MONTHS = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December'
+];
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const WEEKDAY_SHORT = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+const TAGS = ['Family gathering', 'Religious', 'Holy day', 'Committee', 'Youth', 'Charity', 'Community'];
 
-// Tabular Islamic calendar, anchored so 12 Dec 2026 = 2 Rajab 1448 AH.
-function gregorianToJD(year: number, month: number, day: number) {
-  let y = year;
-  let m = month;
-  if (m <= 2) {
-    y -= 1;
-    m += 12;
-  }
-  const a = Math.floor(y / 100);
-  const b = 2 - a + Math.floor(a / 4);
-  return Math.floor(365.25 * (y + 4716)) + Math.floor(30.6001 * (m + 1)) + day + b - 1524.5;
-}
+const RSVP_SHORT: Record<RsvpStatus, string> = {
+  ATTENDING: 'Going',
+  MAYBE: 'Maybe',
+  UNABLE: "Can't go"
+};
 
-function hijriToJD(year: number, month: number, day: number) {
-  return day + Math.ceil(29.5 * (month - 1)) + (year - 1) * 354 + Math.floor((3 + 11 * year) / 30) + 1948439.5 - 1;
-}
+const EVENTS_KEY = ['events'] as const;
 
-function toHijri(date: Date) {
-  const jd = Math.floor(gregorianToJD(date.getFullYear(), date.getMonth() + 1, date.getDate())) + 0.5;
-  const year = Math.floor((30 * (jd - 1948439.5) + 10646) / 10631);
-  const month = Math.min(12, Math.ceil((jd - (29 + hijriToJD(year, 1, 1))) / 29.5) + 1);
-  const day = jd - hijriToJD(year, month, 1) + 1;
-  return { year, month, day };
-}
-
-const keyOf = (d: Date) => `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
-
-// Mock calendar anchors for December 2026. Events are only seeded in this month.
-const TODAY_KEY = '2026-11-12';
-const GATHERING_KEY = '2026-11-20';
-const EVENT_KEYS = new Set(['2026-11-5', TODAY_KEY, '2026-11-19']);
+const pad = (n: number) => String(n).padStart(2, '0');
 
 interface CalCell {
   key: string;
@@ -47,73 +69,650 @@ interface CalCell {
   hijriMonth: string;
   hijriYear: number;
   muted: boolean;
-  hasEvent: boolean;
   isToday: boolean;
 }
 
-function buildMonth(year: number, month: number) {
-  const first = new Date(year, month, 1);
+function buildMonth(year: number, month: number, todayKey: string) {
+  const first = new Date(year, month, 1, 12);
   const offset = (first.getDay() + 6) % 7; // Monday-first
   const daysInMonth = new Date(year, month + 1, 0).getDate();
   const rows = Math.ceil((offset + daysInMonth) / 7);
   const cells: CalCell[] = [];
 
-  for (let i = 0; i < rows * 7; i++) {
-    const date = new Date(year, month, i - offset + 1);
-    const key = keyOf(date);
+  for (let i = 0; i < rows * 7; i += 1) {
+    const date = new Date(year, month, i - offset + 1, 12);
+    const y = date.getFullYear();
+    const m = date.getMonth();
+    const d = date.getDate();
+    const key = `${y}-${pad(m + 1)}-${pad(d)}`;
     const h = toHijri(date);
     cells.push({
       key,
       date,
-      greg: date.getDate(),
+      greg: d,
       hijri: h.day,
-      hijriMonth: HIJRI_MONTHS[h.month - 1],
+      hijriMonth: h.monthName,
       hijriYear: h.year,
-      muted: date.getMonth() !== month,
-      hasEvent: EVENT_KEYS.has(key),
-      isToday: key === TODAY_KEY
+      muted: m !== month,
+      isToday: key === todayKey
     });
   }
 
-  const mid = toHijri(new Date(year, month, 15));
-  return {
-    cells,
-    rows,
-    hijriName: HIJRI_MONTHS[mid.month - 1],
-    hijriYear: mid.year
-  };
+  const mid = toHijri(new Date(year, month, 15, 12));
+  return { cells, rows, hijriName: mid.monthName, hijriYear: mid.year };
 }
 
-export default function Events() {
-  const [view, setView] = useState({ year: 2026, month: 11 });
-  const [dir, setDir] = useState<'forward' | 'back'>('forward');
-  const [selected, setSelected] = useState<string | null>(GATHERING_KEY);
-  const [rsvps, setRsvps] = useState<Record<string, 'attending' | 'maybe' | 'unable'>>({
-    'evt-gathering': 'attending'
+function nairobiYearMonth() {
+  const parts = nairobiTodayKey().split('-').map(Number);
+  const year = parts[0] ?? new Date().getFullYear();
+  const month = (parts[1] ?? new Date().getMonth() + 1) - 1;
+  return { year, month };
+}
+
+function countFor(event: FamilyEvent, status: RsvpStatus) {
+  if (status === 'ATTENDING') return event.attending;
+  if (status === 'MAYBE') return event.maybe;
+  return event.unable;
+}
+
+/* ------------------------------ calendar file ------------------------------ */
+
+function icsText(value: string) {
+  return value.replace(/\\/g, '\\\\').replace(/\r?\n/g, '\\n').replace(/;/g, '\\;').replace(/,/g, '\\,');
+}
+
+function icsStamp(iso: string) {
+  return new Date(iso).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
+}
+
+/** Builds a standard .ics file in the browser so "Add to my calendar" works without another API. */
+function downloadIcs(event: FamilyEvent) {
+  const startDay = nairobiDayKey(event.startsAt).replace(/-/g, '');
+  const lines = [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//Jamnagar Baloch Jammat//Family Calendar//EN',
+    'CALSCALE:GREGORIAN',
+    'METHOD:PUBLISH',
+    'BEGIN:VEVENT',
+    `UID:${event.id}@jbj`,
+    `DTSTAMP:${icsStamp(new Date().toISOString())}`,
+    event.allDay ? `DTSTART;VALUE=DATE:${startDay}` : `DTSTART:${icsStamp(event.startsAt)}`
+  ];
+  if (event.allDay) {
+    if (event.endsAt) {
+      const endDay = nairobiDayKey(event.endsAt).replace(/-/g, '');
+      if (endDay !== startDay) lines.push(`DTEND;VALUE=DATE:${endDay}`);
+    }
+  } else if (event.endsAt) {
+    lines.push(`DTEND:${icsStamp(event.endsAt)}`);
+  } else {
+    lines.push('DURATION:PT2H');
+  }
+  lines.push(`SUMMARY:${icsText(event.title)}`, `LOCATION:${icsText(event.venue)}`);
+  if (event.description) lines.push(`DESCRIPTION:${icsText(event.description)}`);
+  lines.push('END:VEVENT', 'END:VCALENDAR');
+
+  const blob = new Blob([lines.join('\r\n')], { type: 'text/calendar;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `${event.title.replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '').toLowerCase() || 'jbj-event'}.ics`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+}
+
+/* ------------------------------ suggest dialog ------------------------------ */
+
+function SuggestEventDialog({
+  open,
+  prefillDate,
+  directPublish,
+  onClose,
+  onCreated
+}: {
+  open: boolean;
+  prefillDate: string | null;
+  directPublish: boolean;
+  onClose: () => void;
+  onCreated: (event: FamilyEvent) => void;
+}) {
+  const [title, setTitle] = useState('');
+  const [venue, setVenue] = useState('');
+  const [tag, setTag] = useState(TAGS[0]!);
+  const [date, setDate] = useState('');
+  const [time, setTime] = useState('');
+  const [allDay, setAllDay] = useState(false);
+  const [capacity, setCapacity] = useState('');
+  const [description, setDescription] = useState('');
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const [formError, setFormError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    setTitle('');
+    setVenue('');
+    setTag(TAGS[0]!);
+    setDate(prefillDate ?? '');
+    setTime('');
+    setAllDay(false);
+    setCapacity('');
+    setDescription('');
+    setFieldErrors({});
+    setFormError(null);
+  }, [open, prefillDate]);
+
+  const create = useMutation({
+    mutationFn: async (body: {
+      title: string;
+      venue: string;
+      tag: string;
+      startsAt: string;
+      allDay: boolean;
+      description?: string;
+      capacity?: number;
+    }): Promise<FamilyEvent> => unwrap(await api.POST('/api/events', { body })),
+    onSuccess: (created) => {
+      setFieldErrors({});
+      setFormError(null);
+      onCreated(created);
+    },
+    onError: (error) => {
+      setFormError(apiErrorMessage(error, 'We could not save the event. Try again in a moment.'));
+    }
   });
 
-  const shown = useMemo(() => events.slice(1), []);
-  const month = useMemo(() => buildMonth(view.year, view.month), [view]);
-  const selectedCell = selected ? month.cells.find((c) => c.key === selected && !c.muted) : undefined;
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    setFormError(null);
+    let startsAt = '';
+    if (date) {
+      if (allDay) startsAt = `${date}T00:00:00+03:00`;
+      else if (time) startsAt = `${date}T${time}:00+03:00`;
+    }
+    const parsed = eventSuggestionSchema.safeParse({ title, venue, tag, startsAt, allDay, description, capacity });
+    if (!parsed.success) {
+      const errors: Record<string, string> = {};
+      for (const issue of parsed.error.issues) {
+        const key = String(issue.path[0] ?? 'form');
+        if (!errors[key]) errors[key] = issue.message;
+      }
+      if (!date) errors.startsAt = 'Choose a date.';
+      else if (!allDay && !time) errors.startsAt = 'Choose a start time.';
+      setFieldErrors(errors);
+      return;
+    }
+    setFieldErrors({});
+    const places = parsed.data.capacity !== undefined ? Number(parsed.data.capacity) : undefined;
+    create.mutate({
+      title: parsed.data.title,
+      venue: parsed.data.venue,
+      tag: parsed.data.tag,
+      startsAt: parsed.data.startsAt,
+      allDay: parsed.data.allDay,
+      ...(parsed.data.description !== undefined ? { description: parsed.data.description } : {}),
+      ...(places !== undefined ? { capacity: places } : {})
+    });
+  };
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (create.isPending && !next) return;
+        if (!next) onClose();
+      }}
+    >
+      <DialogContent
+        title={directPublish ? 'Add a family event' : 'Suggest a family event'}
+        description={
+          directPublish
+            ? 'Published events appear on every member’s calendar and notify the Jammat.'
+            : 'The committee reviews suggestions before they appear on the family calendar.'
+        }
+      >
+        <form className="grid gap-3" onSubmit={submit} noValidate>
+          <Field label="Title" htmlFor="event-title" error={fieldErrors.title}>
+            <Input
+              id="event-title"
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              placeholder="e.g. Community iftar"
+              maxLength={120}
+              invalid={Boolean(fieldErrors.title)}
+            />
+          </Field>
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Venue" htmlFor="event-venue" error={fieldErrors.venue}>
+              <Input
+                id="event-venue"
+                value={venue}
+                onChange={(e) => setVenue(e.target.value)}
+                placeholder="Jamnagar House Masjid"
+                maxLength={160}
+                invalid={Boolean(fieldErrors.venue)}
+              />
+            </Field>
+            <Field label="Label" htmlFor="event-tag" error={fieldErrors.tag}>
+              <Select id="event-tag" value={tag} onChange={(e) => setTag(e.target.value)}>
+                {TAGS.map((t) => (
+                  <option key={t}>{t}</option>
+                ))}
+              </Select>
+            </Field>
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Date" htmlFor="event-date" error={fieldErrors.startsAt}>
+              <Input
+                id="event-date"
+                type="date"
+                value={date}
+                onChange={(e) => setDate(e.target.value)}
+                invalid={Boolean(fieldErrors.startsAt)}
+              />
+            </Field>
+            <Field label="Start time (EAT)" htmlFor="event-time" optional>
+              <Input
+                id="event-time"
+                type="time"
+                value={allDay ? '' : time}
+                onChange={(e) => setTime(e.target.value)}
+                disabled={allDay}
+              />
+            </Field>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <label className="flex cursor-pointer items-center gap-2 text-[12.5px] font-semibold text-jbj-charcoal">
+              <input
+                type="checkbox"
+                checked={allDay}
+                onChange={(e) => setAllDay(e.target.checked)}
+                className="h-4 w-4 cursor-pointer accent-[#174c3c]"
+              />
+              All-day event
+            </label>
+            <Field label="Places" htmlFor="event-capacity" error={fieldErrors.capacity} className="w-[132px]">
+              <Input
+                id="event-capacity"
+                value={capacity}
+                onChange={(e) => setCapacity(e.target.value)}
+                inputMode="numeric"
+                placeholder="No limit"
+                invalid={Boolean(fieldErrors.capacity)}
+              />
+            </Field>
+          </div>
+
+          <Field label="Description" htmlFor="event-description" error={fieldErrors.description} optional>
+            <Textarea
+              id="event-description"
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              placeholder="What should members know?"
+              maxLength={600}
+              invalid={Boolean(fieldErrors.description)}
+            />
+          </Field>
+
+          {formError ? <FormAlert>{formError}</FormAlert> : null}
+
+          <div className="mt-1 flex justify-end gap-2">
+            <Button type="button" variant="secondary" size="sm" onClick={onClose} disabled={create.isPending}>
+              Cancel
+            </Button>
+            <Button type="submit" variant="primary" size="sm" disabled={create.isPending}>
+              {create.isPending ? <Spinner /> : null}
+              {directPublish ? 'Publish event' : 'Submit suggestion'}
+            </Button>
+          </div>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/* ------------------------------ event dialog ------------------------------ */
+
+function EventDetailDialog({
+  event,
+  onClose,
+  onRsvp,
+  rsvpPending,
+  rsvpError,
+  onReview,
+  reviewPending,
+  reviewError
+}: {
+  event: FamilyEvent | null;
+  onClose: () => void;
+  onRsvp: (id: string, status: RsvpStatus) => void;
+  rsvpPending: boolean;
+  rsvpError: string | null;
+  onReview: (id: string, action: 'publish' | 'cancel') => void;
+  reviewPending: boolean;
+  reviewError: string | null;
+}) {
+  const [confirmCancel, setConfirmCancel] = useState(false);
+
+  useEffect(() => {
+    setConfirmCancel(false);
+  }, [event?.id]);
+
+  const statusPill =
+    event && event.status !== 'PUBLISHED' ? (
+      <Pill tone={event.status === 'PROPOSED' ? 'gold' : 'terracotta'}>{EVENT_STATUS_LABELS[event.status]}</Pill>
+    ) : null;
+
+  return (
+    <Dialog
+      open={event !== null}
+      onOpenChange={(next) => {
+        if ((rsvpPending || reviewPending) && !next) return;
+        if (!next) onClose();
+      }}
+    >
+      {event ? (
+        <DialogContent
+          title={event.title}
+          description={`${formatEventWhen(event.startsAt, event.allDay)} · ${event.venue}`}
+          className="max-w-[500px]"
+        >
+          <div className="grid gap-3.5">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Pill tone="gold">{event.tag}</Pill>
+              {statusPill}
+              {event.status === 'PROPOSED' && event.createdByName ? (
+                <span className="text-[11.5px] text-jbj-muted">Suggested by {event.createdByName}</span>
+              ) : null}
+            </div>
+
+            {event.description ? (
+              <p className="text-[13px] leading-relaxed break-words whitespace-pre-wrap text-[#3d3f37]">{event.description}</p>
+            ) : (
+              <p className="text-[12.5px] leading-relaxed text-jbj-muted">No extra details were shared for this event.</p>
+            )}
+
+            <div className="grid gap-2 sm:grid-cols-2">
+              <div className="rounded-xl border border-jbj-charcoal/10 bg-jbj-soft px-3 py-2">
+                <div className="text-[10px] font-extrabold tracking-[0.12em] text-jbj-bronze uppercase">When</div>
+                <div className="mt-0.5 text-[12.5px] font-semibold">{formatEventWhen(event.startsAt, event.allDay)}</div>
+                <div className="mt-0.5 text-[11px] text-jbj-muted">East Africa Time</div>
+              </div>
+              <div className="rounded-xl border border-jbj-charcoal/10 bg-jbj-soft px-3 py-2">
+                <div className="text-[10px] font-extrabold tracking-[0.12em] text-jbj-bronze uppercase">Where</div>
+                <div className="mt-0.5 text-[12.5px] font-semibold break-words">{event.venue}</div>
+                <div className="mt-0.5 text-[11px] text-jbj-muted">
+                  {event.capacity != null ? `${event.capacity} places` : 'No place limit'}
+                </div>
+              </div>
+            </div>
+
+            {event.status === 'PUBLISHED' ? (
+              <div>
+                <div className="mb-1.5 flex items-center justify-between">
+                  <span className="text-[10.5px] font-extrabold tracking-[0.14em] text-jbj-bronze uppercase">Will you be there?</span>
+                  <span className="flex items-center gap-1 text-[11px] text-jbj-muted">
+                    <Users className="h-3 w-3 text-jbj-emerald" strokeWidth={1.7} /> {event.attending} going
+                  </span>
+                </div>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {RSVP_STATUSES.map((status) => {
+                    const selected = event.myRsvp === status;
+                    return (
+                      <button
+                        key={status}
+                        type="button"
+                        aria-pressed={selected}
+                        disabled={rsvpPending}
+                        onClick={() => onRsvp(event.id, status)}
+                        className={cn(
+                          'flex cursor-pointer flex-col items-center gap-0.5 rounded-xl border px-2 py-2 text-[11.5px] font-bold transition disabled:cursor-not-allowed disabled:opacity-60',
+                          selected
+                            ? 'border-jbj-emerald bg-jbj-emerald text-jbj-ivory'
+                            : 'border-jbj-charcoal/12 bg-jbj-soft text-jbj-charcoal hover:border-jbj-bronze/45'
+                        )}
+                      >
+                        <span>{RSVP_LABELS[status]}</span>
+                        <span className={cn('text-[10.5px] font-extrabold tabular-nums', selected ? 'text-jbj-ivory/70' : 'text-jbj-muted')}>
+                          {countFor(event, status)}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+                {rsvpError ? (
+                  <div className="mt-2">
+                    <FormAlert>{rsvpError}</FormAlert>
+                  </div>
+                ) : null}
+              </div>
+            ) : event.status === 'PROPOSED' ? (
+              <p className="rounded-xl border border-jbj-gold/30 bg-jbj-gold/10 px-3.5 py-2.5 text-[12px] leading-relaxed text-[#6b5a3f]">
+                This event is waiting for the committee to review it. RSVPs open once it is published.
+              </p>
+            ) : (
+              <p className="rounded-xl border border-jbj-charcoal/10 bg-jbj-soft px-3.5 py-2.5 text-[12px] leading-relaxed text-jbj-muted">
+                This event was cancelled. RSVPs are closed.
+              </p>
+            )}
+
+            {reviewError ? <FormAlert>{reviewError}</FormAlert> : null}
+
+            {confirmCancel ? (
+              <div className="rounded-xl border border-jbj-terracotta/30 bg-jbj-terracotta/8 px-3.5 py-3">
+                <p className="text-[12.5px] leading-relaxed font-semibold text-jbj-terracotta">
+                  Cancel “{event.title}”?
+                  {event.status === 'PUBLISHED'
+                    ? ' Members who replied will be notified.'
+                    : ' It will leave the calendar.'}
+                </p>
+                <div className="mt-2 flex flex-wrap justify-end gap-2">
+                  <Button variant="secondary" size="sm" onClick={() => setConfirmCancel(false)} disabled={reviewPending}>
+                    Keep event
+                  </Button>
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    className="bg-jbj-terracotta shadow-none hover:bg-[#a3402a]"
+                    onClick={() => onReview(event.id, 'cancel')}
+                    disabled={reviewPending}
+                  >
+                    {reviewPending ? <Spinner /> : null} Yes, cancel event
+                  </Button>
+                </div>
+              </div>
+            ) : null}
+
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-jbj-charcoal/8 pt-3">
+              <div>
+                {event.status === 'PUBLISHED' ? (
+                  <Button variant="secondary" size="sm" onClick={() => downloadIcs(event)}>
+                    <CalendarPlus className="h-3 w-3" strokeWidth={1.7} /> Add to my calendar
+                  </Button>
+                ) : null}
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {event.canManage && event.status === 'PROPOSED' ? (
+                  <Button variant="primary" size="sm" onClick={() => onReview(event.id, 'publish')} disabled={reviewPending}>
+                    {reviewPending ? <Spinner /> : <Check className="h-3 w-3" strokeWidth={2} />} Publish event
+                  </Button>
+                ) : null}
+                {event.status !== 'CANCELLED' && !confirmCancel && (event.canManage || event.mine) ? (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    className="border-jbj-terracotta/30 text-jbj-terracotta hover:bg-jbj-terracotta/5"
+                    onClick={() => setConfirmCancel(true)}
+                    disabled={reviewPending}
+                  >
+                    Cancel event
+                  </Button>
+                ) : null}
+                <Button variant="ghost" size="sm" onClick={onClose} disabled={rsvpPending || reviewPending}>
+                  Close
+                </Button>
+              </div>
+            </div>
+          </div>
+        </DialogContent>
+      ) : null}
+    </Dialog>
+  );
+}
+
+/* ---------------------------------- page ---------------------------------- */
+
+type Notice = { tone: 'success' | 'error'; text: string };
+
+export default function Events() {
+  const { user } = useAuth();
+  const queryClient = useQueryClient();
+  const todayKey = useMemo(() => nairobiTodayKey(), []);
+  const [view, setView] = useState(nairobiYearMonth);
+  const [dir, setDir] = useState<'forward' | 'back'>('forward');
+  const [selectedKey, setSelectedKey] = useState<string | null>(todayKey);
+  const [suggestOpen, setSuggestOpen] = useState(false);
+  const [prefillDate, setPrefillDate] = useState<string | null>(null);
+  const [detailId, setDetailId] = useState<string | null>(null);
+  const [notice, setNotice] = useState<Notice | null>(null);
+  const [rsvpError, setRsvpError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  const directPublish = user?.role === 'COMMITTEE' || user?.role === 'SUPER_ADMIN';
+
+  const eventsQuery = useQuery({
+    queryKey: EVENTS_KEY,
+    queryFn: async (): Promise<FamilyEvent[]> => (await unwrap(await api.GET('/api/events'))).events
+  });
+  const events = useMemo(() => eventsQuery.data ?? [], [eventsQuery.data]);
+
+  const eventsByDay = useMemo(() => {
+    const map = new Map<string, FamilyEvent[]>();
+    for (const event of events) {
+      const key = nairobiDayKey(event.startsAt);
+      const list = map.get(key);
+      if (list) list.push(event);
+      else map.set(key, [event]);
+    }
+    return map;
+  }, [events]);
+
+  const month = useMemo(() => buildMonth(view.year, view.month, todayKey), [view, todayKey]);
+  const selectedCell = selectedKey ? month.cells.find((c) => c.key === selectedKey && !c.muted) : undefined;
+  const selectedEvents = selectedCell ? (eventsByDay.get(selectedCell.key) ?? []) : [];
+
+  const nextEvent = useMemo(() => {
+    return (
+      events
+        .filter((e) => e.status === 'PUBLISHED' && nairobiDayKey(e.startsAt) >= todayKey)
+        .sort((a, b) => new Date(a.startsAt).getTime() - new Date(b.startsAt).getTime())[0] ?? null
+    );
+  }, [events, todayKey]);
+
+  const detailEvent = detailId ? (events.find((e) => e.id === detailId) ?? null) : null;
+  const viewKey = `${view.year}-${view.month}`;
 
   const shiftMonth = (delta: number) => {
     setDir(delta > 0 ? 'forward' : 'back');
-    setSelected(null);
+    setSelectedKey(null);
     setView((v) => {
       const d = new Date(v.year, v.month + delta, 1);
       return { year: d.getFullYear(), month: d.getMonth() };
     });
   };
 
-  const detailCopy = !selectedCell
-    ? 'Select a day to see what is on.'
-    : selectedCell.key === GATHERING_KEY
-      ? 'Year-end family gathering · 18:30, Mombasa Family Hall'
-      : selectedCell.hasEvent
-        ? 'A family date is marked here — the committee will post details.'
-        : 'No family events on this date.';
+  const jumpToDay = (dayKey: string) => {
+    const parts = dayKey.split('-').map(Number);
+    const year = parts[0] ?? view.year;
+    const monthIndex = (parts[1] ?? view.month + 1) - 1;
+    setDir('forward');
+    setSelectedKey(dayKey);
+    setView({ year, month: monthIndex });
+  };
 
-  const viewKey = `${view.year}-${view.month}`;
+  const openSuggest = (date: string | null) => {
+    setPrefillDate(date);
+    setSuggestOpen(true);
+  };
+
+  const handleCreated = (created: FamilyEvent) => {
+    setSuggestOpen(false);
+    queryClient.setQueryData<FamilyEvent[]>(EVENTS_KEY, (old) => {
+      const next = [...(old ?? []).filter((e) => e.id !== created.id), created];
+      return next.sort((a, b) => new Date(a.startsAt).getTime() - new Date(b.startsAt).getTime());
+    });
+    void queryClient.invalidateQueries({ queryKey: EVENTS_KEY });
+    jumpToDay(nairobiDayKey(created.startsAt));
+    setNotice({
+      tone: 'success',
+      text:
+        created.status === 'PUBLISHED'
+          ? `“${created.title}” is on the family calendar. Members have been notified.`
+          : `“${created.title}” was sent to the committee for review. You will be notified when it is published.`
+    });
+  };
+
+  const rsvp = useMutation({
+    mutationFn: async ({ id, status }: { id: string; status: RsvpStatus }): Promise<FamilyEvent> =>
+      unwrap(await api.POST('/api/events/{id}/rsvp', { params: { path: { id } }, body: { status } })),
+    onMutate: () => setRsvpError(null),
+    onSuccess: (updated) => {
+      queryClient.setQueryData<FamilyEvent[]>(EVENTS_KEY, (old) => old?.map((e) => (e.id === updated.id ? updated : e)));
+    },
+    onError: (error) => {
+      setRsvpError(apiErrorMessage(error, 'Your RSVP could not be saved. Try again in a moment.'));
+    }
+  });
+
+  const review = useMutation({
+    mutationFn: async ({ id, action }: { id: string; action: 'publish' | 'cancel' }): Promise<FamilyEvent> =>
+      action === 'publish'
+        ? unwrap(await api.POST('/api/events/{id}/publish', { params: { path: { id } } }))
+        : unwrap(await api.POST('/api/events/{id}/cancel', { params: { path: { id } } })),
+    onMutate: () => setActionError(null),
+    onSuccess: (updated, vars) => {
+      queryClient.setQueryData<FamilyEvent[]>(EVENTS_KEY, (old) => old?.map((e) => (e.id === updated.id ? updated : e)));
+      setNotice({
+        tone: 'success',
+        text:
+          vars.action === 'publish'
+            ? `“${updated.title}” is published. Members have been notified.`
+            : `“${updated.title}” was cancelled.`
+      });
+    },
+    onError: (error) => {
+      setActionError(apiErrorMessage(error, 'That action could not be completed. Try again in a moment.'));
+    }
+  });
+
+  const openEvent = (event: FamilyEvent) => {
+    setRsvpError(null);
+    setActionError(null);
+    jumpToDay(nairobiDayKey(event.startsAt));
+    setDetailId(event.id);
+  };
+
+  const askRsvp = (id: string, status: RsvpStatus) => {
+    if (rsvp.isPending) return;
+    rsvp.mutate({ id, status });
+  };
+
+  const askReview = (id: string, action: 'publish' | 'cancel') => {
+    if (review.isPending) return;
+    review.mutate({ id, action });
+  };
+
+  const firstPublishedOnDay = selectedEvents.find((e) => e.status === 'PUBLISHED') ?? null;
+  const statusLine = !selectedCell
+    ? 'Select a day to see what is on.'
+    : selectedEvents.length === 0
+      ? 'No family events on this date.'
+      : `${selectedEvents.length} event${selectedEvents.length === 1 ? '' : 's'} on this day · tap for details and RSVP`;
 
   return (
     <div>
@@ -123,12 +722,27 @@ export default function Events() {
         italic="calendar"
         sub="Islamic dates, family gatherings and committee meetings — in one place."
         actions={
-          <>
-            <Button variant="secondary" size="sm"><Download className="h-3 w-3" strokeWidth={1.7} /> Export</Button>
-            <Button variant="primary" size="sm"><Plus className="h-3 w-3" strokeWidth={1.8} /> Suggest event</Button>
-          </>
+          <Button variant="primary" size="sm" onClick={() => openSuggest(null)}>
+            <Plus className="h-3 w-3" strokeWidth={1.8} /> Suggest event
+          </Button>
         }
       />
+
+      {notice ? (
+        <div className="mb-3 flex items-start gap-2">
+          <FormAlert tone={notice.tone} className="flex-1">
+            {notice.text}
+          </FormAlert>
+          <button
+            type="button"
+            onClick={() => setNotice(null)}
+            aria-label="Dismiss message"
+            className="mt-0.5 grid h-8 w-8 shrink-0 cursor-pointer place-items-center rounded-full border border-jbj-charcoal/10 text-jbj-muted transition hover:bg-jbj-soft"
+          >
+            ×
+          </button>
+        </div>
+      ) : null}
 
       <div className="grid gap-3.5 min-[900px]:grid-cols-[1.3fr_0.7fr]">
         <Card className="flex flex-col p-4">
@@ -138,11 +752,13 @@ export default function Events() {
                 {GREG_MONTHS[view.month]} {view.year}
               </div>
               <div key={`${viewKey}-h`} className="animate-fade-in mt-1 font-display text-[26px] leading-none font-semibold">
-                {month.hijriName} {month.hijriYear} <span className="text-[15px] font-medium tracking-[0.08em] text-jbj-muted">AH</span>
+                {month.hijriName} {month.hijriYear}{' '}
+                <span className="text-[15px] font-medium tracking-[0.08em] text-jbj-muted">AH</span>
               </div>
             </div>
             <div className="flex gap-1.5">
               <button
+                type="button"
                 aria-label="Previous month"
                 onClick={() => shiftMonth(-1)}
                 className="grid h-8 w-8 cursor-pointer place-items-center rounded-full border border-jbj-charcoal/10 bg-jbj-surface text-jbj-emerald transition hover:bg-jbj-soft"
@@ -150,6 +766,7 @@ export default function Events() {
                 <ChevronLeft className="h-3.5 w-3.5" />
               </button>
               <button
+                type="button"
                 aria-label="Next month"
                 onClick={() => shiftMonth(1)}
                 className="grid h-8 w-8 cursor-pointer place-items-center rounded-full border border-jbj-charcoal/10 bg-jbj-surface text-jbj-emerald transition hover:bg-jbj-soft"
@@ -159,7 +776,7 @@ export default function Events() {
             </div>
           </div>
           <div className="grid grid-cols-7">
-            {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((d) => (
+            {WEEKDAY_SHORT.map((d) => (
               <div
                 key={d}
                 className={cn(
@@ -180,18 +797,21 @@ export default function Events() {
             style={{ gridTemplateRows: `repeat(${month.rows}, minmax(0, 1fr))` }}
           >
             {month.cells.map((d) => {
-              const isSelected = selected === d.key;
+              const isSelected = selectedKey === d.key;
               const isFriday = d.date.getDay() === 5;
+              const dayEvents = eventsByDay.get(d.key) ?? [];
+              const hasPublished = dayEvents.some((e) => e.status === 'PUBLISHED');
               return (
                 <button
                   key={d.key}
+                  type="button"
                   disabled={d.muted}
-                  onClick={() => setSelected(d.key)}
+                  onClick={() => setSelectedKey(d.key)}
                   aria-pressed={isSelected}
                   aria-current={d.isToday ? 'date' : undefined}
-                  aria-label={`${GREG_MONTHS[view.month]} ${d.greg}, ${d.hijriMonth} ${d.hijri}`}
+                  aria-label={`${GREG_MONTHS[view.month]} ${d.greg}, ${d.hijriMonth} ${d.hijri}${dayEvents.length ? `, ${dayEvents.length} event${dayEvents.length === 1 ? '' : 's'}` : ''}`}
                   className={cn(
-                    'relative mx-auto flex h-full max-h-[62px] min-h-[46px] w-full max-w-[54px] flex-col items-center justify-center self-center rounded-[11px] text-[10px] leading-none transition',
+                    'relative mx-auto flex h-full max-h-[62px] min-h-[46px] w-full max-w-[54px] cursor-pointer flex-col items-center justify-center self-center rounded-[11px] text-[10px] leading-none transition',
                     isSelected
                       ? 'bg-jbj-emerald text-jbj-ivory/60 shadow-[0_8px_18px_rgba(23,76,60,0.16)]'
                       : 'text-jbj-muted hover:bg-jbj-bronze/8',
@@ -207,15 +827,25 @@ export default function Events() {
                   >
                     {d.greg}
                   </b>
-                  <span className={cn('mt-1.5 tabular-nums', isSelected ? 'text-jbj-ivory/55' : 'text-jbj-muted/75')}>{d.hijri}</span>
-                  {d.isToday && !isSelected ? <span className="mt-1 h-[3px] w-[3px] rounded-full bg-jbj-gold" /> : null}
-                  {d.hasEvent && !isSelected && !d.isToday ? <span className="mt-1 h-[3px] w-[3px] rounded-full bg-jbj-gold/80" /> : null}
+                  <span className={cn('mt-1.5 tabular-nums', isSelected ? 'text-jbj-ivory/55' : 'text-jbj-muted/75')}>
+                    {d.hijri}
+                  </span>
+                  {dayEvents.length > 0 ? (
+                    <span
+                      aria-hidden
+                      className={cn(
+                        'mt-1 h-[4px] w-[4px] rounded-full',
+                        isSelected ? 'bg-jbj-gold' : hasPublished ? 'bg-jbj-gold' : 'bg-jbj-bronze/50'
+                      )}
+                    />
+                  ) : null}
                 </button>
               );
             })}
           </div>
+
           <div className="mt-3 flex flex-wrap items-end justify-between gap-3 border-t border-jbj-charcoal/10 pt-3.5">
-            <div key={selected ?? 'none'} className="animate-fade-in min-w-0">
+            <div key={selectedKey ?? 'none'} className="animate-fade-in min-w-0 flex-1">
               <div className="text-[10.5px] font-extrabold tracking-[0.16em] text-jbj-bronze uppercase">Selected day</div>
               {selectedCell ? (
                 <>
@@ -227,62 +857,229 @@ export default function Events() {
                       {selectedCell.hijri} {selectedCell.hijriMonth} {selectedCell.hijriYear} AH
                     </span>
                   </div>
-                  <p className="mt-1.5 text-[12px] text-jbj-muted">{detailCopy}</p>
+                  <p className="mt-1.5 text-[12px] text-jbj-muted">{statusLine}</p>
+                  {selectedEvents.length > 0 ? (
+                    <div className="mt-2 grid gap-1.5">
+                      {selectedEvents.map((e) => (
+                        <button
+                          key={e.id}
+                          type="button"
+                          onClick={() => openEvent(e)}
+                          className="flex w-full cursor-pointer items-center gap-2.5 rounded-xl border border-jbj-charcoal/10 bg-jbj-soft px-3 py-2 text-left transition hover:border-jbj-bronze/40 hover:bg-jbj-surface focus-visible:ring-2 focus-visible:ring-jbj-gold focus-visible:outline-none"
+                        >
+                          <span className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-jbj-emerald/10 text-jbj-emerald">
+                            <CalendarDays className="h-3.5 w-3.5" strokeWidth={1.7} />
+                          </span>
+                          <span className="min-w-0 flex-1">
+                            <b
+                              className={cn(
+                                'block truncate text-[12.5px]',
+                                e.status === 'CANCELLED' && 'text-jbj-muted line-through'
+                              )}
+                            >
+                              {e.title}
+                            </b>
+                            <span className="mt-0.5 block truncate text-[11px] text-jbj-muted">
+                              {formatEventTime(e.startsAt, e.allDay)} · {e.venue}
+                              {e.myRsvp ? ` · You replied ${RSVP_LABELS[e.myRsvp]}` : ''}
+                            </span>
+                          </span>
+                          {e.status === 'PROPOSED' ? <Pill tone="gold">Proposed</Pill> : null}
+                          {e.status === 'CANCELLED' ? <Pill tone="terracotta">Cancelled</Pill> : null}
+                          {e.status === 'PUBLISHED' && e.myRsvp === 'ATTENDING' ? (
+                            <Check className="h-3.5 w-3.5 shrink-0 text-jbj-emerald" strokeWidth={2.2} aria-label="You are going" />
+                          ) : null}
+                        </button>
+                      ))}
+                    </div>
+                  ) : null}
                 </>
               ) : (
-                <p className="mt-1.5 text-[12px] text-jbj-muted">{detailCopy}</p>
+                <p className="mt-1.5 text-[12px] text-jbj-muted">{statusLine}</p>
               )}
             </div>
-            <Button variant="ghost" size="sm" className="shrink-0">
-              <CalendarPlus className="h-3 w-3" strokeWidth={1.7} /> Add to my calendar
-            </Button>
+            {selectedCell ? (
+              firstPublishedOnDay ? (
+                <Button variant="ghost" size="sm" className="shrink-0" onClick={() => downloadIcs(firstPublishedOnDay)}>
+                  <CalendarPlus className="h-3 w-3" strokeWidth={1.7} /> Add to my calendar
+                </Button>
+              ) : (
+                <Button variant="ghost" size="sm" className="shrink-0" onClick={() => openSuggest(selectedCell.key)}>
+                  <Plus className="h-3 w-3" strokeWidth={1.7} /> Suggest on this day
+                </Button>
+              )
+            ) : null}
           </div>
         </Card>
 
         <aside className="grid content-start gap-3">
-          <Card className="overflow-hidden p-0">
-            <div className="relative h-[96px] bg-cover bg-center" style={{ backgroundImage: "linear-gradient(180deg, rgba(15,57,45,0.02), rgba(15,57,45,0.5)), url('/images/event-eid.jpg')" }}>
-              <Pill tone="gold" className="absolute top-3 left-3 z-10 bg-jbj-gold/90">Next gathering</Pill>
-            </div>
-            <div className="p-3.5">
-              <h3 className="font-display text-[22px] leading-none font-semibold">Year-end family gathering</h3>
-              <div className="mt-1 text-[11.5px] text-jbj-muted">Sunday 20 Dec · 18:30 EAT</div>
-              <div className="mt-2 flex items-center gap-1.5 text-[11.5px] text-jbj-muted">
-                <Pin className="h-3 w-3" strokeWidth={1.7} /> Mombasa Family Hall, Jamnagar House
+          {nextEvent ? (
+            <Card className="overflow-hidden p-0">
+              <div
+                className="relative h-[96px] bg-cover bg-center"
+                style={{
+                  backgroundImage:
+                    "linear-gradient(180deg, rgba(15,57,45,0.02), rgba(15,57,45,0.5)), url('/images/event-eid.jpg')"
+                }}
+              >
+                <Pill tone="gold" className="absolute top-3 left-3 z-10 bg-jbj-gold/90">
+                  Next gathering
+                </Pill>
               </div>
-              <div className="mt-2.5 flex items-center justify-between">
-                <span className="text-[11.5px] text-jbj-muted">3 confirmed · 220 places</span>
-                <Button
-                  variant={rsvps['evt-gathering'] ? 'secondary' : 'primary'}
-                  size="sm"
-                  onClick={() => setRsvps((r) => ({ ...r, 'evt-gathering': r['evt-gathering'] ? 'maybe' : 'attending' }))}
+              <div className="p-3.5">
+                <button
+                  type="button"
+                  onClick={() => openEvent(nextEvent)}
+                  className="block max-w-full cursor-pointer text-left focus-visible:ring-2 focus-visible:ring-jbj-gold focus-visible:outline-none"
                 >
-                  {rsvps['evt-gathering'] ? 'Going ✓' : 'RSVP'}
-                </Button>
+                  <h3 className="font-display text-[22px] leading-tight font-semibold hover:text-jbj-emerald">{nextEvent.title}</h3>
+                </button>
+                <div className="mt-1 text-[11.5px] text-jbj-muted">
+                  {formatEventWhen(nextEvent.startsAt, nextEvent.allDay)}
+                </div>
+                <div className="mt-2 flex items-start gap-1.5 text-[11.5px] text-jbj-muted">
+                  <Pin className="mt-px h-3 w-3 shrink-0" strokeWidth={1.7} />
+                  <span>{nextEvent.venue}</span>
+                </div>
+                <div className="mt-2.5 text-[11.5px] text-jbj-muted">
+                  {nextEvent.attending} going · {nextEvent.maybe} maybe
+                  {nextEvent.capacity != null ? ` · ${nextEvent.capacity} places` : ''}
+                </div>
+                <div className="mt-2 grid grid-cols-3 gap-1.5">
+                  {RSVP_STATUSES.map((status) => {
+                    const selected = nextEvent.myRsvp === status;
+                    const count = countFor(nextEvent, status);
+                    return (
+                      <button
+                        key={status}
+                        type="button"
+                        aria-pressed={selected}
+                        aria-label={`${RSVP_LABELS[status]} — ${count} so far`}
+                        disabled={rsvp.isPending}
+                        onClick={() => askRsvp(nextEvent.id, status)}
+                        className={cn(
+                          'flex cursor-pointer flex-col items-center gap-0.5 rounded-xl border px-1.5 py-2 text-[11.5px] font-bold transition disabled:cursor-not-allowed disabled:opacity-60',
+                          selected
+                            ? 'border-jbj-emerald bg-jbj-emerald text-jbj-ivory'
+                            : 'border-jbj-charcoal/12 bg-jbj-soft text-jbj-charcoal hover:border-jbj-bronze/45'
+                        )}
+                      >
+                        <span>{RSVP_SHORT[status]}</span>
+                        <span className={cn('text-[10.5px] font-extrabold tabular-nums', selected ? 'text-jbj-ivory/70' : 'text-jbj-muted')}>
+                          {count}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+                {rsvpError ? (
+                  <div className="mt-2">
+                    <FormAlert>{rsvpError}</FormAlert>
+                  </div>
+                ) : null}
               </div>
-            </div>
-          </Card>
+            </Card>
+          ) : null}
 
           <Card className="p-4">
-            <CardHead title="Upcoming" action={<span className="text-[12.5px] font-bold text-jbj-emerald">All events ›</span>} />
-            <div className="grid">
-              {shown.map((e) => (
-                <div key={e.id} className="flex items-start gap-2.5 border-b border-jbj-charcoal/8 py-2.5 last:border-0 last:pb-0">
-                  <div className="flex h-[42px] w-[38px] shrink-0 flex-col items-center justify-center rounded-[10px] bg-jbj-emerald text-jbj-ivory">
-                    <span className="text-[10px] tracking-[0.12em] text-jbj-sand">{e.month}</span>
-                    <b className="font-display text-[19px] leading-none">{e.day}</b>
+            <CardHead
+              title="Family events"
+              action={
+                <span className="text-[11.5px] text-jbj-muted">
+                  {events.length} on the calendar
+                </span>
+              }
+            />
+            {eventsQuery.isPending ? (
+              <div className="space-y-2.5" aria-label="Loading events">
+                {[0, 1, 2].map((i) => (
+                  <div key={i} className="flex animate-pulse items-start gap-2.5">
+                    <div className="h-[42px] w-[38px] shrink-0 rounded-[10px] bg-jbj-soft" />
+                    <div className="flex-1 space-y-1.5 pt-1">
+                      <div className="h-3 w-3/4 rounded-full bg-jbj-soft" />
+                      <div className="h-2.5 w-1/2 rounded-full bg-jbj-soft" />
+                    </div>
                   </div>
-                  <div className="min-w-0 flex-1">
-                    <h4 className="truncate text-[14px] font-bold">{e.title}</h4>
-                    <p className="mt-0.5 truncate text-[11.5px] text-jbj-muted">{e.venue} · {e.time}</p>
-                    <Pill tone={e.tagTone} className="mt-1">{e.tag}</Pill>
-                  </div>
-                </div>
-              ))}
-            </div>
+                ))}
+              </div>
+            ) : eventsQuery.isError && !eventsQuery.data ? (
+              <>
+                <FormAlert>{apiErrorMessage(eventsQuery.error, 'We could not load the family calendar. Try again in a moment.')}</FormAlert>
+                <Button variant="secondary" size="sm" className="mt-3" onClick={() => void eventsQuery.refetch()}>
+                  Try again
+                </Button>
+              </>
+            ) : events.length === 0 ? (
+              <p className="text-[12.5px] leading-relaxed text-jbj-muted">
+                Nothing is on the calendar yet. Suggest a gathering and the committee will review it.
+              </p>
+            ) : (
+              <div className="grid">
+                {events.map((e) => {
+                  const tile = eventTile(e.startsAt);
+                  const cancelled = e.status === 'CANCELLED';
+                  return (
+                    <button
+                      key={e.id}
+                      type="button"
+                      onClick={() => openEvent(e)}
+                      className="flex w-full cursor-pointer items-start gap-2.5 border-b border-jbj-charcoal/8 py-2.5 text-left transition first:pt-0.5 last:border-0 last:pb-0 hover:opacity-85 focus-visible:ring-2 focus-visible:ring-jbj-gold focus-visible:outline-none"
+                    >
+                      <span
+                        className={cn(
+                          'flex h-[42px] w-[38px] shrink-0 flex-col items-center justify-center rounded-[10px]',
+                          cancelled ? 'bg-jbj-soft text-jbj-muted' : 'bg-jbj-emerald text-jbj-ivory'
+                        )}
+                      >
+                        <span className={cn('text-[10px] tracking-[0.12em]', cancelled ? 'text-jbj-muted' : 'text-jbj-sand')}>
+                          {tile.month}
+                        </span>
+                        <b className="font-display text-[19px] leading-none">{tile.day}</b>
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <b className={cn('block truncate text-[14px]', cancelled && 'text-jbj-muted line-through')}>
+                          {e.title}
+                        </b>
+                        <span className="mt-0.5 block truncate text-[11.5px] text-jbj-muted">
+                          {e.venue} · {formatEventTime(e.startsAt, e.allDay)}
+                        </span>
+                        <span className="mt-1 flex flex-wrap items-center gap-1.5">
+                          <Pill tone={cancelled ? 'plain' : 'gold'}>{e.tag}</Pill>
+                          {e.status === 'PROPOSED' ? <Pill tone="gold">Proposed</Pill> : null}
+                          {cancelled ? <Pill tone="terracotta">Cancelled</Pill> : null}
+                        </span>
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </Card>
         </aside>
       </div>
+
+      <SuggestEventDialog
+        open={suggestOpen}
+        prefillDate={prefillDate}
+        directPublish={directPublish}
+        onClose={() => setSuggestOpen(false)}
+        onCreated={handleCreated}
+      />
+
+      <EventDetailDialog
+        event={detailEvent}
+        onClose={() => {
+          setDetailId(null);
+          setActionError(null);
+          setRsvpError(null);
+        }}
+        onRsvp={askRsvp}
+        rsvpPending={rsvp.isPending}
+        rsvpError={rsvpError}
+        onReview={askReview}
+        reviewPending={review.isPending}
+        reviewError={actionError}
+      />
     </div>
   );
 }

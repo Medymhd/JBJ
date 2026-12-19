@@ -1,7 +1,11 @@
 export * from './client';
 export * from './community';
+export * from './events';
+export * from './giving';
+export * from './messages';
 export * from './password';
 export * from './phone';
+export * from './projects';
 export * from './roles';
 export * from './schemas';
 export type { components, paths } from './generated/openapi';

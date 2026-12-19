@@ -36,7 +36,16 @@ const envSchema = z
     SERVE_WEB: booleanFlag('false'),
     WEB_DIST_DIR: z.string().optional(),
     // Concept demos only: echoes one-time codes even with NODE_ENV=production.
-    CONCEPT_AUTH_CODES: booleanFlag('false')
+    CONCEPT_AUTH_CODES: booleanFlag('false'),
+    // Manual giving channels shown in the app. Left empty until the committee
+    // publishes real collection details; the "I have paid" flow still works.
+    GIVING_PAYBILL: z.string().trim().optional(),
+    GIVING_TILL: z.string().trim().optional(),
+    GIVING_BANK_NAME: z.string().trim().optional(),
+    GIVING_BANK_ACCOUNT_NAME: z.string().trim().optional(),
+    GIVING_BANK_ACCOUNT_NUMBER: z.string().trim().optional(),
+    GIVING_BANK_BRANCH: z.string().trim().optional(),
+    GIVING_BANK_SWIFT: z.string().trim().optional()
   })
   .superRefine((env, ctx) => {
     if (env.JOBS_DRIVER === 'bullmq' && !env.REDIS_URL) {

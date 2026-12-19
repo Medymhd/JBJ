@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { Suspense, useEffect, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
 import {
   Bell,
   CalendarDays,
@@ -16,8 +17,11 @@ import {
   Users
 } from 'lucide-react';
 import { ROLE_LABELS, canManageMembers } from '@jbj/shared';
+import { api, unwrap } from '../lib/api';
 import { useAuth } from '../lib/auth';
+import type { NotificationList } from '../lib/types';
 import { Avatar, Button, Emblem, IconButton, cn } from './ui';
+import PageLoading from './PageLoading';
 
 const mainNav = [
   { to: '/', label: 'Home', icon: Home, end: true },
@@ -29,16 +33,39 @@ const mainNav = [
 ];
 
 const connectNav = [
-  { to: '/messages', label: 'Messages', icon: MessageCircle, badge: '3' },
+  { to: '/messages', label: 'Messages', icon: MessageCircle },
   { to: '/notifications', label: 'Notifications', icon: Bell }
 ];
 
-function NavItems({ items }: { items: typeof mainNav }) {
+interface ConnectBadges {
+  messages: number;
+  notifications: number;
+}
+
+/** Live unread counts for the sidebar, dock and topbar. Polled gently; refreshed by screens after actions. */
+function useConnectBadges(): ConnectBadges {
+  const messages = useQuery({
+    queryKey: ['messages', 'unread'] as const,
+    queryFn: async (): Promise<{ unread: number }> => unwrap(await api.GET('/api/messages/unread')),
+    refetchInterval: 15_000
+  });
+  const notifications = useQuery({
+    queryKey: ['notifications'] as const,
+    queryFn: async (): Promise<NotificationList> => unwrap(await api.GET('/api/notifications')),
+    refetchInterval: 20_000
+  });
+  return {
+    messages: messages.data?.unread ?? 0,
+    notifications: notifications.data?.unreadCount ?? 0
+  };
+}
+
+function NavItems({ items, badges = {} }: { items: typeof mainNav; badges?: Record<string, number> }) {
   return (
     <>
       {items.map((item) => {
         const Icon = item.icon;
-        const badge = 'badge' in item ? (item as { badge?: string }).badge : undefined;
+        const badge = badges[item.to] ?? 0;
         return (
           <NavLink
             key={item.to}
@@ -58,8 +85,10 @@ function NavItems({ items }: { items: typeof mainNav }) {
                 {isActive ? <span aria-hidden className="absolute top-1/2 left-0 h-4 w-[2px] -translate-y-1/2 rounded-full bg-jbj-gold" /> : null}
                 <Icon className={cn('h-[15px] w-[15px]', isActive && 'text-jbj-gold')} strokeWidth={1.7} />
                 {item.label}
-                {badge ? (
-                  <span className="ml-auto rounded-full bg-jbj-gold px-1.5 py-px text-[11.5px] font-extrabold text-[#3a2613]">{badge}</span>
+                {badge > 0 ? (
+                  <span className="ml-auto rounded-full bg-jbj-gold px-1.5 py-px text-[11.5px] font-extrabold text-[#3a2613] tabular-nums">
+                    {badge > 99 ? '99+' : badge}
+                  </span>
                 ) : null}
               </>
             )}
@@ -70,7 +99,7 @@ function NavItems({ items }: { items: typeof mainNav }) {
   );
 }
 
-function Sidebar() {
+function Sidebar({ badges }: { badges: ConnectBadges }) {
   const { user } = useAuth();
   if (!user) return null;
 
@@ -90,7 +119,7 @@ function Sidebar() {
           <div className="px-2.5 pt-1 pb-1.5 text-[10.5px] font-bold tracking-[0.17em] text-jbj-ivory/45 uppercase">Your Jammat</div>
           <NavItems items={mainNav} />
           <div className="px-2.5 pt-4 pb-1.5 text-[10.5px] font-bold tracking-[0.17em] text-jbj-ivory/45 uppercase">Connect</div>
-          <NavItems items={connectNav} />
+          <NavItems items={connectNav} badges={{ '/messages': badges.messages, '/notifications': badges.notifications }} />
           {canManageMembers(user.role) ? (
             <>
               <div className="px-2.5 pt-4 pb-1.5 text-[10.5px] font-bold tracking-[0.17em] text-jbj-ivory/45 uppercase">Committee</div>
@@ -135,7 +164,7 @@ function Sidebar() {
   );
 }
 
-function Topbar() {
+function Topbar({ badges }: { badges: ConnectBadges }) {
   const navigate = useNavigate();
   const { user, signOut } = useAuth();
   const [leaving, setLeaving] = useState(false);
@@ -177,9 +206,16 @@ function Topbar() {
           <Button variant="ghost" size="sm" className="hidden sm:inline-flex" onClick={() => navigate('/give')}>
             <Gift className="h-3 w-3" strokeWidth={1.7} /> Give
           </Button>
-          <IconButton label="Notifications, 3 unread" onClick={() => navigate('/notifications')}>
+          <IconButton
+            label={badges.notifications > 0 ? `Notifications, ${badges.notifications} unread` : 'Notifications'}
+            onClick={() => navigate('/notifications')}
+          >
             <Bell className="h-[15px] w-[15px]" strokeWidth={1.7} />
-            <span className="absolute top-[5px] right-[5px] h-1.5 w-1.5 rounded-full border border-jbj-surface bg-jbj-terracotta" />
+            {badges.notifications > 0 ? (
+              <span className="absolute -top-1 -right-1 grid h-[17px] min-w-[17px] place-items-center rounded-full border-2 border-jbj-ivory bg-jbj-terracotta px-0.5 text-[9px] leading-none font-extrabold text-white tabular-nums">
+                {badges.notifications > 9 ? '9+' : badges.notifications}
+              </span>
+            ) : null}
           </IconButton>
           <button onClick={() => navigate('/profile')} aria-label={`Your profile, ${user.fullName}`} className="cursor-pointer rounded-full transition hover:scale-105">
             <Avatar initials={user.initials} src={user.avatarUrl} className="h-8 w-8 text-[13px]" />
@@ -245,6 +281,7 @@ function BottomNav() {
 export default function Layout() {
   const { pathname } = useLocation();
   const mainRef = useRef<HTMLElement>(null);
+  const badges = useConnectBadges();
 
   // Only <main> scrolls; start each new screen at the top of it.
   useEffect(() => {
@@ -253,13 +290,15 @@ export default function Layout() {
 
   return (
     <div className="relative z-10 flex h-dvh overflow-hidden">
-      <Sidebar />
+      <Sidebar badges={badges} />
       {/* The space the fixed top bar occupies below 900px, so the header never overlaps <main>. */}
       <div className="app-content-offset flex min-w-0 flex-1 flex-col">
-        <Topbar />
+        <Topbar badges={badges} />
         <main ref={mainRef} className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain">
           <div key={pathname} className="animate-page-in mx-auto w-full max-w-[1180px] p-4 pt-3 pb-6 sm:p-5 lg:px-6 lg:py-[22px]">
-            <Outlet />
+            <Suspense fallback={<PageLoading />}>
+              <Outlet />
+            </Suspense>
           </div>
         </main>
         <BottomNav />

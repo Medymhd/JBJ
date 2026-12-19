@@ -16,7 +16,12 @@ import { validateEnv } from './config/env';
 import { HealthModule } from './health/health.module';
 import { JobsModule } from './jobs/jobs.module';
 import { MembersModule } from './members/members.module';
+import { MessagesModule } from './messages/messages.module';
+import { NotificationsModule } from './notifications/notifications.module';
 import { PrismaModule } from './prisma/prisma.module';
+import { ProjectsModule } from './projects/projects.module';
+import { EventsModule } from './events/events.module';
+import { GivingModule } from './giving/giving.module';
 import { SmsModule } from './sms/sms.module';
 
 @Module({
@@ -33,6 +38,8 @@ import { SmsModule } from './sms/sms.module';
       inject: [ConfigService, RedisThrottlerStorage],
       useFactory: (config: ConfigService, redisStorage: RedisThrottlerStorage) => ({
         throttlers: [{ name: 'default', ttl: 60_000, limit: 120 }],
+        // The e2e suite drives every flow from one loopback address in seconds.
+        skipIf: () => config.get<string>('NODE_ENV') === 'test',
         // Single node: in-process counters. Multi-node: set THROTTLE_STORAGE=redis.
         ...(config.get<string>('THROTTLE_STORAGE') === 'redis' ? { storage: redisStorage } : {})
       })
@@ -45,7 +52,12 @@ import { SmsModule } from './sms/sms.module';
     AuthModule,
     AdminModule,
     MembersModule,
-    CommunityModule
+    CommunityModule,
+    NotificationsModule,
+    ProjectsModule,
+    EventsModule,
+    GivingModule,
+    MessagesModule
   ],
   providers: [
     { provide: APP_GUARD, useClass: ThrottlerGuard },
