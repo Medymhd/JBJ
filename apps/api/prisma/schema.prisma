@@ -278,10 +278,9 @@ enum ProjectStatus {
   COMPLETED
 }
 
-// Money is stored in minor units (pence) so arithmetic is integer arithmetic.
-// The concept keeps the family's presentation currency as GBP; the ledger
-// carries a currency on every entry so multi-currency channels can be added
-// without touching the table.
+// Money is stored in minor units (cents) so arithmetic is integer arithmetic.
+// The family accounts in Kenyan shillings, the currency M-Pesa moves and the
+// budgets are written in; the ledger still carries a currency on every entry.
 model Project {
   id           String           @id @default(cuid())
   title        String
@@ -292,7 +291,7 @@ model Project {
   objectives   String[]
   targetMinor  Int
   budgetMinor  Int
-  currency     String           @default("GBP")
+  currency     String           @default("KES")
   imageUrl     String?
   startAt      DateTime?
   endAt        DateTime?
@@ -396,9 +395,30 @@ enum ContributionFrequency {
   MONTHLY
 }
 
+// What the member paid with: M-Pesa (prompt or manual Paybill/Till), a bank
+// transfer, or a card through Stripe.
 enum PaymentMethod {
   MPESA
   BANK
+  CARD
+}
+
+// How a gift was actually settled. Manual is the treasurer-confirmed
+// "I have paid" path and stays available for every member; DARAJA (M-Pesa STK)
+// and STRIPE (hosted Checkout) confirm themselves from a verified provider
+// result through the same ledger path.
+enum PaymentChannel {
+  MANUAL
+  DARAJA
+  STRIPE
+}
+
+enum PaymentStatus {
+  PENDING
+  SUCCEEDED
+  FAILED
+  EXPIRED
+  NEEDS_REVIEW
 }
 
 enum ContributionStatus {
@@ -428,12 +448,16 @@ model Cause {
   @@index([active, sortOrder])
 }
 
-// The member-facing record of a gift from the moment they choose an amount,
-// through "I have paid", up to the treasurer's confirmation or decline. It is
-// not the ledger: a LedgerEntry is written only when the treasurer confirms.
+// The member's gift from the moment they choose an amount, through payment,
+// up to confirmation or decline. It is not the ledger: a LedgerEntry is
+// written once, when the gift is confirmed - by the treasurer (manual) or by
+// the server after a verified Daraja / Stripe result. `channel` records how it
+// was actually settled. `paymentCode` is the short, M-Pesa-safe account
+// reference (AccountReference is capped at 12 characters by Safaricom).
 model Contribution {
   id              String                @id @default(cuid())
   reference       String                @unique
+  paymentCode     String?               @unique
   userId          String
   user            User                  @relation("ContributionsMade", fields: [userId], references: [id], onDelete: Restrict)
   fundKind        FundKind
@@ -442,9 +466,10 @@ model Contribution {
   projectId       String?
   project         Project?              @relation(fields: [projectId], references: [id], onDelete: Restrict)
   amountMinor     Int
-  currency        String                @default("GBP")
+  currency        String                @default("KES")
   frequency       ContributionFrequency @default(ONE_OFF)
   method          PaymentMethod
+  channel         PaymentChannel        @default(MANUAL)
   status          ContributionStatus    @default(AWAITING_PAYMENT)
   paymentReference String?
   note            String?
@@ -456,6 +481,7 @@ model Contribution {
   declineReason   String?
   receiptNumber   String?               @unique
   ledgerEntry     LedgerEntry?
+  payments        Payment[]
   createdAt       DateTime              @default(now())
   updatedAt       DateTime              @updatedAt
 
@@ -481,7 +507,11 @@ model LedgerEntry {
   type           LedgerEntryType @default(CONTRIBUTION)
   // Signed minor units: positive for a gift, negative for a refund.
   amountMinor    Int
-  currency       String          @default("GBP")
+  currency       String          @default("KES")
+  // Which channel settled the gift, and the provider's own reference when one
+  // exists (M-Pesa receipt number, Stripe PaymentIntent id).
+  channel        PaymentChannel  @default(MANUAL)
+  providerRef    String?
   createdById    String?
   createdBy      User?           @relation("LedgerEntriesRecorded", fields: [createdById], references: [id], onDelete: SetNull)
   createdAt      DateTime        @default(now())
@@ -490,6 +520,62 @@ model LedgerEntry {
   @@index([projectId])
   @@index([causeId])
   @@index([userId])
+}
+
+// One settlement attempt against a contribution: an M-Pesa STK prompt or a
+// Stripe Checkout Session. A gift can have several attempts (a prompt that
+// timed out, then a retry). Only a SUCCEEDED payment settles the gift, and a
+// second successful payment for an already-confirmed gift is parked as
+// NEEDS_REVIEW instead of ever double-crediting the ledger.
+model Payment {
+  id             String         @id @default(cuid())
+  contributionId String
+  contribution   Contribution   @relation(fields: [contributionId], references: [id], onDelete: Restrict)
+  channel        PaymentChannel
+  status         PaymentStatus  @default(PENDING)
+  amountMinor    Int
+  currency       String         @default("KES")
+  // Stripe PaymentIntent id (pi_...) or the M-Pesa receipt number once known.
+  providerRef    String?
+  // Stripe Checkout Session id (cs_...) or the M-Pesa CheckoutRequestID.
+  providerTxnId  String?
+  // Hosted Checkout URL while the session is open.
+  redirectUrl    String?
+  // Opaque token embedded in the Daraja callback URL for this attempt.
+  callbackToken  String?        @unique
+  payerPhone     String?
+  failureCode    String?
+  failureReason  String?
+  expiresAt      DateTime?
+  succeededAt    DateTime?
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+  events         WebhookEvent[]
+
+  @@unique([channel, providerRef])
+  @@unique([channel, providerTxnId])
+  @@index([contributionId, createdAt])
+  @@index([status, createdAt])
+}
+
+// Inbound provider callbacks, stored before they are acted on so a replayed
+// or retried delivery is processed at most once. `status` is one of
+// PROCESSED, IGNORED, NEEDS_REVIEW or FAILED (left for the provider to retry).
+model WebhookEvent {
+  id          String   @id @default(cuid())
+  provider    String
+  eventId     String
+  type        String
+  paymentId   String?
+  payment     Payment? @relation(fields: [paymentId], references: [id], onDelete: SetNull)
+  status      String   @default("RECEIVED")
+  summary     Json?
+  error       String?
+  receivedAt  DateTime @default(now())
+  processedAt DateTime?
+
+  @@unique([provider, eventId])
+  @@index([status, receivedAt])
 }
 
 /* --------------------------------- Messages --------------------------------- */

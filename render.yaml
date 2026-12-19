@@ -80,3 +80,42 @@ services:
         value: console
       - key: SWAGGER_ENABLED
         value: "false"
+      # Manual giving details (Paybill / Till / bank). Left unset, the giving
+      # sheet says they are not published yet and the "I have paid" flow still
+      # works. Add them in Render -> Environment (or sync the blueprint).
+      # - key: GIVING_PAYBILL
+      #   sync: false
+      # - key: GIVING_TILL
+      #   sync: false
+      # - key: GIVING_BANK_NAME
+      #   sync: false
+      # - key: GIVING_BANK_ACCOUNT_NAME
+      #   sync: false
+      # - key: GIVING_BANK_ACCOUNT_NUMBER
+      #   sync: false
+      # - key: GIVING_BANK_BRANCH
+      #   sync: false
+      # - key: GIVING_BANK_SWIFT
+      #   sync: false
+      # Card giving (Stripe hosted Checkout). The Card option appears only when
+      # both values are set; an sk_test_ key runs in test mode and the sheet
+      # says so. Webhook URL: https://<service>.onrender.com/api/webhooks/stripe
+      # - key: STRIPE_SECRET_KEY
+      #   sync: false
+      # - key: STRIPE_WEBHOOK_SECRET
+      #   sync: false
+      # M-Pesa prompts (Daraja STK push). The prompt option appears only when
+      # the four Safaricom values are set. Use DARAJA_ENV=production with the
+      # live shortcode and passkey; sandbox is the default.
+      # - key: DARAJA_ENV
+      #   value: sandbox
+      # - key: DARAJA_CONSUMER_KEY
+      #   sync: false
+      # - key: DARAJA_CONSUMER_SECRET
+      #   sync: false
+      # - key: DARAJA_SHORTCODE
+      #   sync: false
+      # - key: DARAJA_PASSKEY
+      #   sync: false
+      # - key: DARAJA_STK_TYPE
+      #   value: paybill

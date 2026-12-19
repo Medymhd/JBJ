@@ -5,7 +5,7 @@ import { ConfigService } from '@nestjs/config';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { DocumentBuilder, OpenAPIObject, SwaggerModule } from '@nestjs/swagger';
 import cookieParser from 'cookie-parser';
-import type { NextFunction, Request, Response } from 'express';
+import express, { type NextFunction, type Request, type Response } from 'express';
 import helmet from 'helmet';
 import { SESSION_COOKIE } from './auth/session.util';
 
@@ -90,8 +90,17 @@ export function configureApp(app: NestExpressApplication) {
   app.set('trust proxy', config.getOrThrow<number>('TRUST_PROXY'));
   // Created with bodyParser: false so these are the only parsers: a JSON body
   // may carry a profile photo data URL (the API caps it at 1.2 MB decoded).
-  app.useBodyParser('json', { limit: '2mb' });
-  app.useBodyParser('urlencoded', { extended: true, limit: '2mb' });
+  // The raw bytes are kept as well: Stripe signs the exact payload, so its
+  // webhook can only be verified against what arrived on the wire.
+  app.use(
+    express.json({
+      limit: '2mb',
+      verify: (req, _res, buf) => {
+        (req as Request & { rawBody?: Buffer }).rawBody = Buffer.from(buf);
+      }
+    })
+  );
+  app.use(express.urlencoded({ extended: true, limit: '2mb' }));
   // Swagger UI uses inline scripts, so the API does not set a page CSP here.
   app.use(helmet({ contentSecurityPolicy: false }));
   app.use(cookieParser());

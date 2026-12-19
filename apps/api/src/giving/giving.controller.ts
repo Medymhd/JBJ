@@ -18,13 +18,17 @@ import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { Roles } from '../common/decorators/roles.decorator';
 import {
   CauseListDto,
+  ContributionDetailDto,
   ContributionDto,
   ContributionListDto,
   CreateContributionDto,
   DeclineContributionDto,
+  GivingChannelsDto,
   GivingQueueDto,
   MarkPaidDto,
-  PaymentInstructionsDto
+  PaymentInstructionsDto,
+  StartedPaymentDto,
+  StartPaymentDto
 } from './dto/giving.dto';
 import { GivingService } from './giving.service';
 
@@ -50,6 +54,13 @@ export class GivingController {
     return this.giving.instructions();
   }
 
+  @Get('channels')
+  @ApiOperation({ summary: 'Which automatic payment channels are available (manual giving is always available)' })
+  @ApiOkResponse({ type: GivingChannelsDto })
+  channels() {
+    return this.giving.channels();
+  }
+
   @Get('contributions/mine')
   @ApiOperation({ summary: 'Your own giving history, newest first, with receipts' })
   @ApiOkResponse({ type: ContributionListDto })
@@ -63,6 +74,28 @@ export class GivingController {
   @ApiBadRequestResponse({ description: 'Validation error or fund combination is not allowed' })
   create(@CurrentUser() viewer: AuthUser, @Body() dto: CreateContributionDto) {
     return this.giving.create(viewer, dto);
+  }
+
+  @Get('contributions/:id')
+  @ApiOperation({
+    summary: 'One of your gifts with its latest payment attempt; reconciles a pending payment with the provider first'
+  })
+  @ApiOkResponse({ type: ContributionDetailDto })
+  @ApiNotFoundResponse({ description: 'Contribution not found for this member' })
+  detail(@CurrentUser() viewer: AuthUser, @Param('id') id: string) {
+    return this.giving.detail(viewer, id);
+  }
+
+  @Post('contributions/:id/payments')
+  @ApiOperation({
+    summary: 'Start an automatic payment attempt: Stripe hosted Checkout (redirectUrl) or an M-Pesa prompt to your phone'
+  })
+  @ApiCreatedResponse({ type: StartedPaymentDto })
+  @ApiBadRequestResponse({ description: 'This gift is not set up for that channel, or the amount is not valid for M-Pesa' })
+  @ApiNotFoundResponse({ description: 'Contribution not found for this member' })
+  @ApiConflictResponse({ description: 'The gift is already confirmed or under review' })
+  startPayment(@CurrentUser() viewer: AuthUser, @Param('id') id: string, @Body() dto: StartPaymentDto) {
+    return this.giving.startPayment(viewer, id, dto);
   }
 
   @Post('contributions/:id/paid')

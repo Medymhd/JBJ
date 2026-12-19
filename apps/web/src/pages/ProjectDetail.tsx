@@ -10,7 +10,8 @@ import { useAuth } from '../lib/auth';
 import { formatDate, formatMoney, initialsOf } from '../lib/format';
 import type { ProjectDetail as ProjectDetailType, ProjectUpdate } from '../lib/types';
 
-const amounts = [25, 50, 100, 250];
+/* Quick-pick gifts in whole shillings: KES 1,000 · 2,500 · 5,000 · 10,000. */
+const amounts = [1_000, 2_500, 5_000, 10_000];
 const FALLBACK_IMAGE = '/images/heritage.jpg';
 const UPDATE_KINDS = ['Progress', 'Financial update', 'Consultation', 'Completion'];
 
@@ -164,7 +165,7 @@ export default function ProjectDetail() {
   const { user } = useAuth();
   const queryClient = useQueryClient();
   const projectId = id ?? '';
-  const [amount, setAmount] = useState(100);
+  const [amount, setAmount] = useState(1_000);
   const [updateOpen, setUpdateOpen] = useState(false);
 
   const query = useQuery({
@@ -337,27 +338,29 @@ export default function ProjectDetail() {
                         : 'cursor-pointer rounded-lg border border-jbj-charcoal/12 bg-jbj-soft px-1 py-2 text-[12.5px] font-bold text-jbj-emerald transition hover:border-jbj-bronze/40'
                     }
                   >
-                    £{a}
+                    {a.toLocaleString('en-KE')}
                   </button>
                 ))}
               </div>
               <div className="mt-2 flex items-center justify-between rounded-[10px] border border-jbj-charcoal/10 bg-jbj-soft px-3 py-2.5">
-                <span className="text-jbj-muted">£</span>
-                <b className="text-[14px] tabular-nums">{amount.toFixed(2)}</b>
+                <span className="text-[12px] font-bold text-jbj-muted">KSh</span>
+                <b className="text-[14px] tabular-nums">{amount.toLocaleString('en-KE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</b>
                 <span className="text-[11.5px] text-jbj-muted">{project.currency}</span>
               </div>
-              <div className="mt-2 grid grid-cols-2 gap-1.5">
-                <span className="rounded-lg border border-jbj-emerald bg-jbj-emerald/5 px-2 py-1.5 text-center text-[11px] font-bold text-jbj-emerald">M-Pesa</span>
-                <span className="rounded-lg border border-jbj-charcoal/12 bg-jbj-soft px-2 py-1.5 text-center text-[11px] font-bold">Bank transfer</span>
+              <div className="mt-2 grid grid-cols-3 gap-1.5">
+                <span className="rounded-lg border border-jbj-emerald bg-jbj-emerald/5 px-1 py-1.5 text-center text-[11px] font-bold text-jbj-emerald">M-Pesa</span>
+                <span className="rounded-lg border border-jbj-charcoal/12 bg-jbj-soft px-1 py-1.5 text-center text-[11px] font-bold">Card</span>
+                <span className="rounded-lg border border-jbj-charcoal/12 bg-jbj-soft px-1 py-1.5 text-center text-[11px] font-bold">Bank</span>
               </div>
               <Link to={`/give?project=${project.id}&amount=${amount}`} className="mt-2.5 block">
                 <Button variant="primary" className="w-full py-3">
-                  Contribute £{amount} <ArrowRight className="h-3 w-3" strokeWidth={1.8} />
+                  Contribute {formatMoney(amount * 100, project.currency)} <ArrowRight className="h-3 w-3" strokeWidth={1.8} />
                 </Button>
               </Link>
               <p className="mt-2 text-[11px] leading-relaxed text-jbj-muted">
-                Record your gift with its M-Pesa or bank reference; the treasurer checks it and confirms your receipt. Contributions are
-                recorded against this project, and Zakat stays in its own fund.
+                Give by M-Pesa prompt, card or bank transfer. Card and M-Pesa prompt gifts confirm themselves; you can also pay by Paybill,
+                Till or bank and share the reference for the treasurer. Every gift is recorded against this project, and Zakat stays in its
+                own fund.
               </p>
             </>
           ) : (

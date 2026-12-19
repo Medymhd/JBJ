@@ -20,13 +20,31 @@ export const CONTRIBUTION_FREQUENCY_LABELS: Record<ContributionFrequency, string
   MONTHLY: 'Monthly'
 };
 
-export const PAYMENT_METHODS = ['MPESA', 'BANK'] as const;
+/** What the member paid with. `CARD` is always settled by Stripe; M-Pesa can be a prompt or a manual Paybill/Till payment. */
+export const PAYMENT_METHODS = ['MPESA', 'BANK', 'CARD'] as const;
 export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
+
+/** The methods a member can use for the manual "I have paid" flow. */
+export const MANUAL_PAYMENT_METHODS = ['MPESA', 'BANK'] as const;
+export type ManualPaymentMethod = (typeof MANUAL_PAYMENT_METHODS)[number];
 
 export const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
   MPESA: 'M-Pesa',
-  BANK: 'Bank transfer'
+  BANK: 'Bank transfer',
+  CARD: 'Card'
 };
+
+/** How a gift was actually settled. A contribution starts manual and becomes DARAJA or STRIPE once a provider confirms it. */
+export const PAYMENT_CHANNELS = ['MANUAL', 'DARAJA', 'STRIPE'] as const;
+export type PaymentChannel = (typeof PAYMENT_CHANNELS)[number];
+
+/** A single settlement attempt against a contribution. */
+export const PAYMENT_STATUSES = ['PENDING', 'SUCCEEDED', 'FAILED', 'EXPIRED', 'NEEDS_REVIEW'] as const;
+export type PaymentStatus = (typeof PAYMENT_STATUSES)[number];
+
+/** What the server reports for each automatic channel: off when it is not configured. */
+export const CHANNEL_MODES = ['off', 'test', 'sandbox', 'live'] as const;
+export type ChannelMode = (typeof CHANNEL_MODES)[number];
 
 export const CONTRIBUTION_STATUSES = [
   'AWAITING_PAYMENT',
@@ -43,27 +61,40 @@ export const CONTRIBUTION_STATUS_LABELS: Record<ContributionStatus, string> = {
   DECLINED: 'Declined'
 };
 
-/** All concept gifts are accounted in GBP minor units (pence). */
-export const GIVING_CURRENCY = 'GBP';
-export const GIVING_CURRENCY_SYMBOL = '£';
+/** All gifts are accounted in Kenyan shillings, the currency M-Pesa moves and the family budgets in. */
+export const GIVING_CURRENCY = 'KES';
+export const GIVING_CURRENCY_SYMBOL = 'KSh';
 
-/** £1 minimum gift, in pence/minor units. */
-export const MIN_CONTRIBUTION_MINOR = 100;
-/** £100,000 ceiling per manual gift, in pence/minor units. */
-export const MAX_CONTRIBUTION_MINOR = 10_000_000;
+/** KES 100 minimum gift, in cents. */
+export const MIN_CONTRIBUTION_MINOR = 10_000;
+/** KES 1,000,000 ceiling per gift, in cents. */
+export const MAX_CONTRIBUTION_MINOR = 100_000_000;
 export const PAYMENT_REFERENCE_MAX = 80;
 export const CONTRIBUTION_NOTE_MAX = 280;
 export const DECLINE_REASON_MAX = 280;
+
+/** Quick-pick amounts on the Give page, in cents (KES 1,000 · 2,500 · 5,000 · 10,000). */
+export const GIFT_QUICK_AMOUNTS_MINOR = [100_000, 250_000, 500_000, 1_000_000] as const;
+
+export function formatKes(minor: number, options: { exact?: boolean } = {}) {
+  const hasCents = minor % 100 !== 0;
+  return new Intl.NumberFormat('en-KE', {
+    style: 'currency',
+    currency: GIVING_CURRENCY,
+    minimumFractionDigits: options.exact || hasCents ? 2 : 0,
+    maximumFractionDigits: 2
+  }).format(minor / 100);
+}
 
 export const giftAmountSchema = z
   .string()
   .trim()
   .min(1, 'Enter an amount.')
   .refine((value) => Number.isFinite(Number(value)), 'Enter a valid amount.')
-  .refine((value) => Number(value) >= MIN_CONTRIBUTION_MINOR / 100, 'Minimum gift is £1.')
+  .refine((value) => Number(value) >= MIN_CONTRIBUTION_MINOR / 100, 'Minimum gift is KES 100.')
   .refine(
     (value) => Number(value) <= MAX_CONTRIBUTION_MINOR / 100,
-    `For a gift over £${(MAX_CONTRIBUTION_MINOR / 100).toLocaleString('en-GB')}, speak to the treasurer.`
+    'For a gift over KES 1,000,000, speak to the treasurer.'
   );
 
 export const paidFormSchema = z.object({

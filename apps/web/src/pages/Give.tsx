@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -6,19 +6,22 @@ import {
   ArrowRight,
   Check,
   Copy,
+  CreditCard,
   Eye,
   Heart,
   Landmark,
   Lock,
   RefreshCw,
-  ShieldCheck
+  ShieldCheck,
+  Smartphone
 } from 'lucide-react';
 import {
   CONTRIBUTION_FREQUENCIES,
   CONTRIBUTION_FREQUENCY_LABELS,
   CONTRIBUTION_STATUS_LABELS,
   FUND_KIND_LABELS,
-  PAYMENT_METHODS,
+  GIFT_QUICK_AMOUNTS_MINOR,
+  GIVING_CURRENCY_SYMBOL,
   PAYMENT_METHOD_LABELS,
   apiErrorMessage,
   declineFormSchema,
@@ -34,11 +37,23 @@ import { Avatar, Button, Card, CardHead, Chip, Eyebrow, Pill, cn } from '../comp
 import { api, unwrap } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { formatDate, formatDateTime, formatMoney, formatMoneyExact, initialsOf } from '../lib/format';
-import type { Cause, Contribution, PaymentInstructions, ProjectSummary, TreasurerContribution } from '../lib/types';
+import type {
+  Cause,
+  Contribution,
+  ContributionDetail,
+  GivingChannels,
+  PaymentInstructions,
+  PaymentSummary,
+  ProjectSummary,
+  StartedPayment,
+  TreasurerContribution
+} from '../lib/types';
 
 type FundTab = 'zakat' | 'sadaqah' | 'project';
+type PayWith = 'mpesa' | 'card' | 'bank';
 type FieldKey = 'cash' | 'bank' | 'gold' | 'silver' | 'investments' | 'business' | 'owed' | 'liabilities';
 type Notice = { tone: 'success' | 'error'; text: string };
+type AutoChannel = 'STRIPE' | 'DARAJA';
 
 const FUND_BY_TAB: Record<FundTab, FundKind> = {
   zakat: 'ZAKAT',
@@ -46,13 +61,16 @@ const FUND_BY_TAB: Record<FundTab, FundKind> = {
   project: 'PROJECT'
 };
 
-/* Nisab reference prices in GBP, kept as a transparent estimate for the concept. */
-const SILVER_PER_GRAM = 1.09;
+/* Nisab reference prices in KES, kept as a transparent estimate for the concept. */
+const SILVER_PER_GRAM = 200;
 const SILVER_NISAB_GRAMS = 612.36;
-const GOLD_PER_GRAM = 115.41;
+const GOLD_PER_GRAM = 16_500;
 const GOLD_NISAB_GRAMS = 85;
 const SILVER_NISAB = SILVER_PER_GRAM * SILVER_NISAB_GRAMS;
 const GOLD_NISAB = GOLD_PER_GRAM * GOLD_NISAB_GRAMS;
+
+/* Quick-pick gifts, in whole shillings (KES 1,000 · 2,500 · 5,000 · 10,000). */
+const QUICK_AMOUNTS = GIFT_QUICK_AMOUNTS_MINOR.map((minor) => minor / 100);
 
 const fields: { key: FieldKey; label: string; hint: string }[] = [
   { key: 'cash', label: 'Cash in hand', hint: 'Notes and coins you hold' },
@@ -78,8 +96,17 @@ function sanitizeAmountInput(raw: string) {
   return `${whole ?? ''}.${decimals}`;
 }
 
-function toMinor(pounds: number) {
-  return Math.round(pounds * 100);
+function toMinor(shillings: number) {
+  return Math.round(shillings * 100);
+}
+
+/** 0712 ••• ••• 678 — enough for the member to recognise their own number. */
+function maskPhone(phone: string | null | undefined) {
+  if (!phone) return null;
+  const local = phone.startsWith('+254') ? `0${phone.slice(4)}` : phone;
+  const digits = local.replace(/\D/g, '');
+  if (digits.length < 7) return local;
+  return `${digits.slice(0, 4)} ••• ••• ${digits.slice(-3)}`;
 }
 
 function contributionDestination(c: Pick<Contribution, 'fundKind' | 'cause' | 'project'>) {
@@ -181,6 +208,7 @@ function SheetSummary({ contribution }: { contribution: Contribution }) {
 function InstructionsBlock({
   method,
   reference,
+  accountNumber,
   instructions,
   isLoading,
   isError,
@@ -188,12 +216,14 @@ function InstructionsBlock({
 }: {
   method: PaymentMethod;
   reference: string;
+  accountNumber: string | null | undefined;
   instructions: PaymentInstructions | undefined;
   isLoading: boolean;
   isError: boolean;
   onRetry: () => void;
 }) {
   const rows: { label: string; value: string; copy?: boolean }[] = [];
+  const mpesaAccount = method === 'MPESA' ? (accountNumber ?? reference) : null;
   if (instructions) {
     if (method === 'MPESA') {
       if (instructions.paybill) rows.push({ label: 'M-Pesa Paybill', value: instructions.paybill, copy: true });
@@ -206,14 +236,16 @@ function InstructionsBlock({
       if (instructions.bankSwift) rows.push({ label: 'SWIFT', value: instructions.bankSwift, copy: true });
     }
   }
+  if (mpesaAccount) rows.push({ label: 'M-Pesa account number', value: mpesaAccount, copy: true });
+  rows.push({ label: 'JBJ reference', value: reference, copy: true });
 
   const note =
     method === 'MPESA'
       ? instructions?.paybill && instructions?.till
-        ? 'Use your JBJ reference as the account number for Paybill. For Till there is no account number — keep the reference for the form below.'
+        ? 'Use your M-Pesa account number as the Paybill account number. For Till there is no account number — keep your JBJ reference for the form below.'
         : instructions?.paybill
-          ? 'Use your JBJ reference as the account number.'
-          : 'Keep your JBJ reference for the form below.'
+          ? 'Use your M-Pesa account number as the Paybill account number.'
+          : 'Keep your M-Pesa account number and JBJ reference for the form below.'
       : 'Quote your JBJ reference on the transfer.';
 
   return (
@@ -225,7 +257,7 @@ function InstructionsBlock({
 
       <div className="mt-2 grid">
         {rows.map((row) => (
-          <div key={row.label} className="flex items-center justify-between gap-3 border-b border-jbj-charcoal/8 py-2">
+          <div key={row.label} className="flex items-center justify-between gap-3 border-b border-jbj-charcoal/8 py-2 last:border-0">
             <div className="min-w-0">
               <div className="text-[10.5px] font-bold tracking-[0.08em] text-jbj-muted uppercase">{row.label}</div>
               <div className="text-[14px] font-bold break-words text-jbj-charcoal tabular-nums">{row.value}</div>
@@ -233,13 +265,6 @@ function InstructionsBlock({
             {row.copy ? <CopyButton value={row.value} label={row.label} /> : null}
           </div>
         ))}
-        <div className="flex items-center justify-between gap-3 py-2">
-          <div className="min-w-0">
-            <div className="text-[10.5px] font-bold tracking-[0.08em] text-jbj-muted uppercase">JBJ reference</div>
-            <div className="text-[14px] font-bold text-jbj-charcoal tabular-nums">{reference}</div>
-          </div>
-          <CopyButton value={reference} label="JBJ reference" />
-        </div>
       </div>
 
       {isLoading ? (
@@ -248,42 +273,35 @@ function InstructionsBlock({
         </div>
       ) : isError ? (
         <div className="mt-1">
-          <FormAlert>
-            We could not load the payment details right now. Try again before sending money.
-          </FormAlert>
+          <FormAlert>We could not load the payment details right now. Try again before sending money.</FormAlert>
           <Button variant="secondary" size="sm" className="mt-2" onClick={onRetry}>
             <RefreshCw className="h-3 w-3" strokeWidth={1.8} /> Try again
           </Button>
         </div>
-      ) : !instructions ? null : rows.length === 0 ? (
-        <p className="mt-1 rounded-xl border border-jbj-gold/30 bg-jbj-gold/10 px-3 py-2 text-[11.5px] leading-relaxed text-[#6b5a3f]">
+      ) : !instructions ? null : rows.length <= 2 ? (
+        // Only our own reference rows exist: the committee has not published details yet.
+        <p className="mt-2 rounded-xl border border-jbj-gold/30 bg-jbj-gold/10 px-3 py-2 text-[11.5px] leading-relaxed text-[#6b5a3f]">
           {method === 'MPESA'
-            ? 'M-Pesa details have not been published yet. The treasurer will publish the Paybill or Till number — please check back shortly or contact the committee.'
-            : 'Bank details have not been published yet. The treasurer will publish the account to pay — please check back shortly or contact the committee.'}
+            ? 'Paybill and Till details have not been published yet. You can still pay to the Jammat’s M-Pesa number and enter the code below — or wait for the details to appear here.'
+            : 'Bank details have not been published yet. You can still transfer to the Jammat’s account and enter the reference below — or wait for the details to appear here.'}
         </p>
       ) : (
-        <p className="mt-1 text-[11px] leading-relaxed text-jbj-muted">{note}</p>
+        <p className="mt-2 text-[11px] leading-relaxed text-jbj-muted">{note}</p>
       )}
     </div>
   );
 }
 
-function SheetBody({
-  contribution,
-  instructions,
-  instructionsLoading,
-  instructionsError,
-  onRetryInstructions,
+/* ----------------------------- manual ("I have paid") ----------------------------- */
+
+function ManualPayForm({
+  contributionId,
   onSubmitPaid,
   paidPending,
   paidError,
   onClose
 }: {
-  contribution: Contribution;
-  instructions: PaymentInstructions | undefined;
-  instructionsLoading: boolean;
-  instructionsError: boolean;
-  onRetryInstructions: () => void;
+  contributionId: string;
   onSubmitPaid: (values: { paymentReference: string; note?: string }) => void;
   paidPending: boolean;
   paidError: string | null;
@@ -292,11 +310,10 @@ function SheetBody({
   const [paymentReference, setPaymentReference] = useState('');
   const [note, setNote] = useState('');
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
-  const [formError, setFormError] = useState<string | null>(null);
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    setFormError(null);
+    if (paidPending) return;
     const parsed = paidFormSchema.safeParse({ paymentReference, note });
     if (!parsed.success) {
       const errors: Record<string, string> = {};
@@ -314,61 +331,74 @@ function SheetBody({
     });
   };
 
-  if (contribution.status === 'CONFIRMED') {
-    const receipt = contribution.receiptNumber ?? `RCPT-${contribution.reference}`;
-    return (
-      <>
-        <div className="mt-4 grid place-items-center">
-          <GiftSeal />
-        </div>
-        <p className="mt-3 text-center text-[12.5px] leading-relaxed text-jbj-muted">
-          Your {formatMoneyExact(contribution.amountMinor, contribution.currency)} gift to{' '}
-          <b className="text-jbj-charcoal">{contributionDestination(contribution)}</b> is confirmed and recorded in the ledger.
-        </p>
-        <div className="mt-3 rounded-2xl border border-jbj-emerald/25 bg-jbj-emerald/6 px-3.5 py-3 text-center">
-          <div className="text-[10px] font-extrabold tracking-[0.14em] text-jbj-bronze uppercase">Receipt number</div>
-          <b className="mt-1 block text-[16px] tracking-wide text-jbj-charcoal tabular-nums">{receipt}</b>
-          <span className="mt-1 block text-[11px] text-jbj-muted">
-            Confirmed {formatDate(contribution.confirmedAt)} · reference {contribution.reference}
-          </span>
-        </div>
-        <p className="mt-2.5 text-center text-[11px] leading-relaxed text-jbj-muted">
-          This receipt number is your in-app receipt. Email delivery is not connected in the concept yet.
-        </p>
-        <Button variant="primary" className="mt-3 w-full" onClick={onClose}>
-          Done
+  return (
+    <form className="mt-3 grid gap-3" onSubmit={submit} noValidate key={contributionId}>
+      <Field
+        label="Payment reference"
+        htmlFor="give-paid-reference"
+        hint="The M-Pesa confirmation code or the reference from your bank transfer."
+        error={fieldErrors.paymentReference}
+      >
+        <Input
+          id="give-paid-reference"
+          value={paymentReference}
+          onChange={(e) => setPaymentReference(e.target.value)}
+          placeholder="e.g. SJ12AB34CD"
+          maxLength={80}
+          autoComplete="off"
+          invalid={Boolean(fieldErrors.paymentReference)}
+        />
+      </Field>
+      <Field label="Note for the treasurer" htmlFor="give-paid-note" error={fieldErrors.note} optional>
+        <Textarea
+          id="give-paid-note"
+          value={note}
+          onChange={(e) => setNote(e.target.value)}
+          placeholder="Anything that helps match your payment."
+          maxLength={280}
+          invalid={Boolean(fieldErrors.note)}
+        />
+      </Field>
+      {paidError ? <FormAlert>{paidError}</FormAlert> : null}
+      <div className="flex gap-2">
+        <Button type="button" variant="secondary" className="flex-1" onClick={onClose} disabled={paidPending}>
+          Cancel
         </Button>
-      </>
-    );
-  }
-
-  if (contribution.status === 'AWAITING_CONFIRMATION') {
-    return (
-      <>
-        <div className="mt-4 grid place-items-center">
-          <GiftSeal />
-        </div>
-        <div className="mt-3 text-center">
-          <h3 className="font-display text-[24px] leading-none font-semibold">JazakumAllahu Khairan</h3>
-          <p className="mx-auto mt-1.5 max-w-[360px] text-[12.5px] leading-relaxed text-jbj-muted">
-            We have told the treasurer you paid{' '}
-            <b className="text-jbj-charcoal">{formatMoneyExact(contribution.amountMinor, contribution.currency)}</b>. They will match
-            reference <b className="text-jbj-charcoal">{contribution.paymentReference}</b> and confirm your receipt — you will be
-            notified here.
-          </p>
-        </div>
-        <SheetSummary contribution={contribution} />
-        <div className="mt-3 rounded-2xl bg-jbj-soft px-3.5 py-2.5 text-[11.5px] leading-relaxed text-jbj-muted">
-          JBJ reference <b className="text-jbj-charcoal">{contribution.reference}</b>
-          {contribution.paidAt ? ` · marked paid ${formatDateTime(contribution.paidAt)}` : ''}
-        </div>
-        <Button variant="primary" className="mt-3 w-full" onClick={onClose}>
-          Done
+        <Button type="submit" variant="primary" className="flex-1" disabled={paidPending}>
+          {paidPending ? <Spinner /> : <Check className="h-3 w-3" strokeWidth={2.2} />} I have paid
         </Button>
-      </>
-    );
-  }
+      </div>
+      <p className="text-[11px] leading-relaxed text-jbj-muted">
+        This tells the treasurer you have sent the payment. Your gift shows as confirmed — with a receipt number — only after they match
+        it.
+      </p>
+    </form>
+  );
+}
 
+function ManualPaymentView({
+  contribution,
+  instructions,
+  instructionsLoading,
+  instructionsError,
+  onRetryInstructions,
+  onSubmitPaid,
+  paidPending,
+  paidError,
+  onClose,
+  promptStillOpen
+}: {
+  contribution: Contribution;
+  instructions: PaymentInstructions | undefined;
+  instructionsLoading: boolean;
+  instructionsError: boolean;
+  onRetryInstructions: () => void;
+  onSubmitPaid: (values: { paymentReference: string; note?: string }) => void;
+  paidPending: boolean;
+  paidError: string | null;
+  onClose: () => void;
+  promptStillOpen: boolean;
+}) {
   return (
     <>
       {contribution.status === 'DECLINED' ? (
@@ -380,61 +410,429 @@ function SheetBody({
           </FormAlert>
         </div>
       ) : null}
+      {promptStillOpen ? (
+        <div className="mt-3">
+          <FormAlert tone="info">
+            An M-Pesa prompt is still open on your phone. If you pay through Paybill, Till or your bank instead, cancel that prompt.
+          </FormAlert>
+        </div>
+      ) : null}
 
       <SheetSummary contribution={contribution} />
 
       <InstructionsBlock
         method={contribution.method}
         reference={contribution.reference}
+        accountNumber={contribution.paymentCode}
         instructions={instructions}
         isLoading={instructionsLoading}
         isError={instructionsError}
         onRetry={onRetryInstructions}
       />
 
-      <form className="mt-3 grid gap-3" onSubmit={submit} noValidate>
-        <Field
-          label="Payment reference"
-          htmlFor="give-paid-reference"
-          hint="The M-Pesa confirmation code or the reference from your bank transfer."
-          error={fieldErrors.paymentReference}
-        >
-          <Input
-            id="give-paid-reference"
-            value={paymentReference}
-            onChange={(e) => setPaymentReference(e.target.value)}
-            placeholder="e.g. SJ12AB34CD"
-            maxLength={80}
-            autoComplete="off"
-            invalid={Boolean(fieldErrors.paymentReference)}
-          />
-        </Field>
-        <Field label="Note for the treasurer" htmlFor="give-paid-note" error={fieldErrors.note} optional>
-          <Textarea
-            id="give-paid-note"
-            value={note}
-            onChange={(e) => setNote(e.target.value)}
-            placeholder="Anything that helps match your payment."
-            maxLength={280}
-            invalid={Boolean(fieldErrors.note)}
-          />
-        </Field>
-        {formError ? <FormAlert>{formError}</FormAlert> : null}
-        {paidError ? <FormAlert>{paidError}</FormAlert> : null}
-        <div className="flex gap-2">
-          <Button type="button" variant="secondary" className="flex-1" onClick={onClose} disabled={paidPending}>
-            Cancel
+      <ManualPayForm
+        key={`${contribution.id}:${contribution.status}`}
+        contributionId={contribution.id}
+        onSubmitPaid={onSubmitPaid}
+        paidPending={paidPending}
+        paidError={paidError}
+        onClose={onClose}
+      />
+    </>
+  );
+}
+
+/* --------------------------------- confirmed -------------------------------- */
+
+function ConfirmedView({ contribution, onClose }: { contribution: Contribution; onClose: () => void }) {
+  const receipt = contribution.receiptNumber ?? `RCPT-${contribution.reference}`;
+  const how =
+    contribution.channel === 'DARAJA'
+      ? 'M-Pesa'
+      : contribution.channel === 'STRIPE'
+        ? 'Card'
+        : contribution.method === 'BANK'
+          ? 'Bank transfer'
+          : 'M-Pesa';
+  return (
+    <>
+      <div className="mt-4 grid place-items-center">
+        <GiftSeal />
+      </div>
+      <p className="mt-3 text-center text-[12.5px] leading-relaxed text-jbj-muted">
+        Your {formatMoneyExact(contribution.amountMinor, contribution.currency)} gift to{' '}
+        <b className="text-jbj-charcoal">{contributionDestination(contribution)}</b> is confirmed and recorded in the ledger.
+      </p>
+      <div className="mt-3 rounded-2xl border border-jbj-emerald/25 bg-jbj-emerald/6 px-3.5 py-3 text-center">
+        <div className="text-[10px] font-extrabold tracking-[0.14em] text-jbj-bronze uppercase">Receipt number</div>
+        <b className="mt-1 block text-[16px] tracking-wide text-jbj-charcoal tabular-nums">{receipt}</b>
+        <span className="mt-1 block text-[11px] text-jbj-muted">
+          Confirmed {formatDate(contribution.confirmedAt)} · {how}
+          {contribution.channel === 'MANUAL' ? ' · treasurer confirmed' : ' · confirmed automatically'} · ref {contribution.reference}
+        </span>
+      </div>
+      <p className="mt-2.5 text-center text-[11px] leading-relaxed text-jbj-muted">
+        This receipt number is your in-app receipt. Email delivery is not connected in the concept yet.
+      </p>
+      <Button variant="primary" className="mt-3 w-full" onClick={onClose}>
+        Done
+      </Button>
+    </>
+  );
+}
+
+function SubmittedView({ contribution, onClose }: { contribution: Contribution; onClose: () => void }) {
+  return (
+    <>
+      <div className="mt-4 grid place-items-center">
+        <GiftSeal />
+      </div>
+      <div className="mt-3 text-center">
+        <h3 className="font-display text-[24px] leading-none font-semibold">JazakumAllahu Khairan</h3>
+        <p className="mx-auto mt-1.5 max-w-[360px] text-[12.5px] leading-relaxed text-jbj-muted">
+          We have told the treasurer you paid{' '}
+          <b className="text-jbj-charcoal">{formatMoneyExact(contribution.amountMinor, contribution.currency)}</b>. They will match
+          reference <b className="text-jbj-charcoal">{contribution.paymentReference}</b> and confirm your receipt — you will be
+          notified here.
+        </p>
+      </div>
+      <SheetSummary contribution={contribution} />
+      <div className="mt-3 rounded-2xl bg-jbj-soft px-3.5 py-2.5 text-[11.5px] leading-relaxed text-jbj-muted">
+        JBJ reference <b className="text-jbj-charcoal">{contribution.reference}</b>
+        {contribution.paidAt ? ` · marked paid ${formatDateTime(contribution.paidAt)}` : ''}
+      </div>
+      <Button variant="primary" className="mt-3 w-full" onClick={onClose}>
+        Done
+      </Button>
+    </>
+  );
+}
+
+/* ------------------------------- card (Stripe) ------------------------------- */
+
+function CardPayView({
+  contribution,
+  payment,
+  cardMode,
+  confirming,
+  paymentPending,
+  paymentError,
+  onStart,
+  onClose
+}: {
+  contribution: Contribution;
+  payment: PaymentSummary | null;
+  cardMode: GivingChannels['card'];
+  confirming: boolean;
+  paymentPending: boolean;
+  paymentError: string | null;
+  onStart: (channel: AutoChannel) => void;
+  onClose: () => void;
+}) {
+  const failed =
+    payment?.channel === 'STRIPE' && (payment.status === 'FAILED' || payment.status === 'EXPIRED' || payment.status === 'NEEDS_REVIEW')
+      ? payment
+      : null;
+
+  if (confirming && !failed) {
+    return (
+      <>
+        <div className="mt-4 grid place-items-center">
+          <span className="grid h-14 w-14 place-items-center rounded-full bg-jbj-emerald/8 text-jbj-emerald">
+            <Spinner className="h-5 w-5" />
+          </span>
+        </div>
+        <div className="mt-3 text-center">
+          <h3 className="font-display text-[24px] leading-none font-semibold">Confirming your payment</h3>
+          <p className="mx-auto mt-1.5 max-w-[330px] text-[12.5px] leading-relaxed text-jbj-muted">
+            Stripe has your card payment and we are waiting for its confirmation. This usually takes a few seconds — you can close
+            this and we will notify you.
+          </p>
+        </div>
+        <SheetSummary contribution={contribution} />
+        <Button variant="secondary" className="mt-3 w-full" onClick={onClose}>
+          Close
+        </Button>
+      </>
+    );
+  }
+
+  return (
+    <>
+      <SheetSummary contribution={contribution} />
+      {failed ? (
+        <div className="mt-3">
+          <FormAlert>{failed.failureReason ?? 'That card payment did not complete.'}</FormAlert>
+        </div>
+      ) : null}
+      {paymentError ? (
+        <div className="mt-3">
+          <FormAlert>{paymentError}</FormAlert>
+        </div>
+      ) : null}
+      <div className="mt-3 rounded-2xl border border-jbj-charcoal/10 bg-jbj-soft px-3.5 py-3">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[10.5px] font-extrabold tracking-[0.14em] text-jbj-bronze uppercase">Pay by card</span>
+          {cardMode === 'test' ? <Pill tone="gold">Test mode</Pill> : <Pill tone="green">Stripe</Pill>}
+        </div>
+        <p className="mt-1.5 text-[12px] leading-relaxed text-[#3d3f37]">
+          Visa, Mastercard, Apple Pay and Google Pay on Stripe’s secure page. JBJ never sees your card details.
+          {cardMode === 'test' ? ' Test keys are in use, so no real card is charged.' : ''}
+        </p>
+      </div>
+      <div className="mt-3 grid gap-2">
+        <Button variant="primary" className="w-full py-3" disabled={paymentPending} onClick={() => onStart('STRIPE')}>
+          {paymentPending ? <Spinner /> : <CreditCard className="h-3.5 w-3.5" strokeWidth={1.8} />}
+          {failed ? 'Try the card payment again' : 'Continue to secure card payment'}
+        </Button>
+        <Button variant="ghost" className="w-full" onClick={onClose} disabled={paymentPending}>
+          Cancel
+        </Button>
+      </div>
+      <p className="mt-2 text-center text-[11px] leading-relaxed text-jbj-muted">
+        Your gift confirms automatically as soon as Stripe confirms the payment.
+      </p>
+    </>
+  );
+}
+
+/* ------------------------------ M-Pesa prompt (Daraja) ------------------------------ */
+
+function MpesaPromptView({
+  contribution,
+  payment,
+  phone,
+  paymentPending,
+  paymentError,
+  onStart,
+  onFallback,
+  onClose
+}: {
+  contribution: Contribution;
+  payment: PaymentSummary | null;
+  phone: string | null;
+  paymentPending: boolean;
+  paymentError: string | null;
+  onStart: (channel: AutoChannel) => void;
+  onFallback: () => void;
+  onClose: () => void;
+}) {
+  const pending = payment?.channel === 'DARAJA' && payment.status === 'PENDING' ? payment : null;
+  const failed = payment?.channel === 'DARAJA' && (payment.status === 'FAILED' || payment.status === 'EXPIRED') ? payment : null;
+  const masked = maskPhone(phone);
+
+  if (pending || paymentPending) {
+    return (
+      <>
+        <div className="mt-5 grid place-items-center">
+          <span className="grid h-16 w-16 place-items-center rounded-full border border-jbj-emerald/25 bg-jbj-emerald/6 text-jbj-emerald">
+            <Smartphone className="h-6 w-6" strokeWidth={1.6} />
+          </span>
+        </div>
+        <div className="mt-3 text-center">
+          <h3 className="font-display text-[25px] leading-none font-semibold">Check your phone</h3>
+          <p className="mx-auto mt-2 max-w-[330px] text-[12.5px] leading-relaxed text-jbj-muted">
+            Enter your M-Pesa PIN for{' '}
+            <b className="text-jbj-charcoal">{formatMoneyExact(contribution.amountMinor, contribution.currency)}</b> on{' '}
+            <b className="whitespace-nowrap text-jbj-charcoal">{masked ?? 'the M-Pesa number registered to your profile'}</b>.
+          </p>
+          <span className="mt-2.5 inline-flex items-center gap-1.5 text-[11.5px] font-semibold text-jbj-muted">
+            <Spinner className="h-3.5 w-3.5 text-jbj-emerald" />
+            {pending ? 'Waiting for M-Pesa…' : 'Sending the M-Pesa prompt…'}
+          </span>
+        </div>
+        <SheetSummary contribution={contribution} />
+        {paymentError ? (
+          <div className="mt-3">
+            <FormAlert>{paymentError}</FormAlert>
+          </div>
+        ) : null}
+        <div className="mt-3 grid gap-2">
+          <Button variant="secondary" className="w-full" onClick={onFallback}>
+            Pay via Paybill or Till instead
           </Button>
-          <Button type="submit" variant="primary" className="flex-1" disabled={paidPending}>
-            {paidPending ? <Spinner /> : <Check className="h-3 w-3" strokeWidth={2.2} />} I have paid
+          <Button variant="ghost" className="w-full" onClick={onClose}>
+            Close
           </Button>
         </div>
-        <p className="text-[11px] leading-relaxed text-jbj-muted">
-          This tells the treasurer you have sent the payment. Your gift shows as confirmed — with a receipt number — only after they
-          match it.
+        <p className="mt-2 text-center text-[11px] leading-relaxed text-jbj-muted">
+          As soon as you enter your PIN, this page confirms your gift and issues the receipt by itself. You can also close it — we
+          will notify you.
         </p>
-      </form>
+      </>
+    );
+  }
+
+  if (failed) {
+    return (
+      <>
+        <div className="mt-4 grid place-items-center">
+          <span className="grid h-14 w-14 place-items-center rounded-full bg-jbj-terracotta/10 text-jbj-terracotta">
+            <Smartphone className="h-5 w-5" strokeWidth={1.6} />
+          </span>
+        </div>
+        <div className="mt-3 text-center">
+          <h3 className="font-display text-[24px] leading-none font-semibold">The M-Pesa prompt was not completed</h3>
+          <p className="mx-auto mt-1.5 max-w-[330px] text-[12.5px] leading-relaxed text-jbj-muted">
+            {failed.failureReason ?? 'M-Pesa did not complete the payment. Try again.'}
+          </p>
+        </div>
+        <SheetSummary contribution={contribution} />
+        {paymentError ? (
+          <div className="mt-3">
+            <FormAlert>{paymentError}</FormAlert>
+          </div>
+        ) : null}
+        <div className="mt-3 grid gap-2">
+          <Button variant="primary" className="w-full py-3" disabled={paymentPending} onClick={() => onStart('DARAJA')}>
+            {paymentPending ? <Spinner /> : <Smartphone className="h-3.5 w-3.5" strokeWidth={1.8} />} Send the prompt again
+          </Button>
+          <Button variant="secondary" className="w-full" onClick={onFallback} disabled={paymentPending}>
+            Pay via Paybill or Till instead
+          </Button>
+          <Button variant="ghost" className="w-full" onClick={onClose} disabled={paymentPending}>
+            Close
+          </Button>
+        </div>
+      </>
+    );
+  }
+
+  return (
+    <>
+      <SheetSummary contribution={contribution} />
+      {paymentError ? (
+        <div className="mt-3">
+          <FormAlert>{paymentError}</FormAlert>
+        </div>
+      ) : null}
+      <div className="mt-3 rounded-2xl border border-jbj-charcoal/10 bg-jbj-soft px-3.5 py-3">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[10.5px] font-extrabold tracking-[0.14em] text-jbj-bronze uppercase">Pay with M-Pesa</span>
+          <Pill tone="green">M-Pesa</Pill>
+        </div>
+        <p className="mt-1.5 text-[12px] leading-relaxed text-[#3d3f37]">
+          We send a payment prompt to <b className="whitespace-nowrap text-jbj-charcoal">{masked ?? 'the M-Pesa number on your profile'}</b>.
+          Enter your M-Pesa PIN and your gift confirms itself — no code to copy.
+        </p>
+      </div>
+      <div className="mt-3 grid gap-2">
+        <Button variant="primary" className="w-full py-3" disabled={paymentPending} onClick={() => onStart('DARAJA')}>
+          {paymentPending ? <Spinner /> : <Smartphone className="h-3.5 w-3.5" strokeWidth={1.8} />} Send M-Pesa prompt
+        </Button>
+        <Button variant="secondary" className="w-full" onClick={onFallback} disabled={paymentPending}>
+          Pay via Paybill or Till instead
+        </Button>
+        <Button variant="ghost" className="w-full" onClick={onClose} disabled={paymentPending}>
+          Cancel
+        </Button>
+      </div>
     </>
+  );
+}
+
+/* --------------------------------- sheet body --------------------------------- */
+
+function SheetBody({
+  contribution,
+  payment,
+  channels,
+  returnedFromCheckout,
+  autoStart,
+  paymentPending,
+  paymentError,
+  instructions,
+  instructionsLoading,
+  instructionsError,
+  onRetryInstructions,
+  onStartPayment,
+  onSubmitPaid,
+  paidPending,
+  paidError,
+  onClose,
+  profilePhone
+}: {
+  contribution: Contribution;
+  payment: PaymentSummary | null;
+  channels: GivingChannels;
+  returnedFromCheckout: boolean;
+  autoStart: boolean;
+  paymentPending: boolean;
+  paymentError: string | null;
+  instructions: PaymentInstructions | undefined;
+  instructionsLoading: boolean;
+  instructionsError: boolean;
+  onRetryInstructions: () => void;
+  onStartPayment: (channel: AutoChannel) => void;
+  onSubmitPaid: (values: { paymentReference: string; note?: string }) => void;
+  paidPending: boolean;
+  paidError: string | null;
+  onClose: () => void;
+  profilePhone: string | null;
+}) {
+  const [manualFallback, setManualFallback] = useState(false);
+  const autoStarted = useRef(false);
+
+  // A freshly created M-Pesa gift sends one prompt straight away; retries are always a tap.
+  useEffect(() => {
+    if (!autoStart || autoStarted.current) return;
+    if (contribution.status !== 'AWAITING_PAYMENT') return;
+    autoStarted.current = true;
+    onStartPayment('DARAJA');
+    // Only the mount of a fresh sheet should fire the prompt.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoStart]);
+
+  if (contribution.status === 'CONFIRMED') return <ConfirmedView contribution={contribution} onClose={onClose} />;
+  if (contribution.status === 'AWAITING_CONFIRMATION') return <SubmittedView contribution={contribution} onClose={onClose} />;
+
+  const promptAvailable = channels.mpesa !== 'off';
+  const manualMethod =
+    contribution.method === 'BANK' || (contribution.method === 'MPESA' && (!promptAvailable || manualFallback));
+
+  if (manualMethod) {
+    return (
+      <ManualPaymentView
+        contribution={contribution}
+        instructions={instructions}
+        instructionsLoading={instructionsLoading}
+        instructionsError={instructionsError}
+        onRetryInstructions={onRetryInstructions}
+        onSubmitPaid={onSubmitPaid}
+        paidPending={paidPending}
+        paidError={paidError}
+        onClose={onClose}
+        promptStillOpen={contribution.method === 'MPESA' && promptAvailable && payment?.channel === 'DARAJA' && payment.status === 'PENDING'}
+      />
+    );
+  }
+
+  if (contribution.method === 'CARD') {
+    return (
+      <CardPayView
+        contribution={contribution}
+        payment={payment}
+        cardMode={channels.card}
+        confirming={returnedFromCheckout}
+        paymentPending={paymentPending}
+        paymentError={paymentError}
+        onStart={onStartPayment}
+        onClose={onClose}
+      />
+    );
+  }
+
+  return (
+    <MpesaPromptView
+      contribution={contribution}
+      payment={payment}
+      phone={profilePhone}
+      paymentPending={paymentPending}
+      paymentError={paymentError}
+      onStart={onStartPayment}
+      onFallback={() => setManualFallback(true)}
+      onClose={onClose}
+    />
   );
 }
 
@@ -443,7 +841,7 @@ function SheetBody({
 export default function Give() {
   const { user } = useAuth();
   const queryClient = useQueryClient();
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
   const isTreasurer = user?.role === 'TREASURER';
 
   const paramProject = params.get('project');
@@ -451,29 +849,32 @@ export default function Give() {
   const initialFund: FundTab = paramProject ? 'project' : 'zakat';
   function initialAmount(): string {
     const n = Number(paramAmount);
-    if (paramAmount && Number.isFinite(n) && n >= 1) return sanitizeAmountInput(paramAmount);
-    return '175';
+    if (paramAmount && Number.isFinite(n) && n >= 100) return sanitizeAmountInput(paramAmount);
+    return '17500';
   }
 
   const [fund, setFund] = useState<FundTab>(initialFund);
   const [values, setValues] = useState<Record<FieldKey, string>>({
-    cash: '1000',
-    bank: '5000',
+    cash: '100000',
+    bank: '500000',
     gold: '',
     silver: '',
     investments: '',
-    business: '2000',
+    business: '200000',
     owed: '',
-    liabilities: '1000'
+    liabilities: '100000'
   });
   const [basis, setBasis] = useState<'silver' | 'gold'>('silver');
   const [amount, setAmount] = useState(initialAmount);
   const [causeId, setCauseId] = useState('');
   const [projectId, setProjectId] = useState(paramProject ?? '');
   const [frequency, setFrequency] = useState<ContributionFrequency>('ONE_OFF');
-  const [method, setMethod] = useState<PaymentMethod>('MPESA');
+  const [payWith, setPayWith] = useState<PayWith>('mpesa');
   const [formError, setFormError] = useState<string | null>(null);
   const [sheetId, setSheetId] = useState<string | null>(null);
+  const [sheetAutoStart, setSheetAutoStart] = useState(false);
+  const [returnedFromCheckout, setReturnedFromCheckout] = useState(false);
+  const [paymentError, setPaymentError] = useState<string | null>(null);
 
   const [reviewNotice, setReviewNotice] = useState<Notice | null>(null);
   const [reviewError, setReviewError] = useState<string | null>(null);
@@ -488,6 +889,11 @@ export default function Give() {
   const projectsQuery = useQuery({
     queryKey: ['projects'] as const,
     queryFn: async (): Promise<ProjectSummary[]> => (await unwrap(await api.GET('/api/projects'))).projects
+  });
+  const channelsQuery = useQuery({
+    queryKey: ['giving', 'channels'] as const,
+    queryFn: async (): Promise<GivingChannels> => unwrap(await api.GET('/api/giving/channels')),
+    staleTime: 60_000
   });
   const instructionsQuery = useQuery({
     queryKey: ['giving', 'instructions'] as const,
@@ -505,6 +911,9 @@ export default function Give() {
     refetchInterval: isTreasurer ? 20_000 : false
   });
 
+  const channels: GivingChannels = channelsQuery.data ?? { mpesa: 'off', card: 'off' };
+  const mpesaAuto = channels.mpesa !== 'off';
+  const cardOn = channels.card !== 'off';
   const causes = useMemo(() => causesQuery.data ?? [], [causesQuery.data]);
   const openProjects = useMemo(
     () => (projectsQuery.data ?? []).filter((p) => p.status !== 'COMPLETED'),
@@ -512,6 +921,32 @@ export default function Give() {
   );
   const myContributions = useMemo(() => mineQuery.data ?? [], [mineQuery.data]);
   const queue = useMemo(() => queueQuery.data ?? [], [queueQuery.data]);
+
+  // A card link opened from a webhook-less state or an old page: if cards were turned off, fall back to M-Pesa.
+  useEffect(() => {
+    if (channelsQuery.data && channelsQuery.data.card === 'off' && payWith === 'card') setPayWith('mpesa');
+  }, [channelsQuery.data, payWith]);
+
+  // Returning from Stripe: open the gift's sheet and confirm from the server. The URL is cleaned so a refresh does not re-trigger it.
+  const handledReturn = useRef(false);
+  useEffect(() => {
+    if (handledReturn.current) return;
+    const paid = params.get('paid');
+    const cancelled = params.get('cancelled');
+    const target = paid ?? cancelled;
+    if (!target) return;
+    handledReturn.current = true;
+    setSheetId(target);
+    setReturnedFromCheckout(Boolean(paid));
+    setSheetAutoStart(false);
+    setPaymentError(null);
+    const next = new URLSearchParams(params);
+    next.delete('paid');
+    next.delete('cancelled');
+    next.delete('session_id');
+    setParams(next, { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Keep a valid destination selected as the lists load or change.
   useEffect(() => {
@@ -529,6 +964,49 @@ export default function Give() {
     }
     if (!openProjects.some((p) => p.id === projectId)) setProjectId(openProjects[0]!.id);
   }, [openProjects, projectId]);
+
+  const detailQuery = useQuery({
+    queryKey: ['giving', 'contribution', sheetId] as const,
+    queryFn: async (): Promise<ContributionDetail> =>
+      unwrap(await api.GET('/api/giving/contributions/{id}', { params: { path: { id: sheetId ?? '' } } })),
+    enabled: Boolean(sheetId),
+    refetchInterval: (query) => {
+      const data = query.state.data as ContributionDetail | undefined;
+      const c = data?.contribution;
+      if (!c) return sheetId ? 2000 : false;
+      if (c.status !== 'AWAITING_PAYMENT') return false;
+      if (c.method === 'CARD') return 2500;
+      if (c.method === 'MPESA' && mpesaAuto) return 2000;
+      return false;
+    }
+  });
+
+  const upsertMine = (row: Contribution) => {
+    queryClient.setQueryData<Contribution[]>(['giving', 'mine'], (old) => {
+      const list = old ?? [];
+      return list.some((c) => c.id === row.id) ? list.map((c) => (c.id === row.id ? row : c)) : [row, ...list];
+    });
+  };
+
+  // When the sheet's own detail changes (confirmed, declined, payment succeeded), keep the history list and totals in step.
+  const syncedDetail = useRef('');
+  useEffect(() => {
+    const data = detailQuery.data;
+    if (!data) return;
+    const c = data.contribution;
+    const key = `${c.id}:${c.status}:${c.receiptNumber ?? ''}:${data.payment?.status ?? ''}`;
+    if (syncedDetail.current === key) return;
+    syncedDetail.current = key;
+    upsertMine(c);
+    if (c.status === 'CONFIRMED') {
+      void queryClient.invalidateQueries({ queryKey: ['giving', 'mine'] });
+      void queryClient.invalidateQueries({ queryKey: ['giving', 'queue'] });
+      void queryClient.invalidateQueries({ queryKey: ['projects'] });
+      void queryClient.invalidateQueries({ queryKey: ['notifications'] });
+      if (c.project) void queryClient.invalidateQueries({ queryKey: ['projects', c.project.id] });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [detailQuery.data]);
 
   const zakat = useMemo(() => {
     const assets =
@@ -559,34 +1037,76 @@ export default function Give() {
         ? (selectedCause?.name ?? 'Choose a cause')
         : (selectedProject?.title ?? 'Choose a project');
   const destinationMissing = (fund === 'sadaqah' && !causeId) || (fund === 'project' && !projectId);
-  const canSubmit = amountMinor !== null && !destinationMissing;
-
-  const upsertMine = (row: Contribution) => {
-    queryClient.setQueryData<Contribution[]>(['giving', 'mine'], (old) => {
-      const list = old ?? [];
-      return list.some((c) => c.id === row.id) ? list.map((c) => (c.id === row.id ? row : c)) : [row, ...list];
-    });
-  };
+  const needsWholeShillings = payWith === 'mpesa' && mpesaAuto && amountMinor !== null && amountMinor % 100 !== 0;
+  const canSubmit = amountMinor !== null && !destinationMissing && !needsWholeShillings && !channelsQuery.isPending;
 
   const create = useMutation({
-    mutationFn: async (body: {
-      fundKind: FundKind;
-      causeId?: string;
-      projectId?: string;
-      amountMinor: number;
-      frequency: ContributionFrequency;
-      method: PaymentMethod;
-    }): Promise<Contribution> => unwrap(await api.POST('/api/giving/contributions', { body })),
-    onSuccess: (created) => {
+    mutationFn: async (): Promise<{ created: Contribution; redirectUrl: string | null }> => {
+      if (amountMinor === null) throw new Error('Enter a valid amount.');
+      const method: PaymentMethod = payWith === 'mpesa' ? 'MPESA' : payWith === 'card' ? 'CARD' : 'BANK';
+      const created = await unwrap(
+        await api.POST('/api/giving/contributions', {
+          body: {
+            fundKind: FUND_BY_TAB[fund],
+            ...(fund === 'sadaqah' ? { causeId } : {}),
+            ...(fund === 'project' ? { projectId } : {}),
+            amountMinor,
+            frequency,
+            method
+          }
+        })
+      );
+      if (method === 'CARD') {
+        const started = await unwrap(
+          await api.POST('/api/giving/contributions/{id}/payments', {
+            params: { path: { id: created.id } },
+            body: { channel: 'STRIPE' }
+          })
+        );
+        return { created, redirectUrl: started.redirectUrl ?? null };
+      }
+      return { created, redirectUrl: null };
+    },
+    onSuccess: ({ created, redirectUrl }) => {
       setFormError(null);
       markPaid.reset();
       upsertMine(created);
       void queryClient.invalidateQueries({ queryKey: ['giving', 'mine'] });
       void queryClient.invalidateQueries({ queryKey: ['giving', 'queue'] });
+      if (redirectUrl) {
+        // Leave for Stripe's hosted Checkout page; the gift's sheet reopens on return.
+        window.location.assign(redirectUrl);
+        return;
+      }
+      setReturnedFromCheckout(false);
+      setPaymentError(null);
+      setSheetAutoStart(created.method === 'MPESA' && mpesaAuto);
       setSheetId(created.id);
     },
     onError: (error) => {
-      setFormError(apiErrorMessage(error, 'We could not start this gift. Try again in a moment.'));
+      setFormError(apiErrorMessage(error, 'We could not start this gift. Check your connection and try again.'));
+    }
+  });
+
+  const startPayment = useMutation({
+    mutationFn: async ({ id, channel }: { id: string; channel: AutoChannel }): Promise<StartedPayment> =>
+      unwrap(
+        await api.POST('/api/giving/contributions/{id}/payments', {
+          params: { path: { id } },
+          body: { channel }
+        })
+      ),
+    onMutate: () => setPaymentError(null),
+    onSuccess: (started, vars) => {
+      if (started.redirectUrl) {
+        window.location.assign(started.redirectUrl);
+        return;
+      }
+      void queryClient.invalidateQueries({ queryKey: ['giving', 'contribution', vars.id] });
+    },
+    onError: (error, vars) => {
+      setPaymentError(apiErrorMessage(error, 'That payment could not be started. Try again in a moment.'));
+      void queryClient.invalidateQueries({ queryKey: ['giving', 'contribution', vars.id] });
     }
   });
 
@@ -610,6 +1130,7 @@ export default function Give() {
       upsertMine(updated);
       void queryClient.invalidateQueries({ queryKey: ['giving', 'mine'] });
       void queryClient.invalidateQueries({ queryKey: ['giving', 'queue'] });
+      void queryClient.invalidateQueries({ queryKey: ['giving', 'contribution', updated.id] });
     }
   });
 
@@ -649,6 +1170,7 @@ export default function Give() {
       setDeclineReason('');
       void queryClient.invalidateQueries({ queryKey: ['giving', 'queue'] });
       void queryClient.invalidateQueries({ queryKey: ['giving', 'mine'] });
+      void queryClient.invalidateQueries({ queryKey: ['projects'] });
     },
     onError: (error) => {
       setReviewError(apiErrorMessage(error, 'That review action could not be saved. Try again in a moment.'));
@@ -656,26 +1178,31 @@ export default function Give() {
   });
 
   const sheet = sheetId ? (myContributions.find((c) => c.id === sheetId) ?? null) : null;
+  const sheetContribution = detailQuery.data && detailQuery.data.contribution.id === sheetId ? detailQuery.data.contribution : sheet;
+  const sheetPayment = detailQuery.data && detailQuery.data.contribution.id === sheetId ? (detailQuery.data.payment ?? null) : null;
   const paidError = markPaid.isError
-    ? apiErrorMessage(markPaid.error, 'We could not submit your payment. Try again in a moment.')
+    ? apiErrorMessage(markPaid.error, 'We could not submit your payment. Check your connection and try again.')
     : null;
 
   const openSheet = (id: string) => {
     markPaid.reset();
+    setPaymentError(null);
+    setReturnedFromCheckout(false);
+    setSheetAutoStart(false);
     setSheetId(id);
+  };
+
+  const closeSheet = () => {
+    if (create.isPending || markPaid.isPending || startPayment.isPending) return;
+    setSheetId(null);
+    setSheetAutoStart(false);
+    setReturnedFromCheckout(false);
   };
 
   const submitContribution = () => {
     if (!canSubmit || amountMinor === null || create.isPending) return;
     setFormError(null);
-    create.mutate({
-      fundKind: FUND_BY_TAB[fund],
-      ...(fund === 'sadaqah' ? { causeId } : {}),
-      ...(fund === 'project' ? { projectId } : {}),
-      amountMinor,
-      frequency,
-      method
-    });
+    create.mutate();
   };
 
   const beginDecline = (id: string) => {
@@ -696,16 +1223,32 @@ export default function Give() {
     review.mutate({ id, action: 'decline', reason: parsed.data.reason });
   };
 
-  const estimateLabel = fund === 'zakat' ? formatMoney(toMinor(zakat.payable), 'GBP') : formatMoney(toMinor(numericAmount), 'GBP');
+  const estimateLabel = fund === 'zakat' ? formatMoney(toMinor(zakat.payable)) : formatMoney(toMinor(numericAmount));
   const sheetTitle =
-    sheet?.status === 'CONFIRMED'
+    sheetContribution?.status === 'CONFIRMED'
       ? 'Gift confirmed'
-      : sheet?.status === 'AWAITING_CONFIRMATION'
+      : sheetContribution?.status === 'AWAITING_CONFIRMATION'
         ? 'Payment submitted'
         : 'Complete your gift';
-  const sheetDescription = sheet
-    ? `${formatMoneyExact(sheet.amountMinor, sheet.currency)} · ${FUND_KIND_LABELS[sheet.fundKind]} · ${contributionDestination(sheet)}`
+  const sheetDescription = sheetContribution
+    ? `${formatMoneyExact(sheetContribution.amountMinor, sheetContribution.currency)} · ${FUND_KIND_LABELS[sheetContribution.fundKind]} · ${contributionDestination(sheetContribution)}`
     : undefined;
+
+  const payOptions: { id: PayWith; label: string }[] = [
+    { id: 'mpesa', label: 'M-Pesa' },
+    ...(cardOn ? [{ id: 'card' as const, label: 'Card' }] : []),
+    { id: 'bank', label: 'Bank transfer' }
+  ];
+  const payHint =
+    payWith === 'mpesa'
+      ? mpesaAuto
+        ? 'We send a prompt to your registered M-Pesa number. Enter your PIN and your gift confirms itself — or pay via Paybill or Till instead.'
+        : 'Pay by M-Pesa Paybill or Till, then tell us the confirmation code. The treasurer matches it and confirms your gift.'
+      : payWith === 'card'
+        ? channels.card === 'test'
+          ? 'Test mode — no real card is charged. Visa, Mastercard, Apple Pay and Google Pay on Stripe’s secure page.'
+          : 'Visa, Mastercard, Apple Pay and Google Pay on Stripe’s secure page. Your gift confirms as soon as the card payment completes.'
+        : 'Transfer to the Jammat bank account, then share the transfer reference. The treasurer matches it and confirms your gift.';
 
   return (
     <div>
@@ -756,7 +1299,7 @@ export default function Give() {
             title="Treasurer’s queue"
             action={
               <span className="text-[11.5px] font-bold text-jbj-emerald">
-                {queue.length} waiting {queue.length === 1 ? 'for review' : 'for review'}
+                {queue.length} waiting for review
               </span>
             }
           />
@@ -785,7 +1328,8 @@ export default function Give() {
             </>
           ) : queue.length === 0 ? (
             <p className="text-[12.5px] leading-relaxed text-jbj-muted">
-              No payments are waiting for confirmation. When a member marks a gift as paid, it lands here for you to match.
+              No payments are waiting for confirmation. When a member marks a gift as paid, it lands here for you to match. M-Pesa
+              prompt and card gifts confirm themselves and never need matching.
             </p>
           ) : (
             <div className="grid gap-2.5">
@@ -924,7 +1468,7 @@ export default function Give() {
                 title="Your zakatable wealth"
                 action={
                   <Pill tone="green">
-                    {basis === 'silver' ? 'Silver' : 'Gold'} nisab · {formatMoneyExact(toMinor(zakat.nisab), 'GBP')}
+                    {basis === 'silver' ? 'Silver' : 'Gold'} nisab · {formatMoneyExact(toMinor(zakat.nisab))}
                   </Pill>
                 }
               />
@@ -933,7 +1477,7 @@ export default function Give() {
                   <label key={f.key} className="block">
                     <span className="mb-1 block text-[10px] font-extrabold tracking-[0.13em] text-jbj-bronze uppercase">{f.label}</span>
                     <span className="flex items-center gap-1.5 rounded-[10px] border border-jbj-charcoal/12 bg-jbj-soft px-2.5 py-2 focus-within:ring-2 focus-within:ring-jbj-gold/50">
-                      <span className="text-[12.5px] text-jbj-muted">£</span>
+                      <span className="text-[12px] font-bold text-jbj-muted">{GIVING_CURRENCY_SYMBOL}</span>
                       <input
                         value={values[f.key]}
                         onChange={(e) => setValues((v) => ({ ...v, [f.key]: sanitizeAmountInput(e.target.value) }))}
@@ -949,7 +1493,8 @@ export default function Give() {
               </div>
               <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
                 <span className="text-[11.5px] text-jbj-muted">
-                  Estimate: 2.5% of net wealth above nisab. Silver nisab uses 612.36 g at £{SILVER_PER_GRAM.toFixed(2)}/g.
+                  Estimate: 2.5% of net wealth above nisab. Silver nisab uses 612.36 g at KES{' '}
+                  {SILVER_PER_GRAM.toLocaleString('en-KE')}/g; gold uses 85 g at KES {GOLD_PER_GRAM.toLocaleString('en-KE')}/g.
                 </span>
                 <Button
                   variant="ghost"
@@ -1072,29 +1617,29 @@ export default function Give() {
                   <div className="text-[10.5px] font-extrabold tracking-[0.18em] text-jbj-sand uppercase">Your estimate</div>
                   <div className="mt-1 font-display text-[48px] leading-[0.9] font-semibold">{estimateLabel}</div>
                 </div>
-                {fund === 'zakat' && zakat.payable >= 1 ? (
+                {fund === 'zakat' && zakat.payable >= 100 ? (
                   <button
                     type="button"
                     onClick={() => setAmount(zakat.payable.toFixed(2))}
                     className="cursor-pointer rounded-full border border-jbj-sand/40 bg-jbj-ivory/10 px-3 py-1.5 text-[11.5px] font-bold text-jbj-sand transition hover:bg-jbj-ivory/20"
                   >
-                    Use {formatMoney(toMinor(zakat.payable), 'GBP')}
+                    Use {formatMoney(toMinor(zakat.payable))}
                   </button>
                 ) : null}
               </div>
               <p className="mt-1 text-[12.5px] text-jbj-ivory/70">
                 {fund === 'zakat'
                   ? zakat.reached
-                    ? `2.5% of ${formatMoney(toMinor(zakat.net), 'GBP')} net zakatable wealth · nisab reached`
-                    : `Below nisab — ${formatMoney(toMinor(Math.max(0, zakat.nisab - zakat.net)), 'GBP')} more to reach the threshold`
+                    ? `2.5% of ${formatMoney(toMinor(zakat.net))} net zakatable wealth · nisab reached`
+                    : `Below nisab — ${formatMoney(toMinor(Math.max(0, zakat.nisab - zakat.net)))} more to reach the threshold`
                   : `${destination} · ${CONTRIBUTION_FREQUENCY_LABELS[frequency]}`}
               </p>
               {fund === 'zakat' ? (
                 <div className="mt-3 flex flex-wrap gap-x-6 gap-y-1.5">
                   {[
-                    ['Assets', formatMoney(toMinor(zakat.assets), 'GBP')],
-                    ['Liabilities', `− ${formatMoney(toMinor(zakat.liabilities), 'GBP')}`],
-                    ['Net wealth', formatMoney(toMinor(zakat.net), 'GBP')]
+                    ['Assets', formatMoney(toMinor(zakat.assets))],
+                    ['Liabilities', `− ${formatMoney(toMinor(zakat.liabilities))}`],
+                    ['Net wealth', formatMoney(toMinor(zakat.net))]
                   ].map(([k, v]) => (
                     <div key={k}>
                       <div className="text-[10px] tracking-[0.12em] text-jbj-ivory/45 uppercase">{k}</div>
@@ -1159,6 +1704,8 @@ export default function Give() {
               <div className="grid gap-2.5">
                 {myContributions.map((c) => {
                   const actionable = c.status === 'AWAITING_PAYMENT' || c.status === 'DECLINED';
+                  const awaitingCard = c.status === 'AWAITING_PAYMENT' && c.method === 'CARD';
+                  const awaitingPrompt = c.status === 'AWAITING_PAYMENT' && c.method === 'MPESA' && mpesaAuto;
                   return (
                     <div key={c.id} className="flex flex-wrap items-start gap-3 rounded-2xl border border-jbj-charcoal/10 bg-jbj-soft p-3.5">
                       <span
@@ -1173,6 +1720,8 @@ export default function Give() {
                       >
                         {c.fundKind === 'ZAKAT' ? (
                           <Landmark className="h-4 w-4" strokeWidth={1.7} />
+                        ) : c.method === 'CARD' ? (
+                          <CreditCard className="h-4 w-4" strokeWidth={1.7} />
                         ) : (
                           <Heart className="h-4 w-4" strokeWidth={1.7} />
                         )}
@@ -1192,7 +1741,9 @@ export default function Give() {
                           </div>
                         ) : null}
                         {c.status === 'CONFIRMED' && c.receiptNumber ? (
-                          <div className="mt-0.5 text-[11.5px] font-semibold text-jbj-emerald">Receipt {c.receiptNumber}</div>
+                          <div className="mt-0.5 text-[11.5px] font-semibold text-jbj-emerald">
+                            Receipt {c.receiptNumber} · {c.channel === 'MANUAL' ? 'confirmed by the treasurer' : 'confirmed automatically'}
+                          </div>
                         ) : null}
                         {c.status === 'DECLINED' ? (
                           <div className="mt-0.5 text-[11.5px] leading-relaxed text-jbj-terracotta">
@@ -1204,13 +1755,13 @@ export default function Give() {
                         <b className="font-display text-[20px] leading-none tabular-nums">
                           {formatMoneyExact(c.amountMinor, c.currency)}
                         </b>
-                        <Button
-                          variant={actionable ? 'primary' : 'secondary'}
-                          size="sm"
-                          onClick={() => openSheet(c.id)}
-                        >
+                        <Button variant={actionable ? 'primary' : 'secondary'} size="sm" onClick={() => openSheet(c.id)}>
                           {c.status === 'AWAITING_PAYMENT'
-                            ? 'I have paid'
+                            ? awaitingCard
+                              ? 'Pay by card'
+                              : awaitingPrompt
+                                ? 'Pay with M-Pesa'
+                                : 'I have paid'
                             : c.status === 'DECLINED'
                               ? 'Submit reference'
                               : c.status === 'AWAITING_CONFIRMATION'
@@ -1234,17 +1785,17 @@ export default function Give() {
           <Card className="p-4">
             <CardHead
               title={fund === 'zakat' ? 'Pay Zakat now' : fund === 'sadaqah' ? 'Give Sadaqah' : 'Contribute'}
-              action={<Pill tone="green">GBP</Pill>}
+              action={<Pill tone="green">KES</Pill>}
             />
             <label className="block">
-              <span className="mb-1 block text-[10px] font-extrabold tracking-[0.13em] text-jbj-bronze uppercase">Amount (GBP)</span>
+              <span className="mb-1 block text-[10px] font-extrabold tracking-[0.13em] text-jbj-bronze uppercase">Amount (KES)</span>
               <span
                 className={cn(
                   'flex items-center gap-1.5 rounded-[10px] border bg-jbj-soft px-3 py-2.5 focus-within:ring-2 focus-within:ring-jbj-gold/50',
                   amountError ? 'border-jbj-terracotta/40' : 'border-jbj-charcoal/12'
                 )}
               >
-                <span className="text-jbj-muted">£</span>
+                <span className="text-[13px] font-bold text-jbj-muted">{GIVING_CURRENCY_SYMBOL}</span>
                 <input
                   value={amount}
                   onChange={(e) => {
@@ -1252,14 +1803,14 @@ export default function Give() {
                     if (formError) setFormError(null);
                   }}
                   inputMode="decimal"
-                  aria-label="Amount in pounds"
+                  aria-label="Amount in shillings"
                   aria-invalid={Boolean(amountError)}
                   className="w-full bg-transparent text-[15px] font-bold outline-none"
                 />
               </span>
             </label>
             <div className="mt-2 grid grid-cols-4 gap-1.5">
-              {[25, 50, 100, 250].map((a) => (
+              {QUICK_AMOUNTS.map((a) => (
                 <button
                   key={a}
                   type="button"
@@ -1268,13 +1819,13 @@ export default function Give() {
                     if (formError) setFormError(null);
                   }}
                   className={cn(
-                    'cursor-pointer rounded-lg border px-1 py-1.5 text-[12.5px] font-bold transition',
+                    'cursor-pointer rounded-lg border px-1 py-1.5 text-[12px] font-bold transition',
                     numericAmount === a
                       ? 'border-jbj-emerald bg-jbj-emerald text-jbj-ivory'
                       : 'border-jbj-charcoal/12 bg-jbj-soft text-jbj-emerald hover:border-jbj-bronze/40'
                   )}
                 >
-                  £{a}
+                  {a.toLocaleString('en-KE')}
                 </button>
               ))}
             </div>
@@ -1298,29 +1849,33 @@ export default function Give() {
 
             <div className="mt-3">
               <div className="mb-1 text-[10px] font-extrabold tracking-[0.13em] text-jbj-bronze uppercase">Pay with</div>
-              <div className="grid grid-cols-2 gap-1.5">
-                {PAYMENT_METHODS.map((m) => (
+              <div className={cn('grid gap-1.5', payOptions.length === 3 ? 'grid-cols-3' : 'grid-cols-2')}>
+                {payOptions.map((m) => (
                   <button
-                    key={m}
+                    key={m.id}
                     type="button"
-                    onClick={() => setMethod(m)}
-                    aria-pressed={method === m}
+                    onClick={() => {
+                      setPayWith(m.id);
+                      if (formError) setFormError(null);
+                    }}
+                    aria-pressed={payWith === m.id}
                     className={cn(
-                      'cursor-pointer rounded-[10px] border px-2 py-2 text-[11.5px] font-bold transition',
-                      method === m
+                      'cursor-pointer rounded-[10px] border px-1.5 py-2 text-[11.5px] font-bold transition',
+                      payWith === m.id
                         ? 'border-jbj-emerald bg-jbj-emerald/5 text-jbj-emerald ring-1 ring-jbj-emerald/30'
                         : 'border-jbj-charcoal/12 bg-jbj-soft hover:border-jbj-bronze/40'
                     )}
                   >
-                    {PAYMENT_METHOD_LABELS[m]}
+                    {m.label}
                   </button>
                 ))}
               </div>
-              <p className="mt-1.5 text-[11px] leading-relaxed text-jbj-muted">
-                {method === 'MPESA'
-                  ? 'Pay by M-Pesa Paybill or Till, then tell us the confirmation code. The treasurer matches it and confirms your gift.'
-                  : 'Transfer to the Jammat bank account, then share the transfer reference. The treasurer matches it and confirms your gift.'}
-              </p>
+              <p className="mt-1.5 text-[11px] leading-relaxed text-jbj-muted">{payHint}</p>
+              {payWith === 'card' && channels.card === 'test' ? (
+                <p className="mt-1 text-[11px] leading-relaxed text-[#8a5318]">
+                  Stripe test mode is on. Use card 4242 4242 4242 4242 with any future date and any CVC; no money moves.
+                </p>
+              ) : null}
             </div>
 
             {formError ? (
@@ -1335,17 +1890,26 @@ export default function Give() {
               disabled={!canSubmit || create.isPending}
               onClick={submitContribution}
             >
-              {create.isPending ? <Spinner /> : null} Continue{amountMinor !== null ? ` · ${formatMoney(amountMinor, 'GBP')}` : ''}{' '}
+              {create.isPending ? <Spinner /> : null} Continue{amountMinor !== null ? ` · ${formatMoney(amountMinor)}` : ''}{' '}
               <ArrowRight className="h-3 w-3" strokeWidth={1.8} />
             </Button>
+            {paymentError && !sheetId ? (
+              <p className="mt-1.5 text-center text-[11px] text-jbj-terracotta">{paymentError}</p>
+            ) : null}
             {destinationMissing ? (
               <p className="mt-1.5 text-center text-[11px] text-jbj-terracotta">
                 {fund === 'sadaqah' ? 'Choose a Sadaqah cause first.' : 'Choose a project first.'}
               </p>
+            ) : needsWholeShillings ? (
+              <p className="mt-1.5 text-center text-[11px] text-jbj-terracotta">
+                M-Pesa prompts are in whole shillings. Round the amount, or pay by card or bank transfer.
+              </p>
+            ) : payWith === 'card' && create.isPending ? (
+              <p className="mt-2.5 text-center text-[11px] text-jbj-muted">Opening Stripe’s secure card page…</p>
             ) : (
               <div className="mt-2.5 flex items-center gap-1.5 text-[11px] text-jbj-muted">
-                <Lock className="h-3 w-3 text-jbj-emerald" strokeWidth={1.7} /> Receipt issued in-app when the treasurer confirms ·
-                Zakat stays separate
+                <Lock className="h-3 w-3 text-jbj-emerald" strokeWidth={1.7} /> Receipt issued in-app when the gift is confirmed · Zakat
+                stays separate
               </div>
             )}
           </Card>
@@ -1365,7 +1929,8 @@ export default function Give() {
                 <Heart className="h-3 w-3 text-jbj-emerald" strokeWidth={1.7} /> No public amounts, no leaderboards
               </span>
               <span className="flex items-center gap-1.5">
-                <Landmark className="h-3 w-3 text-jbj-emerald" strokeWidth={1.7} /> Manual Paybill/Till/bank giving at v1
+                <Landmark className="h-3 w-3 text-jbj-emerald" strokeWidth={1.7} /> M-Pesa prompt, card and bank · manual Paybill/Till
+                always available
               </span>
             </div>
           </Card>
@@ -1379,26 +1944,38 @@ export default function Give() {
       </div>
 
       <Dialog
-        open={sheet !== null}
+        open={sheetContribution !== null}
         onOpenChange={(open) => {
-          if (!open && !markPaid.isPending) setSheetId(null);
+          if (!open) closeSheet();
         }}
       >
-        {sheet ? (
-          <DialogContent title={sheetTitle} description={sheetDescription} className="max-w-[460px]">
+        {sheetContribution ? (
+          <DialogContent title={sheetTitle} description={sheetDescription} className="max-w-[470px]">
             <SheetBody
-              key={`${sheet.id}:${sheet.status}`}
-              contribution={sheet}
+              key={sheetContribution.id}
+              contribution={sheetContribution}
+              payment={sheetPayment}
+              channels={channels}
+              returnedFromCheckout={returnedFromCheckout}
+              autoStart={sheetAutoStart}
+              paymentPending={startPayment.isPending}
+              paymentError={paymentError}
               instructions={instructionsQuery.data}
               instructionsLoading={instructionsQuery.isPending}
               instructionsError={instructionsQuery.isError && !instructionsQuery.data}
               onRetryInstructions={() => void instructionsQuery.refetch()}
-              onSubmitPaid={(values) => markPaid.mutate({ id: sheet.id, ...values })}
+              onStartPayment={(channel) => {
+                if (startPayment.isPending || !sheetContribution) return;
+                startPayment.mutate({ id: sheetContribution.id, channel });
+              }}
+              onSubmitPaid={(values) => {
+                if (!sheetContribution) return;
+                markPaid.mutate({ id: sheetContribution.id, ...values });
+              }}
               paidPending={markPaid.isPending}
               paidError={paidError}
-              onClose={() => {
-                if (!markPaid.isPending) setSheetId(null);
-              }}
+              onClose={closeSheet}
+              profilePhone={user?.phone ?? null}
             />
           </DialogContent>
         ) : null}

@@ -2128,6 +2128,39 @@
         ]
       }
     },
+    "/api/giving/channels": {
+      "get": {
+        "operationId": "GivingController_channels",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GivingChannelsDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid session"
+          },
+          "403": {
+            "description": "Signed in, but this action is not allowed for this member"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "Which automatic payment channels are available (manual giving is always available)",
+        "tags": [
+          "giving"
+        ]
+      }
+    },
     "/api/giving/contributions/mine": {
       "get": {
         "operationId": "GivingController_mine",
@@ -2202,6 +2235,112 @@
           }
         ],
         "summary": "Start a gift in one fund: Zakat, a Sadaqah cause or a project",
+        "tags": [
+          "giving"
+        ]
+      }
+    },
+    "/api/giving/contributions/{id}": {
+      "get": {
+        "operationId": "GivingController_detail",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContributionDetailDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid session"
+          },
+          "403": {
+            "description": "Signed in, but this action is not allowed for this member"
+          },
+          "404": {
+            "description": "Contribution not found for this member"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "One of your gifts with its latest payment attempt; reconciles a pending payment with the provider first",
+        "tags": [
+          "giving"
+        ]
+      }
+    },
+    "/api/giving/contributions/{id}/payments": {
+      "post": {
+        "operationId": "GivingController_startPayment",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartPaymentDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StartedPaymentDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "This gift is not set up for that channel, or the amount is not valid for M-Pesa"
+          },
+          "401": {
+            "description": "No valid session"
+          },
+          "403": {
+            "description": "Signed in, but this action is not allowed for this member"
+          },
+          "404": {
+            "description": "Contribution not found for this member"
+          },
+          "409": {
+            "description": "The gift is already confirmed or under review"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "Start an automatic payment attempt: Stripe hosted Checkout (redirectUrl) or an M-Pesa prompt to your phone",
         "tags": [
           "giving"
         ]
@@ -4523,6 +4662,33 @@
           }
         }
       },
+      "GivingChannelsDto": {
+        "type": "object",
+        "properties": {
+          "mpesa": {
+            "type": "string",
+            "enum": [
+              "off",
+              "sandbox",
+              "live"
+            ],
+            "description": "M-Pesa prompt (Daraja STK) availability."
+          },
+          "card": {
+            "type": "string",
+            "enum": [
+              "off",
+              "test",
+              "live"
+            ],
+            "description": "Card (Stripe Checkout) availability; test means test keys."
+          }
+        },
+        "required": [
+          "mpesa",
+          "card"
+        ]
+      },
       "ContributionCauseDto": {
         "type": "object",
         "properties": {
@@ -4564,6 +4730,12 @@
             "example": "JBJ-4F8A21CD",
             "description": "Your private gift reference; quote it with your payment."
           },
+          "paymentCode": {
+            "type": "string",
+            "nullable": true,
+            "example": "JBJ5K7QP",
+            "description": "Short account reference for M-Pesa (Paybill account number / prompt reference); at most 8 characters."
+          },
           "fundKind": {
             "type": "string",
             "enum": [
@@ -4592,11 +4764,11 @@
           },
           "amountMinor": {
             "type": "number",
-            "description": "Amount in minor units (pence)."
+            "description": "Amount in cents (KES)."
           },
           "currency": {
             "type": "string",
-            "example": "GBP"
+            "example": "KES"
           },
           "frequency": {
             "type": "string",
@@ -4610,8 +4782,18 @@
             "type": "string",
             "enum": [
               "MPESA",
-              "BANK"
+              "BANK",
+              "CARD"
             ]
+          },
+          "channel": {
+            "type": "string",
+            "enum": [
+              "MANUAL",
+              "DARAJA",
+              "STRIPE"
+            ],
+            "description": "How the gift was settled; MANUAL until an automatic channel confirms it."
           },
           "status": {
             "type": "string",
@@ -4652,7 +4834,7 @@
           "receiptNumber": {
             "type": "string",
             "nullable": true,
-            "description": "Issued when the treasurer confirms the gift."
+            "description": "Issued when the treasurer or the verified payment provider confirms the gift."
           },
           "createdAt": {
             "format": "date-time",
@@ -4671,6 +4853,7 @@
           "currency",
           "frequency",
           "method",
+          "channel",
           "status",
           "createdAt",
           "updatedAt"
@@ -4714,9 +4897,9 @@
           },
           "amountMinor": {
             "type": "number",
-            "minimum": 100,
-            "maximum": 10000000,
-            "description": "Amount in minor units (pence)."
+            "minimum": 10000,
+            "maximum": 100000000,
+            "description": "Amount in cents (KES)."
           },
           "frequency": {
             "type": "string",
@@ -4731,8 +4914,10 @@
             "type": "string",
             "enum": [
               "MPESA",
-              "BANK"
-            ]
+              "BANK",
+              "CARD"
+            ],
+            "description": "MPESA or BANK for the manual \"I have paid\" flow; CARD starts a Stripe Checkout payment attempt."
           },
           "note": {
             "type": "string",
@@ -4743,6 +4928,139 @@
           "fundKind",
           "amountMinor",
           "method"
+        ]
+      },
+      "PaymentSummaryDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "channel": {
+            "type": "string",
+            "enum": [
+              "MANUAL",
+              "DARAJA",
+              "STRIPE"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "PENDING",
+              "SUCCEEDED",
+              "FAILED",
+              "EXPIRED",
+              "NEEDS_REVIEW"
+            ]
+          },
+          "redirectUrl": {
+            "type": "string",
+            "nullable": true,
+            "description": "Checkout URL while a card session is still open."
+          },
+          "failureReason": {
+            "type": "string",
+            "nullable": true
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "succeededAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "channel",
+          "status",
+          "createdAt"
+        ]
+      },
+      "ContributionDetailDto": {
+        "type": "object",
+        "properties": {
+          "contribution": {
+            "$ref": "#/components/schemas/ContributionDto"
+          },
+          "payment": {
+            "nullable": true,
+            "description": "The latest payment attempt, when one exists.",
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/PaymentSummaryDto"
+              }
+            ]
+          }
+        },
+        "required": [
+          "contribution"
+        ]
+      },
+      "StartPaymentDto": {
+        "type": "object",
+        "properties": {
+          "channel": {
+            "type": "string",
+            "enum": [
+              "STRIPE",
+              "DARAJA"
+            ],
+            "description": "STRIPE opens a hosted Checkout Session; DARAJA sends an M-Pesa prompt to your registered phone."
+          }
+        },
+        "required": [
+          "channel"
+        ]
+      },
+      "StartedPaymentDto": {
+        "type": "object",
+        "properties": {
+          "paymentId": {
+            "type": "string"
+          },
+          "channel": {
+            "type": "string",
+            "enum": [
+              "MANUAL",
+              "DARAJA",
+              "STRIPE"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "PENDING",
+              "SUCCEEDED",
+              "FAILED",
+              "EXPIRED",
+              "NEEDS_REVIEW"
+            ]
+          },
+          "redirectUrl": {
+            "type": "string",
+            "nullable": true,
+            "description": "Hosted Checkout URL to open for STRIPE payments."
+          },
+          "message": {
+            "type": "string",
+            "nullable": true,
+            "description": "What the member should do next (e.g. check their phone)."
+          }
+        },
+        "required": [
+          "paymentId",
+          "channel",
+          "status"
         ]
       },
       "MarkPaidDto": {
@@ -4799,6 +5117,12 @@
             "example": "JBJ-4F8A21CD",
             "description": "Your private gift reference; quote it with your payment."
           },
+          "paymentCode": {
+            "type": "string",
+            "nullable": true,
+            "example": "JBJ5K7QP",
+            "description": "Short account reference for M-Pesa (Paybill account number / prompt reference); at most 8 characters."
+          },
           "fundKind": {
             "type": "string",
             "enum": [
@@ -4827,11 +5151,11 @@
           },
           "amountMinor": {
             "type": "number",
-            "description": "Amount in minor units (pence)."
+            "description": "Amount in cents (KES)."
           },
           "currency": {
             "type": "string",
-            "example": "GBP"
+            "example": "KES"
           },
           "frequency": {
             "type": "string",
@@ -4845,8 +5169,18 @@
             "type": "string",
             "enum": [
               "MPESA",
-              "BANK"
+              "BANK",
+              "CARD"
             ]
+          },
+          "channel": {
+            "type": "string",
+            "enum": [
+              "MANUAL",
+              "DARAJA",
+              "STRIPE"
+            ],
+            "description": "How the gift was settled; MANUAL until an automatic channel confirms it."
           },
           "status": {
             "type": "string",
@@ -4887,7 +5221,7 @@
           "receiptNumber": {
             "type": "string",
             "nullable": true,
-            "description": "Issued when the treasurer confirms the gift."
+            "description": "Issued when the treasurer or the verified payment provider confirms the gift."
           },
           "createdAt": {
             "format": "date-time",
@@ -4909,6 +5243,7 @@
           "currency",
           "frequency",
           "method",
+          "channel",
           "status",
           "createdAt",
           "updatedAt",

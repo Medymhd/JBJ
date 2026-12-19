@@ -14,20 +14,20 @@ export function formatDateTime(value: string | Date | null | undefined) {
   return date.toLocaleString('en-KE', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 }
 
-/** Money stored in minor units (pence), shown in pounds. Clean totals drop the .00. */
-export function formatMoney(minor: number, currency = 'GBP') {
-  const hasPence = minor % 100 !== 0;
-  return new Intl.NumberFormat('en-GB', {
+/** Money stored in minor units (cents), shown in Kenyan shillings. Clean totals drop the .00. */
+export function formatMoney(minor: number, currency = 'KES') {
+  const hasCents = minor % 100 !== 0;
+  return new Intl.NumberFormat('en-KE', {
     style: 'currency',
     currency,
-    minimumFractionDigits: hasPence ? 2 : 0,
+    minimumFractionDigits: hasCents ? 2 : 0,
     maximumFractionDigits: 2
   }).format(minor / 100);
 }
 
 /** Always two decimals, for an amount the member is about to give. */
-export function formatMoneyExact(minor: number, currency = 'GBP') {
-  return new Intl.NumberFormat('en-GB', {
+export function formatMoneyExact(minor: number, currency = 'KES') {
+  return new Intl.NumberFormat('en-KE', {
     style: 'currency',
     currency,
     minimumFractionDigits: 2,

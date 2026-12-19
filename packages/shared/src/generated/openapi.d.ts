@@ -759,6 +759,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/giving/channels": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Which automatic payment channels are available (manual giving is always available) */
+        get: operations["GivingController_channels"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/giving/contributions/mine": {
         parameters: {
             query?: never;
@@ -787,6 +804,40 @@ export interface paths {
         put?: never;
         /** Start a gift in one fund: Zakat, a Sadaqah cause or a project */
         post: operations["GivingController_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/giving/contributions/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One of your gifts with its latest payment attempt; reconciles a pending payment with the provider first */
+        get: operations["GivingController_detail"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/giving/contributions/{id}/payments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start an automatic payment attempt: Stripe hosted Checkout (redirectUrl) or an M-Pesa prompt to your phone */
+        post: operations["GivingController_startPayment"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1536,6 +1587,18 @@ export interface components {
             bankBranch?: string | null;
             bankSwift?: string | null;
         };
+        GivingChannelsDto: {
+            /**
+             * @description M-Pesa prompt (Daraja STK) availability.
+             * @enum {string}
+             */
+            mpesa: "off" | "sandbox" | "live";
+            /**
+             * @description Card (Stripe Checkout) availability; test means test keys.
+             * @enum {string}
+             */
+            card: "off" | "test" | "live";
+        };
         ContributionCauseDto: {
             id: string;
             name: string;
@@ -1551,18 +1614,28 @@ export interface components {
              * @example JBJ-4F8A21CD
              */
             reference: string;
+            /**
+             * @description Short account reference for M-Pesa (Paybill account number / prompt reference); at most 8 characters.
+             * @example JBJ5K7QP
+             */
+            paymentCode?: string | null;
             /** @enum {string} */
             fundKind: "ZAKAT" | "SADAQAH" | "PROJECT";
             cause?: components["schemas"]["ContributionCauseDto"] | null;
             project?: components["schemas"]["ContributionProjectDto"] | null;
-            /** @description Amount in minor units (pence). */
+            /** @description Amount in cents (KES). */
             amountMinor: number;
-            /** @example GBP */
+            /** @example KES */
             currency: string;
             /** @enum {string} */
             frequency: "ONE_OFF" | "WEEKLY" | "MONTHLY";
             /** @enum {string} */
-            method: "MPESA" | "BANK";
+            method: "MPESA" | "BANK" | "CARD";
+            /**
+             * @description How the gift was settled; MANUAL until an automatic channel confirms it.
+             * @enum {string}
+             */
+            channel: "MANUAL" | "DARAJA" | "STRIPE";
             /** @enum {string} */
             status: "AWAITING_PAYMENT" | "AWAITING_CONFIRMATION" | "CONFIRMED" | "DECLINED";
             paymentReference?: string | null;
@@ -1574,7 +1647,7 @@ export interface components {
             /** Format: date-time */
             declinedAt?: string | null;
             declineReason?: string | null;
-            /** @description Issued when the treasurer confirms the gift. */
+            /** @description Issued when the treasurer or the verified payment provider confirms the gift. */
             receiptNumber?: string | null;
             /** Format: date-time */
             createdAt: string;
@@ -1594,16 +1667,58 @@ export interface components {
             causeId?: string;
             /** @description Required when fundKind is PROJECT. */
             projectId?: string;
-            /** @description Amount in minor units (pence). */
+            /** @description Amount in cents (KES). */
             amountMinor: number;
             /**
              * @default ONE_OFF
              * @enum {string}
              */
             frequency: "ONE_OFF" | "WEEKLY" | "MONTHLY";
-            /** @enum {string} */
-            method: "MPESA" | "BANK";
+            /**
+             * @description MPESA or BANK for the manual "I have paid" flow; CARD starts a Stripe Checkout payment attempt.
+             * @enum {string}
+             */
+            method: "MPESA" | "BANK" | "CARD";
             note?: string;
+        };
+        PaymentSummaryDto: {
+            id: string;
+            /** @enum {string} */
+            channel: "MANUAL" | "DARAJA" | "STRIPE";
+            /** @enum {string} */
+            status: "PENDING" | "SUCCEEDED" | "FAILED" | "EXPIRED" | "NEEDS_REVIEW";
+            /** @description Checkout URL while a card session is still open. */
+            redirectUrl?: string | null;
+            failureReason?: string | null;
+            /** Format: date-time */
+            expiresAt?: string | null;
+            /** Format: date-time */
+            succeededAt?: string | null;
+            /** Format: date-time */
+            createdAt: string;
+        };
+        ContributionDetailDto: {
+            contribution: components["schemas"]["ContributionDto"];
+            /** @description The latest payment attempt, when one exists. */
+            payment?: components["schemas"]["PaymentSummaryDto"] | null;
+        };
+        StartPaymentDto: {
+            /**
+             * @description STRIPE opens a hosted Checkout Session; DARAJA sends an M-Pesa prompt to your registered phone.
+             * @enum {string}
+             */
+            channel: "STRIPE" | "DARAJA";
+        };
+        StartedPaymentDto: {
+            paymentId: string;
+            /** @enum {string} */
+            channel: "MANUAL" | "DARAJA" | "STRIPE";
+            /** @enum {string} */
+            status: "PENDING" | "SUCCEEDED" | "FAILED" | "EXPIRED" | "NEEDS_REVIEW";
+            /** @description Hosted Checkout URL to open for STRIPE payments. */
+            redirectUrl?: string | null;
+            /** @description What the member should do next (e.g. check their phone). */
+            message?: string | null;
         };
         MarkPaidDto: {
             /**
@@ -1627,18 +1742,28 @@ export interface components {
              * @example JBJ-4F8A21CD
              */
             reference: string;
+            /**
+             * @description Short account reference for M-Pesa (Paybill account number / prompt reference); at most 8 characters.
+             * @example JBJ5K7QP
+             */
+            paymentCode?: string | null;
             /** @enum {string} */
             fundKind: "ZAKAT" | "SADAQAH" | "PROJECT";
             cause?: components["schemas"]["ContributionCauseDto"] | null;
             project?: components["schemas"]["ContributionProjectDto"] | null;
-            /** @description Amount in minor units (pence). */
+            /** @description Amount in cents (KES). */
             amountMinor: number;
-            /** @example GBP */
+            /** @example KES */
             currency: string;
             /** @enum {string} */
             frequency: "ONE_OFF" | "WEEKLY" | "MONTHLY";
             /** @enum {string} */
-            method: "MPESA" | "BANK";
+            method: "MPESA" | "BANK" | "CARD";
+            /**
+             * @description How the gift was settled; MANUAL until an automatic channel confirms it.
+             * @enum {string}
+             */
+            channel: "MANUAL" | "DARAJA" | "STRIPE";
             /** @enum {string} */
             status: "AWAITING_PAYMENT" | "AWAITING_CONFIRMATION" | "CONFIRMED" | "DECLINED";
             paymentReference?: string | null;
@@ -1650,7 +1775,7 @@ export interface components {
             /** Format: date-time */
             declinedAt?: string | null;
             declineReason?: string | null;
-            /** @description Issued when the treasurer confirms the gift. */
+            /** @description Issued when the treasurer or the verified payment provider confirms the gift. */
             receiptNumber?: string | null;
             /** Format: date-time */
             createdAt: string;
@@ -3609,6 +3734,39 @@ export interface operations {
             };
         };
     };
+    GivingController_channels: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GivingChannelsDto"];
+                };
+            };
+            /** @description No valid session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Signed in, but this action is not allowed for this member */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     GivingController_mine: {
         parameters: {
             query?: never;
@@ -3679,6 +3837,108 @@ export interface operations {
             };
             /** @description Signed in, but this action is not allowed for this member */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    GivingController_detail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContributionDetailDto"];
+                };
+            };
+            /** @description No valid session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Signed in, but this action is not allowed for this member */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Contribution not found for this member */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    GivingController_startPayment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StartPaymentDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StartedPaymentDto"];
+                };
+            };
+            /** @description This gift is not set up for that channel, or the amount is not valid for M-Pesa */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No valid session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Signed in, but this action is not allowed for this member */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Contribution not found for this member */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The gift is already confirmed or under review */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -1,9 +1,12 @@
 import 'reflect-metadata';
 import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { after, before, test } from 'node:test';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { InvitationStatus, OtpPurpose, PrismaClient, Role, UserStatus } from '@prisma/client';
+import Stripe from 'stripe';
 import request from 'supertest';
 import { hashPassword } from '../src/auth/password';
 
@@ -94,6 +97,285 @@ async function cookieClient(userId: string) {
   };
 }
 
+/* ------------------------- provider stand-ins for tests ------------------------- */
+
+interface FakeStripeSession {
+  id: string;
+  status: 'open' | 'complete' | 'expired';
+  payment_status: 'paid' | 'unpaid';
+  amount_total: number;
+  currency: string;
+  contributionId: string | null;
+  piId: string;
+  piStatus: string;
+  url: string;
+  expires_at: number;
+}
+
+/**
+ * A tiny stand-in for api.stripe.com: it speaks the same JSON the Stripe SDK
+ * expects for Checkout Sessions, so the real SDK, the real webhook signature
+ * check and the real reconciliation code all run untouched.
+ */
+async function startFakeStripe() {
+  let seq = 0;
+  let port = 0;
+  const sessions = new Map<string, FakeStripeSession>();
+
+  const serialize = (s: FakeStripeSession, expand: boolean) => {
+    const pi = { id: s.piId, object: 'payment_intent', status: s.piStatus, amount: s.amount_total, currency: s.currency };
+    return {
+      id: s.id,
+      object: 'checkout.session',
+      mode: 'payment',
+      status: s.status,
+      payment_status: s.payment_status,
+      amount_total: s.amount_total,
+      currency: s.currency,
+      client_reference_id: s.contributionId,
+      metadata: s.contributionId ? { contributionId: s.contributionId } : {},
+      url: s.status === 'open' ? s.url : null,
+      expires_at: s.expires_at,
+      payment_intent: expand ? pi : s.piId,
+      created: Math.floor(Date.now() / 1000),
+      livemode: false
+    };
+  };
+
+  const server = http.createServer((req, res) => {
+    const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    const chunks: Buffer[] = [];
+    req.on('data', (chunk: Buffer) => chunks.push(chunk));
+    req.on('end', () => {
+      const raw = Buffer.concat(chunks).toString('utf8');
+      const json = (status: number, body: unknown) => {
+        res.writeHead(status, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify(body));
+      };
+      if (req.method === 'POST' && url.pathname === '/v1/checkout/sessions') {
+        const form = new URLSearchParams(raw);
+        let unitAmount = '';
+        let currency = 'kes';
+        for (const [key, value] of form.entries()) {
+          if (key.endsWith('[price_data][unit_amount]')) unitAmount = value;
+          if (key.endsWith('[price_data][currency]')) currency = value;
+        }
+        seq += 1;
+        const id = `cs_test_${seq}`;
+        const contributionId = form.get('client_reference_id') ?? form.get('metadata[contributionId]');
+        const session: FakeStripeSession = {
+          id,
+          status: 'open',
+          payment_status: 'unpaid',
+          amount_total: Number(unitAmount || 0),
+          currency,
+          contributionId,
+          piId: `pi_test_${seq}`,
+          piStatus: 'requires_payment_method',
+          url: `http://127.0.0.1:${port}/checkout/${id}`,
+          expires_at: Number(form.get('expires_at') ?? Math.floor(Date.now() / 1000) + 3600)
+        };
+        sessions.set(id, session);
+        json(200, serialize(session, false));
+        return;
+      }
+      if (req.method === 'GET' && url.pathname.startsWith('/v1/checkout/sessions/')) {
+        const session = sessions.get(url.pathname.split('/').pop() ?? '');
+        if (!session) return json(404, { error: { type: 'invalid_request_error', message: 'No such checkout session' } });
+        return json(200, serialize(session, url.search.includes('expand')));
+      }
+      json(404, { error: { type: 'invalid_request_error', message: 'Not found' } });
+    });
+  });
+
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  port = (server.address() as AddressInfo).port;
+
+  return {
+    port,
+    sessions,
+    server,
+    createSession(input: { contributionId: string; amountMinor: number; currency?: string }) {
+      seq += 1;
+      const id = `cs_test_${seq}`;
+      const session: FakeStripeSession = {
+        id,
+        status: 'open',
+        payment_status: 'unpaid',
+        amount_total: input.amountMinor,
+        currency: input.currency ?? 'kes',
+        contributionId: input.contributionId,
+        piId: `pi_test_${seq}`,
+        piStatus: 'requires_payment_method',
+        url: `http://127.0.0.1:${port}/checkout/${id}`,
+        expires_at: Math.floor(Date.now() / 1000) + 3600
+      };
+      sessions.set(id, session);
+      return session;
+    },
+    pay(sessionId: string, overrides: { amountTotal?: number; currency?: string; amountMinor?: number } = {}) {
+      const session = sessions.get(sessionId);
+      if (!session) throw new Error(`No fake Stripe session ${sessionId}`);
+      session.status = 'complete';
+      session.payment_status = 'paid';
+      session.piStatus = 'succeeded';
+      if (overrides.amountTotal !== undefined) session.amount_total = overrides.amountTotal;
+      if (overrides.amountMinor !== undefined) session.amount_total = overrides.amountMinor;
+      if (overrides.currency) session.currency = overrides.currency;
+      return session;
+    }
+  };
+}
+
+type FakeStripe = Awaited<ReturnType<typeof startFakeStripe>>;
+
+let stripeSeq = 0;
+/** A signed Stripe webhook delivery, computed the way Stripe signs its own. */
+function signedStripeWebhook(event: Record<string, unknown>) {
+  const payload = JSON.stringify(event);
+  const header = Stripe.webhooks.generateTestHeaderString({ payload, secret: process.env.STRIPE_WEBHOOK_SECRET ?? '' });
+  return { payload, header };
+}
+
+function stripeEvent(type: string, session: { id: string; payment_status?: string }) {
+  stripeSeq += 1;
+  return {
+    id: `evt_test_${stripeSeq}`,
+    object: 'event',
+    type,
+    data: { object: { id: session.id, object: 'checkout.session', payment_status: session.payment_status ?? 'paid' } }
+  };
+}
+
+interface FakeDarajaPush {
+  body: Record<string, unknown>;
+  callbackUrl: string;
+  checkoutRequestId: string;
+}
+
+/** A tiny stand-in for Safaricom's Daraja API: OAuth, STK push and STK query. */
+async function startFakeDaraja() {
+  let seq = 0;
+  let port = 0;
+  const pushes: FakeDarajaPush[] = [];
+  const queryStates = new Map<string, 'success' | 'pending' | 'cancelled'>();
+  let tokenRequests = 0;
+
+  const server = http.createServer((req, res) => {
+    const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    const chunks: Buffer[] = [];
+    req.on('data', (chunk: Buffer) => chunks.push(chunk));
+    req.on('end', () => {
+      const raw = Buffer.concat(chunks).toString('utf8');
+      const body = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+      const json = (status: number, payload: unknown) => {
+        res.writeHead(status, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify(payload));
+      };
+
+      if (req.method === 'GET' && url.pathname === '/oauth/v1/generate') {
+        tokenRequests += 1;
+        if (!req.headers.authorization?.startsWith('Basic ')) {
+          return json(401, { errorMessage: 'Invalid credentials' });
+        }
+        return json(200, { access_token: 'fake-access-token', expires_in: '3599' });
+      }
+
+      if (req.method === 'POST' && url.pathname === '/mpesa/stkpush/v1/processrequest') {
+        if (req.headers.authorization !== 'Bearer fake-access-token') return json(401, { errorMessage: 'Invalid token' });
+        seq += 1;
+        const checkoutRequestId = `ws_CO_${seq}`;
+        const callbackUrl = String(body.CallBackURL ?? '');
+        pushes.push({ body, callbackUrl, checkoutRequestId });
+        return json(200, {
+          MerchantRequestID: `mr-${seq}`,
+          CheckoutRequestID: checkoutRequestId,
+          ResponseCode: '0',
+          ResponseDescription: 'Success. Request accepted for processing',
+          CustomerMessage: 'Success. Request accepted for processing'
+        });
+      }
+
+      if (req.method === 'POST' && url.pathname === '/mpesa/stkpushquery/v1/query') {
+        if (req.headers.authorization !== 'Bearer fake-access-token') return json(401, { errorMessage: 'Invalid token' });
+        const id = String(body.CheckoutRequestID ?? '');
+        const state = queryStates.get(id) ?? 'success';
+        if (state === 'pending') {
+          return json(500, { requestId: 'req', errorCode: '500.001.1001', errorMessage: 'transaction is being processed' });
+        }
+        if (state === 'cancelled') {
+          return json(200, {
+            ResponseCode: '0',
+            ResponseDescription: 'The service request has been accepted successfully',
+            MerchantRequestID: 'mr',
+            CheckoutRequestID: id,
+            ResultCode: '1032',
+            ResultDesc: 'Request cancelled by user'
+          });
+        }
+        return json(200, {
+          ResponseCode: '0',
+          ResponseDescription: 'The service request has been accepted successfully',
+          MerchantRequestID: 'mr',
+          CheckoutRequestID: id,
+          ResultCode: '0',
+          ResultDesc: 'The service request is processed successfully.'
+        });
+      }
+
+      json(404, { errorMessage: 'Not found' });
+    });
+  });
+
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  port = (server.address() as AddressInfo).port;
+
+  return {
+    port,
+    server,
+    pushes,
+    queryStates,
+    tokenRequests: () => tokenRequests,
+    /** The token at the end of a callback URL, so a test can deliver a callback to the right attempt. */
+    callbackPath(push: FakeDarajaPush) {
+      return new URL(push.callbackUrl).pathname;
+    }
+  };
+}
+
+type FakeDaraja = Awaited<ReturnType<typeof startFakeDaraja>>;
+
+function stkCallback(input: {
+  checkoutRequestId: string;
+  resultCode: number;
+  resultDesc?: string;
+  amountMinor?: number;
+  receipt?: string;
+  phone?: string;
+}) {
+  const items: { Name: string; Value: string | number }[] = [];
+  if (input.resultCode === 0) {
+    if (input.amountMinor !== undefined) items.push({ Name: 'Amount', Value: input.amountMinor / 100 });
+    if (input.receipt !== undefined) items.push({ Name: 'MpesaReceiptNumber', Value: input.receipt });
+    items.push({ Name: 'TransactionDate', Value: 20261219093000 });
+    items.push({ Name: 'PhoneNumber', Value: Number(input.phone ?? '254712345678') });
+  }
+  return {
+    Body: {
+      stkCallback: {
+        MerchantRequestID: 'mr-1',
+        CheckoutRequestID: input.checkoutRequestId,
+        ResultCode: input.resultCode,
+        ResultDesc: input.resultDesc ?? (input.resultCode === 0 ? 'The process has been successfully completed.' : 'Request cancelled by user'),
+        ...(items.length > 0 ? { CallbackMetadata: { Item: items } } : {})
+      }
+    }
+  };
+}
+
+let fakeStripe: FakeStripe;
+let fakeDaraja: FakeDaraja;
+
 before(async () => {
   process.env.NODE_ENV = 'test';
   process.env.DATABASE_URL = TEST_DATABASE_URL;
@@ -109,6 +391,24 @@ before(async () => {
   delete process.env.REDIS_URL;
   delete process.env.COOKIE_DOMAIN;
 
+  // Automatic channels point at local stand-ins: the real Stripe SDK, webhook
+  // signature check and Daraja HTTP calls are exercised without any network.
+  fakeStripe = await startFakeStripe();
+  fakeDaraja = await startFakeDaraja();
+  process.env.STRIPE_SECRET_KEY = 'sk_test_fake_for_suite';
+  process.env.STRIPE_WEBHOOK_SECRET = 'whsec_fake_for_suite';
+  process.env.STRIPE_API_BASE = `http://127.0.0.1:${fakeStripe.port}`;
+  process.env.DARAJA_ENV = 'sandbox';
+  process.env.DARAJA_CONSUMER_KEY = 'fake-consumer-key';
+  process.env.DARAJA_CONSUMER_SECRET = 'fake-consumer-secret';
+  process.env.DARAJA_SHORTCODE = '174379';
+  process.env.DARAJA_PASSKEY = 'fake-passkey';
+  process.env.DARAJA_STK_TYPE = 'paybill';
+  process.env.DARAJA_API_BASE = `http://127.0.0.1:${fakeDaraja.port}`;
+  process.env.DARAJA_CALLBACK_BASE = 'http://127.0.0.1:4000';
+  delete process.env.GIVING_PAYBILL;
+  delete process.env.GIVING_TILL;
+
   const { Test } = await import('@nestjs/testing');
   const { AppModule } = await import('../src/app.module');
   const { configureApp } = await import('../src/app.setup');
@@ -119,7 +419,9 @@ before(async () => {
   await prisma.message.deleteMany();
   await prisma.conversationParticipant.deleteMany();
   await prisma.conversation.deleteMany();
+  await prisma.webhookEvent.deleteMany();
   await prisma.ledgerEntry.deleteMany();
+  await prisma.payment.deleteMany();
   await prisma.contribution.deleteMany();
   await prisma.eventRsvp.deleteMany();
   await prisma.event.deleteMany({ where: { createdById: { not: null } } });
@@ -161,6 +463,8 @@ before(async () => {
 after(async () => {
   await app?.close();
   await prisma?.$disconnect();
+  fakeStripe?.server.close();
+  fakeDaraja?.server.close();
 });
 
 test('invite-only membership lifecycle', async (t) => {
@@ -970,7 +1274,8 @@ test('projects, events, giving, messages and notifications', async (t) => {
     assert.equal(community.title, 'Family Community Development Centre');
     assert.equal(community.raisedMinor, 0);
     assert.equal(community.contributors, 0);
-    assert.equal(community.targetMinor, 1_000_000);
+    assert.equal(community.targetMinor, 150_000_000);
+    assert.equal(community.currency, 'KES');
     assert.equal(community.budgetItems, undefined);
 
     const completed = await aminaGet('/api/projects?status=COMPLETED').expect(200);
@@ -984,7 +1289,7 @@ test('projects, events, giving, messages and notifications', async (t) => {
       'Solar pump and panels',
       'Tank, piping and water points'
     ]);
-    assert.equal(water.body.budgetItems[0].amountMinor, 210_000);
+    assert.equal(water.body.budgetItems[0].amountMinor, 31_500_000);
     assert.equal(water.body.updates[0].title, 'Water flowing at the first point');
     assert.equal(water.body.updates[0].authorName, null);
     assert.equal(water.body.updates[0].authorRole, null);
@@ -1216,45 +1521,51 @@ test('projects, events, giving, messages and notifications', async (t) => {
     });
 
     // Zakat: its own fund, never assigned to a cause or project.
-    await aminaPost('/api/giving/contributions', { fundKind: 'ZAKAT', amountMinor: 5000, method: 'MPESA', causeId: 'cause-welfare' }).expect(400);
-    await aminaPost('/api/giving/contributions', { fundKind: 'ZAKAT', amountMinor: 5000, method: 'MPESA', projectId: 'prj-water' }).expect(400);
+    await aminaPost('/api/giving/contributions', { fundKind: 'ZAKAT', amountMinor: 50_000, method: 'MPESA', causeId: 'cause-welfare' }).expect(400);
+    await aminaPost('/api/giving/contributions', { fundKind: 'ZAKAT', amountMinor: 50_000, method: 'MPESA', projectId: 'prj-water' }).expect(400);
     // Sadaqah needs an active cause; projects need an open project.
-    await aminaPost('/api/giving/contributions', { fundKind: 'SADAQAH', amountMinor: 5000, method: 'MPESA' }).expect(400);
-    await aminaPost('/api/giving/contributions', { fundKind: 'SADAQAH', amountMinor: 5000, method: 'MPESA', causeId: 'missing-cause' }).expect(400);
-    await aminaPost('/api/giving/contributions', { fundKind: 'SADAQAH', amountMinor: 5000, method: 'MPESA', causeId: 'cause-welfare', projectId: 'prj-water' }).expect(400);
-    await aminaPost('/api/giving/contributions', { fundKind: 'PROJECT', amountMinor: 5000, method: 'MPESA' }).expect(400);
-    await aminaPost('/api/giving/contributions', { fundKind: 'PROJECT', amountMinor: 5000, method: 'MPESA', projectId: 'missing-project' }).expect(400);
-    await aminaPost('/api/giving/contributions', { fundKind: 'PROJECT', amountMinor: 5000, method: 'MPESA', projectId: 'prj-masjid' }).expect(400);
-    // Amount, method and vocabulary checks.
-    await aminaPost('/api/giving/contributions', { fundKind: 'ZAKAT', amountMinor: 99, method: 'MPESA' }).expect(400);
-    await aminaPost('/api/giving/contributions', { fundKind: 'ZAKAT', amountMinor: 10_000_001, method: 'MPESA' }).expect(400);
+    await aminaPost('/api/giving/contributions', { fundKind: 'SADAQAH', amountMinor: 50_000, method: 'MPESA' }).expect(400);
+    await aminaPost('/api/giving/contributions', { fundKind: 'SADAQAH', amountMinor: 50_000, method: 'MPESA', causeId: 'missing-cause' }).expect(400);
+    await aminaPost('/api/giving/contributions', { fundKind: 'SADAQAH', amountMinor: 50_000, method: 'MPESA', causeId: 'cause-welfare', projectId: 'prj-water' }).expect(400);
+    await aminaPost('/api/giving/contributions', { fundKind: 'PROJECT', amountMinor: 50_000, method: 'MPESA' }).expect(400);
+    await aminaPost('/api/giving/contributions', { fundKind: 'PROJECT', amountMinor: 50_000, method: 'MPESA', projectId: 'missing-project' }).expect(400);
+    await aminaPost('/api/giving/contributions', { fundKind: 'PROJECT', amountMinor: 50_000, method: 'MPESA', projectId: 'prj-masjid' }).expect(400);
+    // Amount, method and vocabulary checks (KES 100 minimum, KES 1,000,000 maximum).
+    await aminaPost('/api/giving/contributions', { fundKind: 'ZAKAT', amountMinor: 9999, method: 'MPESA' }).expect(400);
+    await aminaPost('/api/giving/contributions', { fundKind: 'ZAKAT', amountMinor: 100_000_001, method: 'MPESA' }).expect(400);
     await aminaPost('/api/giving/contributions', { fundKind: 'ZAKAT', amountMinor: 500.5, method: 'MPESA' }).expect(400);
     await aminaPost('/api/giving/contributions', { fundKind: 'ZAKAT', amountMinor: '5000', method: 'MPESA' }).expect(400);
-    await aminaPost('/api/giving/contributions', { fundKind: 'ZAKAT', amountMinor: 5000, method: 'CARD' }).expect(400);
-    await aminaPost('/api/giving/contributions', { fundKind: 'ZAKAT', amountMinor: 5000, method: 'MPESA', frequency: 'DAILY' }).expect(400);
-    await aminaPost('/api/giving/contributions', { fundKind: 'ZAKAT', amountMinor: 5000, method: 'MPESA', currency: 'USD' }).expect(400);
-    await aminaPost('/api/giving/contributions', { fundKind: 'ZAKAT', amountMinor: 5000, method: 'MPESA', note: 'x'.repeat(281) }).expect(400);
+    await aminaPost('/api/giving/contributions', { fundKind: 'ZAKAT', amountMinor: 50_000, method: 'CASH' }).expect(400);
+    await aminaPost('/api/giving/contributions', { fundKind: 'ZAKAT', amountMinor: 50_000, method: 'MPESA', frequency: 'DAILY' }).expect(400);
+    await aminaPost('/api/giving/contributions', { fundKind: 'ZAKAT', amountMinor: 50_000, method: 'MPESA', currency: 'USD' }).expect(400);
+    await aminaPost('/api/giving/contributions', { fundKind: 'ZAKAT', amountMinor: 50_000, method: 'MPESA', note: 'x'.repeat(281) }).expect(400);
 
-    const zakat = await aminaPost('/api/giving/contributions', { fundKind: 'ZAKAT', amountMinor: 5000, method: 'MPESA', note: '  Ramadan zakat  ' }).expect(201);
+    const channels = await aminaGet('/api/giving/channels').expect(200);
+    assert.deepEqual(channels.body, { mpesa: 'sandbox', card: 'test' });
+
+    const zakat = await aminaPost('/api/giving/contributions', { fundKind: 'ZAKAT', amountMinor: 50_000, method: 'MPESA', note: '  Ramadan zakat  ' }).expect(201);
     zakatId = zakat.body.id;
     zakatReference = zakat.body.reference;
     assert.match(zakatReference, /^JBJ-[0-9A-F]{10}$/);
+    assert.match(zakat.body.paymentCode, /^JBJ[2-9A-HJ-NP-Z]{5}$/);
     assert.equal(zakat.body.status, 'AWAITING_PAYMENT');
     assert.equal(zakat.body.fundKind, 'ZAKAT');
     assert.equal(zakat.body.cause, null);
     assert.equal(zakat.body.project, null);
-    assert.equal(zakat.body.amountMinor, 5000);
-    assert.equal(zakat.body.currency, 'GBP');
+    assert.equal(zakat.body.amountMinor, 50_000);
+    assert.equal(zakat.body.currency, 'KES');
     assert.equal(zakat.body.frequency, 'ONE_OFF');
     assert.equal(zakat.body.method, 'MPESA');
+    assert.equal(zakat.body.channel, 'MANUAL');
     assert.equal(zakat.body.note, 'Ramadan zakat');
     assert.equal(zakat.body.receiptNumber, null);
     assert.equal(zakat.body.paymentReference, null);
+    assert.equal(zakat.body.paymentCode.length, 8, 'M-Pesa AccountReference is capped at 12 characters');
 
     const sadaqah = await aminaPost('/api/giving/contributions', {
       fundKind: 'SADAQAH',
       causeId: 'cause-welfare',
-      amountMinor: 2500,
+      amountMinor: 25_000,
       method: 'MPESA',
       frequency: 'MONTHLY'
     }).expect(201);
@@ -1264,11 +1575,12 @@ test('projects, events, giving, messages and notifications', async (t) => {
     assert.equal(sadaqah.body.project, null);
     assert.equal(sadaqah.body.frequency, 'MONTHLY');
     assert.notEqual(sadaqah.body.reference, zakatReference);
+    assert.notEqual(sadaqah.body.paymentCode, zakat.body.paymentCode);
 
     const projectGift = await aminaPost('/api/giving/contributions', {
       fundKind: 'PROJECT',
       projectId: 'prj-water',
-      amountMinor: 3000,
+      amountMinor: 30_000,
       method: 'BANK',
       note: 'For the solar pump'
     }).expect(201);
@@ -1329,7 +1641,7 @@ test('projects, events, giving, messages and notifications', async (t) => {
       where: { userId: treasurerId, kind: 'GIVING', title: 'Gift waiting for confirmation' }
     });
     assert.equal(queueNotices.length, 3);
-    assert.ok(queueNotices.some((notice) => /Amina Abdalla says they have paid £50\.00 for the Family Zakat fund \(M-Pesa, ref TXN123456\)/.test(notice.body)));
+    assert.ok(queueNotices.some((notice) => /Amina Abdalla says they have paid Ksh\s500\.00 for the Family Zakat fund \(M-Pesa, ref TXN123456\)/.test(notice.body)));
     assert.ok(queueNotices.every((notice) => notice.link === '/give'));
 
     const queue = await treasurer.get('/api/giving/queue').expect(200);
@@ -1359,8 +1671,10 @@ test('projects, events, giving, messages and notifications', async (t) => {
     assert.equal(zakatEntry.causeId, null);
     assert.equal(zakatEntry.projectId, null);
     assert.equal(zakatEntry.type, 'CONTRIBUTION');
-    assert.equal(zakatEntry.amountMinor, 5000);
-    assert.equal(zakatEntry.currency, 'GBP');
+    assert.equal(zakatEntry.amountMinor, 50_000);
+    assert.equal(zakatEntry.currency, 'KES');
+    assert.equal(zakatEntry.channel, 'MANUAL');
+    assert.equal(zakatEntry.providerRef, 'TXN123456');
     assert.equal(zakatEntry.userId, aminaId);
     assert.equal(zakatEntry.createdById, treasurerId);
 
@@ -1371,7 +1685,7 @@ test('projects, events, giving, messages and notifications', async (t) => {
       where: { userId: aminaId, kind: 'GIVING', title: `Gift confirmed · RCPT-${zakatReference}` }
     });
     assert.ok(confirmedNotice);
-    assert.match(confirmedNotice.body, /£50\.00 for the Family Zakat fund is confirmed and recorded\. Receipt RCPT-JBJ-[0-9A-F]{10}\./);
+    assert.match(confirmedNotice.body, /Ksh\s500\.00 for the Family Zakat fund is confirmed and recorded\. Receipt RCPT-JBJ-[0-9A-F]{10}\./);
 
     // Project confirmation: the ledger row lands on prj-water and nowhere else.
     await treasurer.post(`/api/giving/contributions/${projectGiftId}/decline`).send({ reason: 'Wrong code' }).expect(200)
@@ -1413,7 +1727,7 @@ test('projects, events, giving, messages and notifications', async (t) => {
     const projectGift2 = await aminaPost('/api/giving/contributions', {
       fundKind: 'PROJECT',
       projectId: 'prj-water',
-      amountMinor: 3000,
+      amountMinor: 30_000,
       method: 'BANK'
     }).expect(201);
     await aminaPost(`/api/giving/contributions/${projectGift2.body.id}/paid`, { paymentReference: 'SJ99ZZ88YY' }).expect(200);
@@ -1422,7 +1736,8 @@ test('projects, events, giving, messages and notifications', async (t) => {
     const projectAudit = await prisma.auditLog.findFirst({ where: { action: 'giving.confirmed', targetId: projectGift2.body.id } });
     assert.deepEqual(projectAudit?.metadata, { fundKind: 'PROJECT' });
     const water = await aminaGet('/api/projects/prj-water').expect(200);
-    assert.equal(water.body.raisedMinor, 3000);
+    assert.equal(water.body.raisedMinor, 30_000);
+    assert.equal(water.body.currency, 'KES');
     assert.equal(water.body.contributors, 1);
     const otherProject = await aminaGet('/api/projects/prj-community').expect(200);
     assert.equal(otherProject.body.raisedMinor, 0);
@@ -1591,5 +1906,394 @@ test('projects, events, giving, messages and notifications', async (t) => {
     // Marking everything read for Amina left the committee member's notifications alone.
     const committeeUnread = await prisma.notification.count({ where: { userId: committeeId, readAt: null } });
     assert.ok(committeeUnread > 0);
+  });
+
+  await t.test('payments: Stripe Checkout confirms itself, safely', async () => {
+    const waterBefore = (await aminaGet('/api/projects/prj-water').expect(200)).body.raisedMinor as number;
+
+    // A card gift is its own channel and still carries a short M-Pesa-safe code.
+    const gift = await aminaPost('/api/giving/contributions', {
+      fundKind: 'PROJECT',
+      projectId: 'prj-water',
+      amountMinor: 50_000,
+      method: 'CARD'
+    }).expect(201);
+    const giftId = gift.body.id as string;
+    assert.equal(gift.body.channel, 'STRIPE');
+    assert.equal(gift.body.method, 'CARD');
+    assert.equal(gift.body.currency, 'KES');
+    assert.match(gift.body.paymentCode, /^JBJ[2-9A-HJ-NP-Z]{5}$/);
+
+    // A gift's detail is its owner's only: someone else gets 404, not 403.
+    await treasurer.get(`/api/giving/contributions/${giftId}`).expect(404);
+    await request(server()).get(`/api/giving/contributions/${giftId}`).expect(401);
+
+    // Starting a payment opens one hosted Checkout Session and returns its URL.
+    const sessionsBefore = fakeStripe.sessions.size;
+    const started = await aminaPost(`/api/giving/contributions/${giftId}/payments`, { channel: 'STRIPE' }).expect(201);
+    assert.equal(started.body.channel, 'STRIPE');
+    assert.equal(started.body.status, 'PENDING');
+    assert.match(started.body.redirectUrl, /^http:\/\/127\.0\.0\.1:\d+\/checkout\/cs_test_\d+$/);
+    assert.equal(fakeStripe.sessions.size, sessionsBefore + 1);
+    const sessionId = (started.body.redirectUrl as string).split('/').pop() as string;
+    const session = fakeStripe.sessions.get(sessionId)!;
+    assert.equal(session.amount_total, 50_000);
+    assert.equal(session.currency, 'kes');
+    assert.equal(session.contributionId, giftId);
+
+    // A double tap reuses the open session instead of creating a second one.
+    const again = await aminaPost(`/api/giving/contributions/${giftId}/payments`, { channel: 'STRIPE' }).expect(201);
+    assert.equal(again.body.paymentId, started.body.paymentId);
+    assert.equal(again.body.redirectUrl, started.body.redirectUrl);
+    assert.equal(fakeStripe.sessions.size, sessionsBefore + 1);
+
+    // Before paying, the gift is still awaiting payment - nothing is confirmed on trust.
+    const pendingDetail = await aminaGet(`/api/giving/contributions/${giftId}`).expect(200);
+    assert.equal(pendingDetail.body.contribution.status, 'AWAITING_PAYMENT');
+    assert.equal(pendingDetail.body.payment.id, started.body.paymentId);
+    assert.equal(pendingDetail.body.payment.status, 'PENDING');
+
+    // A forged or missing signature is refused before anything is read or written.
+    await request(server())
+      .post('/api/webhooks/stripe')
+      .set('Content-Type', 'application/json')
+      .set('Stripe-Signature', 't=1,v1=deadbeef')
+      .send('{}')
+      .expect(400);
+    await request(server()).post('/api/webhooks/stripe').set('Content-Type', 'application/json').send('{}').expect(400);
+
+    // Stripe marks the session paid and delivers the signed webhook.
+    fakeStripe.pay(sessionId);
+    const paidEvent = stripeEvent('checkout.session.completed', { id: sessionId, payment_status: 'paid' });
+    const signed = signedStripeWebhook(paidEvent);
+    const delivered = await request(server())
+      .post('/api/webhooks/stripe')
+      .set('Content-Type', 'application/json')
+      .set('Stripe-Signature', signed.header)
+      .send(signed.payload)
+      .expect(200);
+    assert.equal(delivered.body.received, true);
+
+    const done = await aminaGet(`/api/giving/contributions/${giftId}`).expect(200);
+    assert.equal(done.body.contribution.status, 'CONFIRMED');
+    assert.equal(done.body.contribution.channel, 'STRIPE');
+    assert.equal(done.body.contribution.receiptNumber, `RCPT-${done.body.contribution.reference}`);
+    assert.equal(done.body.payment.status, 'SUCCEEDED');
+    const entry = await prisma.ledgerEntry.findUniqueOrThrow({ where: { contributionId: giftId } });
+    assert.equal(entry.channel, 'STRIPE');
+    assert.equal(entry.providerRef, session.piId);
+    assert.equal(entry.amountMinor, 50_000);
+    assert.equal(entry.currency, 'KES');
+    assert.equal(entry.createdById, null);
+    const autoAudit = await prisma.auditLog.findFirst({ where: { action: 'giving.confirmed', targetId: giftId } });
+    assert.equal(autoAudit?.actorId, null);
+    assert.deepEqual(autoAudit?.metadata, { fundKind: 'PROJECT', channel: 'STRIPE', automatic: true });
+    assert.ok(
+      await prisma.notification.findFirst({
+        where: { userId: aminaId, kind: 'GIVING', title: `Gift confirmed · RCPT-${done.body.contribution.reference}` }
+      })
+    );
+    assert.equal((await aminaGet('/api/projects/prj-water').expect(200)).body.raisedMinor, waterBefore + 50_000);
+    // Confirmed automatically: the treasurer's manual queue never sees it.
+    const queueAfter = await treasurer.get('/api/giving/queue').expect(200);
+    assert.ok(!queueAfter.body.contributions.some((row: { id: string }) => row.id === giftId));
+    // A card gift cannot also be claimed manually, and a confirmed gift cannot be paid again.
+    await aminaPost(`/api/giving/contributions/${giftId}/paid`, { paymentReference: 'MPESA123' }).expect(400);
+    await aminaPost(`/api/giving/contributions/${giftId}/payments`, { channel: 'STRIPE' }).expect(409);
+
+    // Replaying the same delivery changes nothing and is acknowledged.
+    const replayed = await request(server())
+      .post('/api/webhooks/stripe')
+      .set('Content-Type', 'application/json')
+      .set('Stripe-Signature', signed.header)
+      .send(signed.payload)
+      .expect(200);
+    assert.equal(replayed.body.duplicate, true);
+    assert.equal(await prisma.ledgerEntry.count({ where: { contributionId: giftId } }), 1);
+
+    // An unrelated event type is acknowledged and ignored.
+    const noise = signedStripeWebhook({ id: 'evt_test_noise', type: 'customer.created', data: { object: {} } });
+    await request(server())
+      .post('/api/webhooks/stripe')
+      .set('Content-Type', 'application/json')
+      .set('Stripe-Signature', noise.header)
+      .send(noise.payload)
+      .expect(200);
+
+    // A second successful payment for an already-confirmed gift is parked for the treasurer, never double-credited.
+    const extra = fakeStripe.createSession({ contributionId: giftId, amountMinor: 50_000 });
+    await prisma.payment.create({
+      data: { contributionId: giftId, channel: 'STRIPE', status: 'PENDING', amountMinor: 50_000, currency: 'KES', providerTxnId: extra.id }
+    });
+    fakeStripe.pay(extra.id);
+    const extraEvent = signedStripeWebhook(stripeEvent('checkout.session.completed', { id: extra.id }));
+    await request(server())
+      .post('/api/webhooks/stripe')
+      .set('Content-Type', 'application/json')
+      .set('Stripe-Signature', extraEvent.header)
+      .send(extraEvent.payload)
+      .expect(200);
+    const extraRow = await prisma.payment.findFirstOrThrow({ where: { channel: 'STRIPE', providerTxnId: extra.id } });
+    assert.equal(extraRow.status, 'NEEDS_REVIEW');
+    assert.equal(extraRow.failureCode, 'duplicate_payment');
+    assert.equal(await prisma.ledgerEntry.count({ where: { contributionId: giftId } }), 1);
+    assert.ok(await prisma.notification.findFirst({ where: { userId: treasurerId, kind: 'GIVING', title: 'A second card payment arrived' } }));
+
+    // An amount that does not match the gift is not confirmed; the treasurer is asked to check.
+    const odd = await aminaPost('/api/giving/contributions', {
+      fundKind: 'SADAQAH',
+      causeId: 'cause-welfare',
+      amountMinor: 20_000,
+      method: 'CARD'
+    }).expect(201);
+    const oddStart = await aminaPost(`/api/giving/contributions/${odd.body.id}/payments`, { channel: 'STRIPE' }).expect(201);
+    const oddSessionId = (oddStart.body.redirectUrl as string).split('/').pop() as string;
+    fakeStripe.pay(oddSessionId, { amountTotal: 19_000 });
+    const oddEvent = signedStripeWebhook(stripeEvent('checkout.session.completed', { id: oddSessionId }));
+    await request(server())
+      .post('/api/webhooks/stripe')
+      .set('Content-Type', 'application/json')
+      .set('Stripe-Signature', oddEvent.header)
+      .send(oddEvent.payload)
+      .expect(200);
+    const oddDetail = await aminaGet(`/api/giving/contributions/${odd.body.id}`).expect(200);
+    assert.equal(oddDetail.body.contribution.status, 'AWAITING_PAYMENT');
+    assert.equal(oddDetail.body.payment.status, 'NEEDS_REVIEW');
+    assert.equal(await prisma.ledgerEntry.findUnique({ where: { contributionId: odd.body.id } }), null);
+    assert.ok(await prisma.notification.findFirst({ where: { userId: treasurerId, kind: 'GIVING', title: 'Card payment needs review' } }));
+
+    // Expired sessions free the gift for a fresh attempt.
+    const exp = await aminaPost('/api/giving/contributions', {
+      fundKind: 'SADAQAH',
+      causeId: 'cause-welfare',
+      amountMinor: 20_000,
+      method: 'CARD'
+    }).expect(201);
+    const expStart = await aminaPost(`/api/giving/contributions/${exp.body.id}/payments`, { channel: 'STRIPE' }).expect(201);
+    const expSessionId = (expStart.body.redirectUrl as string).split('/').pop() as string;
+    fakeStripe.sessions.get(expSessionId)!.status = 'expired';
+    const expEvent = signedStripeWebhook(stripeEvent('checkout.session.expired', { id: expSessionId, payment_status: 'unpaid' }));
+    await request(server())
+      .post('/api/webhooks/stripe')
+      .set('Content-Type', 'application/json')
+      .set('Stripe-Signature', expEvent.header)
+      .send(expEvent.payload)
+      .expect(200);
+    const expDetail = await aminaGet(`/api/giving/contributions/${exp.body.id}`).expect(200);
+    assert.equal(expDetail.body.contribution.status, 'AWAITING_PAYMENT');
+    assert.equal(expDetail.body.payment.status, 'EXPIRED');
+    const retry = await aminaPost(`/api/giving/contributions/${exp.body.id}/payments`, { channel: 'STRIPE' }).expect(201);
+    assert.notEqual(retry.body.paymentId, expStart.body.paymentId);
+    assert.notEqual(retry.body.redirectUrl, expStart.body.redirectUrl);
+    const retrySessionId = (retry.body.redirectUrl as string).split('/').pop() as string;
+    fakeStripe.pay(retrySessionId);
+
+    // Reconciliation on read: no webhook is delivered; opening the gift asks Stripe and confirms it.
+    const reconciled = await aminaGet(`/api/giving/contributions/${exp.body.id}`).expect(200);
+    assert.equal(reconciled.body.contribution.status, 'CONFIRMED');
+    assert.equal(reconciled.body.contribution.channel, 'STRIPE');
+    assert.equal(reconciled.body.payment.status, 'SUCCEEDED');
+    assert.ok(await prisma.ledgerEntry.findUnique({ where: { contributionId: exp.body.id } }));
+
+    // Zakat through Stripe confirms too, and its audit row still reveals nothing about the fund.
+    const zakatCard = await aminaPost('/api/giving/contributions', { fundKind: 'ZAKAT', amountMinor: 40_000, method: 'CARD' }).expect(201);
+    const zStart = await aminaPost(`/api/giving/contributions/${zakatCard.body.id}/payments`, { channel: 'STRIPE' }).expect(201);
+    const zSessionId = (zStart.body.redirectUrl as string).split('/').pop() as string;
+    fakeStripe.pay(zSessionId);
+    const zEvent = signedStripeWebhook(stripeEvent('checkout.session.completed', { id: zSessionId }));
+    await request(server())
+      .post('/api/webhooks/stripe')
+      .set('Content-Type', 'application/json')
+      .set('Stripe-Signature', zEvent.header)
+      .send(zEvent.payload)
+      .expect(200);
+    const zAudit = await prisma.auditLog.findFirst({ where: { action: 'giving.confirmed', targetId: zakatCard.body.id } });
+    assert.equal(zAudit?.actorId, null);
+    assert.equal(zAudit?.metadata, null, 'Zakat audit metadata stays empty for automatic confirmations too');
+    assert.equal((await aminaGet(`/api/giving/contributions/${zakatCard.body.id}`).expect(200)).body.contribution.status, 'CONFIRMED');
+
+    // Starting the wrong channel on a gift is refused cleanly.
+    const bank = await aminaPost('/api/giving/contributions', { fundKind: 'ZAKAT', amountMinor: 20_000, method: 'BANK' }).expect(201);
+    await aminaPost(`/api/giving/contributions/${bank.body.id}/payments`, { channel: 'STRIPE' }).expect(400);
+    await aminaPost(`/api/giving/contributions/${bank.body.id}/payments`, { channel: 'DARAJA' }).expect(400);
+  });
+
+  await t.test('payments: Daraja M-Pesa prompts confirm automatically and never on trust', async () => {
+    const waterBefore = (await aminaGet('/api/projects/prj-water').expect(200)).body.raisedMinor as number;
+
+    const gift = await aminaPost('/api/giving/contributions', {
+      fundKind: 'PROJECT',
+      projectId: 'prj-water',
+      amountMinor: 60_000,
+      method: 'MPESA'
+    }).expect(201);
+    const giftId = gift.body.id as string;
+    const pushesBefore = fakeDaraja.pushes.length;
+
+    // Wrong channel for a bank gift is refused; cents cannot be sent by M-Pesa.
+    const bank = await aminaPost('/api/giving/contributions', { fundKind: 'ZAKAT', amountMinor: 20_000, method: 'BANK' }).expect(201);
+    await aminaPost(`/api/giving/contributions/${bank.body.id}/payments`, { channel: 'DARAJA' }).expect(400);
+    const cents = await aminaPost('/api/giving/contributions', { fundKind: 'ZAKAT', amountMinor: 20_050, method: 'MPESA' }).expect(201);
+    await aminaPost(`/api/giving/contributions/${cents.body.id}/payments`, { channel: 'DARAJA' }).expect(400);
+
+    const started = await aminaPost(`/api/giving/contributions/${giftId}/payments`, { channel: 'DARAJA' }).expect(201);
+    assert.equal(started.body.channel, 'DARAJA');
+    assert.equal(started.body.status, 'PENDING');
+    assert.equal(started.body.redirectUrl, null);
+    assert.equal(fakeDaraja.pushes.length, pushesBefore + 1);
+    const push = fakeDaraja.pushes[fakeDaraja.pushes.length - 1]!;
+    assert.equal(push.body.BusinessShortCode, '174379');
+    assert.equal(push.body.TransactionType, 'CustomerPayBillOnline');
+    assert.equal(push.body.Amount, 600);
+    assert.equal(push.body.PartyA, '254712345678');
+    assert.equal(push.body.PhoneNumber, '254712345678');
+    assert.equal(push.body.PartyB, '174379');
+    assert.equal(push.body.AccountReference, gift.body.paymentCode);
+    assert.match(push.callbackUrl, /^http:\/\/127\.0\.0\.1:4000\/api\/webhooks\/daraja\/stk\/[0-9a-f]{48}$/);
+
+    // Double tap within the window reuses the prompt instead of ringing the phone twice.
+    const again = await aminaPost(`/api/giving/contributions/${giftId}/payments`, { channel: 'DARAJA' }).expect(201);
+    assert.equal(again.body.paymentId, started.body.paymentId);
+    assert.equal(fakeDaraja.pushes.length, pushesBefore + 1);
+
+    // A callback with a made-up token is acknowledged and ignored.
+    const bogus = stkCallback({ checkoutRequestId: push.checkoutRequestId, resultCode: 0, amountMinor: 60_000, receipt: 'SJFAKE0001' });
+    await request(server()).post('/api/webhooks/daraja/stk/0000deadbeef').send(bogus).expect(200);
+    assert.equal(await prisma.ledgerEntry.findUnique({ where: { contributionId: giftId } }), null);
+
+    // Safaricom still says "processing": the callback claims success but nothing is confirmed yet.
+    fakeDaraja.queryStates.set(push.checkoutRequestId, 'pending');
+    const callback = stkCallback({ checkoutRequestId: push.checkoutRequestId, resultCode: 0, amountMinor: 60_000, receipt: 'SJ11AB34CD' });
+    await request(server()).post(fakeDaraja.callbackPath(push)).send(callback).expect(200);
+    const stillPending = await aminaGet(`/api/giving/contributions/${giftId}`).expect(200);
+    assert.equal(stillPending.body.contribution.status, 'AWAITING_PAYMENT');
+    assert.equal(await prisma.ledgerEntry.findUnique({ where: { contributionId: giftId } }), null);
+
+    // Now the status query confirms it. Delivering the callback again confirms the gift exactly once.
+    fakeDaraja.queryStates.set(push.checkoutRequestId, 'success');
+    await request(server()).post(fakeDaraja.callbackPath(push)).send(callback).expect(200);
+    const confirmed = await aminaGet(`/api/giving/contributions/${giftId}`).expect(200);
+    assert.equal(confirmed.body.contribution.status, 'CONFIRMED');
+    assert.equal(confirmed.body.contribution.channel, 'DARAJA');
+    assert.equal(confirmed.body.contribution.receiptNumber, `RCPT-${confirmed.body.contribution.reference}`);
+    assert.equal(confirmed.body.payment.status, 'SUCCEEDED');
+    const entry = await prisma.ledgerEntry.findUniqueOrThrow({ where: { contributionId: giftId } });
+    assert.equal(entry.channel, 'DARAJA');
+    assert.equal(entry.providerRef, 'SJ11AB34CD');
+    assert.equal(entry.amountMinor, 60_000);
+    assert.equal(entry.createdById, null);
+    const audit = await prisma.auditLog.findFirst({ where: { action: 'giving.confirmed', targetId: giftId } });
+    assert.equal(audit?.actorId, null);
+    assert.deepEqual(audit?.metadata, { fundKind: 'PROJECT', channel: 'DARAJA', automatic: true });
+    assert.ok(
+      await prisma.notification.findFirst({
+        where: { userId: aminaId, kind: 'GIVING', title: `Gift confirmed · RCPT-${confirmed.body.contribution.reference}` }
+      })
+    );
+    assert.equal((await aminaGet('/api/projects/prj-water').expect(200)).body.raisedMinor, waterBefore + 60_000);
+
+    // Replay changes nothing; a different M-Pesa receipt on the same confirmed gift is parked for the treasurer.
+    await request(server()).post(fakeDaraja.callbackPath(push)).send(callback).expect(200);
+    assert.equal(await prisma.ledgerEntry.count({ where: { contributionId: giftId } }), 1);
+    const secondPay = await prisma.payment.create({
+      data: {
+        contributionId: giftId,
+        channel: 'DARAJA',
+        status: 'PENDING',
+        amountMinor: 60_000,
+        currency: 'KES',
+        providerTxnId: 'ws_CO_dup',
+        callbackToken: 'dup-token-000',
+        payerPhone: MEMBER_PHONE
+      }
+    });
+    const dupCallback = stkCallback({ checkoutRequestId: 'ws_CO_dup', resultCode: 0, amountMinor: 60_000, receipt: 'SJ22CD56EF' });
+    await request(server()).post('/api/webhooks/daraja/stk/dup-token-000').send(dupCallback).expect(200);
+    const dup = await prisma.payment.findUniqueOrThrow({ where: { id: secondPay.id } });
+    assert.equal(dup.status, 'NEEDS_REVIEW');
+    assert.equal(dup.failureCode, 'duplicate_payment');
+    assert.equal(await prisma.ledgerEntry.count({ where: { contributionId: giftId } }), 1);
+    assert.ok(
+      await prisma.notification.findFirst({ where: { userId: treasurerId, kind: 'GIVING', title: 'A second M-Pesa payment arrived' } })
+    );
+
+    // A cancelled prompt fails with M-Pesa's own reason and leaves the gift payable.
+    const cancelledGift = await aminaPost('/api/giving/contributions', {
+      fundKind: 'SADAQAH',
+      causeId: 'cause-welfare',
+      amountMinor: 30_000,
+      method: 'MPESA'
+    }).expect(201);
+    const cStart = await aminaPost(`/api/giving/contributions/${cancelledGift.body.id}/payments`, { channel: 'DARAJA' }).expect(201);
+    const cPush = fakeDaraja.pushes[fakeDaraja.pushes.length - 1]!;
+    await request(server())
+      .post(fakeDaraja.callbackPath(cPush))
+      .send(stkCallback({ checkoutRequestId: cPush.checkoutRequestId, resultCode: 1032 }))
+      .expect(200);
+    const cDetail = await aminaGet(`/api/giving/contributions/${cancelledGift.body.id}`).expect(200);
+    assert.equal(cDetail.body.contribution.status, 'AWAITING_PAYMENT');
+    assert.equal(cDetail.body.payment.status, 'FAILED');
+    assert.equal(cDetail.body.payment.failureReason, 'You cancelled the M-Pesa prompt on your phone.');
+    assert.equal(await prisma.ledgerEntry.findUnique({ where: { contributionId: cancelledGift.body.id } }), null);
+
+    // Retrying sends a fresh prompt; when the status query says cancelled, the claim is refused.
+    const cRetry = await aminaPost(`/api/giving/contributions/${cancelledGift.body.id}/payments`, { channel: 'DARAJA' }).expect(201);
+    assert.notEqual(cRetry.body.paymentId, cStart.body.paymentId);
+    assert.equal(fakeDaraja.pushes.length, pushesBefore + 3);
+    const rPush = fakeDaraja.pushes[fakeDaraja.pushes.length - 1]!;
+    assert.notEqual(rPush.checkoutRequestId, cPush.checkoutRequestId);
+    fakeDaraja.queryStates.set(rPush.checkoutRequestId, 'cancelled');
+    await request(server())
+      .post(fakeDaraja.callbackPath(rPush))
+      .send(stkCallback({ checkoutRequestId: rPush.checkoutRequestId, resultCode: 0, amountMinor: 30_000, receipt: 'SJ33EF78GH' }))
+      .expect(200);
+    const qDetail = await aminaGet(`/api/giving/contributions/${cancelledGift.body.id}`).expect(200);
+    assert.equal(qDetail.body.contribution.status, 'AWAITING_PAYMENT');
+    assert.equal(qDetail.body.payment.status, 'FAILED');
+    assert.equal(qDetail.body.payment.failureReason, 'You cancelled the M-Pesa prompt on your phone.');
+
+    // An amount that does not match the gift is parked for review, never confirmed.
+    const mismatchGift = await aminaPost('/api/giving/contributions', { fundKind: 'ZAKAT', amountMinor: 45_000, method: 'MPESA' }).expect(201);
+    await aminaPost(`/api/giving/contributions/${mismatchGift.body.id}/payments`, { channel: 'DARAJA' }).expect(201);
+    const mPush = fakeDaraja.pushes[fakeDaraja.pushes.length - 1]!;
+    fakeDaraja.queryStates.set(mPush.checkoutRequestId, 'success');
+    await request(server())
+      .post(fakeDaraja.callbackPath(mPush))
+      .send(stkCallback({ checkoutRequestId: mPush.checkoutRequestId, resultCode: 0, amountMinor: 40_000, receipt: 'SJ44GH90IJ' }))
+      .expect(200);
+    const mDetail = await aminaGet(`/api/giving/contributions/${mismatchGift.body.id}`).expect(200);
+    assert.equal(mDetail.body.contribution.status, 'AWAITING_PAYMENT');
+    assert.equal(mDetail.body.payment.status, 'NEEDS_REVIEW');
+    assert.equal(await prisma.ledgerEntry.findUnique({ where: { contributionId: mismatchGift.body.id } }), null);
+    assert.ok(await prisma.notification.findFirst({ where: { userId: treasurerId, kind: 'GIVING', title: 'M-Pesa payment needs review' } }));
+
+    // Reconciliation on read: the callback never arrives, but opening the gift asks Safaricom and confirms it.
+    const quietGift = await aminaPost('/api/giving/contributions', {
+      fundKind: 'PROJECT',
+      projectId: 'prj-water',
+      amountMinor: 25_000,
+      method: 'MPESA'
+    }).expect(201);
+    const qStart = await aminaPost(`/api/giving/contributions/${quietGift.body.id}/payments`, { channel: 'DARAJA' }).expect(201);
+    const qPush = fakeDaraja.pushes[fakeDaraja.pushes.length - 1]!;
+    fakeDaraja.queryStates.set(qPush.checkoutRequestId, 'success');
+    await prisma.payment.update({ where: { id: qStart.body.paymentId }, data: { createdAt: new Date(Date.now() - 30_000) } });
+    const quiet = await aminaGet(`/api/giving/contributions/${quietGift.body.id}`).expect(200);
+    assert.equal(quiet.body.contribution.status, 'CONFIRMED');
+    assert.equal(quiet.body.contribution.channel, 'DARAJA');
+    assert.equal(quiet.body.payment.status, 'SUCCEEDED');
+    const quietEntry = await prisma.ledgerEntry.findUniqueOrThrow({ where: { contributionId: quietGift.body.id } });
+    assert.equal(quietEntry.channel, 'DARAJA');
+    assert.equal(quietEntry.providerRef, null, 'no receipt yet: it comes with the callback');
+    // The callback arrives late: the receipt is attached to the same payment, still one ledger entry.
+    const late = stkCallback({ checkoutRequestId: qPush.checkoutRequestId, resultCode: 0, amountMinor: 25_000, receipt: 'SJ55IJ12KL' });
+    await request(server()).post(fakeDaraja.callbackPath(qPush)).send(late).expect(200);
+    const latePayment = await prisma.payment.findUniqueOrThrow({ where: { id: qStart.body.paymentId } });
+    assert.equal(latePayment.providerRef, 'SJ55IJ12KL');
+    assert.equal(await prisma.ledgerEntry.count({ where: { contributionId: quietGift.body.id } }), 1);
+    assert.equal((await aminaGet('/api/projects/prj-water').expect(200)).body.raisedMinor, waterBefore + 60_000 + 25_000);
+
+    // The OAuth token was cached: many pushes and queries, one token request.
+    assert.equal(fakeDaraja.tokenRequests(), 1);
   });
 });

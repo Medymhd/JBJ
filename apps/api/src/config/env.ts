@@ -13,6 +13,16 @@ const booleanFlag = (fallback: 'true' | 'false') =>
     .default(fallback)
     .transform((value) => value === 'true');
 
+/** An env var that .env files may leave as an empty line; empty means "not set". */
+const optionalText = z.preprocess(
+  (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
+  z.string().trim().optional()
+);
+const optionalUrl = z.preprocess(
+  (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
+  z.string().trim().url().optional()
+);
+
 const envSchema = z
   .object({
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
@@ -45,7 +55,28 @@ const envSchema = z
     GIVING_BANK_ACCOUNT_NAME: z.string().trim().optional(),
     GIVING_BANK_ACCOUNT_NUMBER: z.string().trim().optional(),
     GIVING_BANK_BRANCH: z.string().trim().optional(),
-    GIVING_BANK_SWIFT: z.string().trim().optional()
+    GIVING_BANK_SWIFT: z.string().trim().optional(),
+    // Stripe (card, Apple Pay, Google Pay through hosted Checkout). The
+    // channel is off until both the secret key and the webhook signing secret
+    // are present. `sk_test_` keys run in test mode and the Give sheet says so.
+    STRIPE_SECRET_KEY: optionalText,
+    STRIPE_WEBHOOK_SECRET: optionalText,
+    // Tests and local QA only: point the Stripe SDK at a local stand-in API.
+    STRIPE_API_BASE: optionalUrl,
+    // Daraja (M-Pesa STK push). Off until every value below is present.
+    // sandbox uses Safaricom's sandbox; production uses the live shortcode.
+    DARAJA_ENV: z.enum(['sandbox', 'production']).default('sandbox'),
+    DARAJA_CONSUMER_KEY: optionalText,
+    DARAJA_CONSUMER_SECRET: optionalText,
+    DARAJA_SHORTCODE: optionalText,
+    DARAJA_PASSKEY: optionalText,
+    // CustomerPayBillOnline (paybill) or CustomerBuyGoodsOnline (till / Buy Goods).
+    // The same shortcode and type are used for the prompt and the status query.
+    DARAJA_STK_TYPE: z.enum(['paybill', 'till']).default('paybill'),
+    // Tests and local QA only: point Daraja calls at a local stand-in API and
+    // choose the public origin wrapped around callback paths.
+    DARAJA_API_BASE: optionalUrl,
+    DARAJA_CALLBACK_BASE: optionalUrl
   })
   .superRefine((env, ctx) => {
     if (env.JOBS_DRIVER === 'bullmq' && !env.REDIS_URL) {
@@ -67,6 +98,13 @@ const envSchema = z
         code: 'custom',
         path: ['AUTH_SECRET'],
         message: 'Generate a real AUTH_SECRET before running in production.'
+      });
+    }
+    if (env.NODE_ENV === 'production' && (env.STRIPE_API_BASE || env.DARAJA_API_BASE)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['STRIPE_API_BASE'],
+        message: 'Provider API base overrides are for tests and local QA only; unset them in production.'
       });
     }
   })

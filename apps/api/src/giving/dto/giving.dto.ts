@@ -1,7 +1,14 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { ContributionFrequency, ContributionStatus, FundKind, PaymentMethod } from '@prisma/client';
+import {
+  ContributionFrequency,
+  ContributionStatus,
+  FundKind,
+  PaymentChannel,
+  PaymentMethod,
+  PaymentStatus
+} from '@prisma/client';
 import { Transform } from 'class-transformer';
-import { IsEnum, IsInt, IsOptional, IsString, Length, Max, MaxLength, Min } from 'class-validator';
+import { IsEnum, IsIn, IsInt, IsOptional, IsString, Length, Max, MaxLength, Min } from 'class-validator';
 import {
   CONTRIBUTION_NOTE_MAX,
   DECLINE_REASON_MAX,
@@ -39,10 +46,10 @@ export class CreateContributionDto {
   @MaxLength(50)
   projectId?: string;
 
-  @ApiProperty({ minimum: MIN_CONTRIBUTION_MINOR, maximum: MAX_CONTRIBUTION_MINOR, description: 'Amount in minor units (pence).' })
+  @ApiProperty({ minimum: MIN_CONTRIBUTION_MINOR, maximum: MAX_CONTRIBUTION_MINOR, description: 'Amount in cents (KES).' })
   @IsInt({ message: 'Enter a valid amount.' })
-  @Min(MIN_CONTRIBUTION_MINOR, { message: 'Minimum gift is £1.' })
-  @Max(MAX_CONTRIBUTION_MINOR, { message: 'For a gift over £100,000, speak to the treasurer.' })
+  @Min(MIN_CONTRIBUTION_MINOR, { message: 'Minimum gift is KES 100.' })
+  @Max(MAX_CONTRIBUTION_MINOR, { message: 'For a gift over KES 1,000,000, speak to the treasurer.' })
   amountMinor!: number;
 
   @ApiPropertyOptional({ enum: ContributionFrequency, default: ContributionFrequency.ONE_OFF })
@@ -50,7 +57,10 @@ export class CreateContributionDto {
   @IsEnum(ContributionFrequency)
   frequency?: ContributionFrequency;
 
-  @ApiProperty({ enum: PaymentMethod })
+  @ApiProperty({
+    enum: PaymentMethod,
+    description: 'MPESA or BANK for the manual "I have paid" flow; CARD starts a Stripe Checkout payment attempt.'
+  })
   @IsEnum(PaymentMethod)
   method!: PaymentMethod;
 
@@ -131,13 +141,22 @@ export class ContributionDto {
   @ApiProperty() id!: string;
   @ApiProperty({ example: 'JBJ-4F8A21CD', description: 'Your private gift reference; quote it with your payment.' })
   reference!: string;
+  @ApiPropertyOptional({
+    type: String,
+    nullable: true,
+    example: 'JBJ5K7QP',
+    description: 'Short account reference for M-Pesa (Paybill account number / prompt reference); at most 8 characters.'
+  })
+  paymentCode!: string | null;
   @ApiProperty({ enum: FundKind }) fundKind!: FundKind;
   @ApiPropertyOptional({ type: ContributionCauseDto, nullable: true }) cause!: ContributionCauseDto | null;
   @ApiPropertyOptional({ type: ContributionProjectDto, nullable: true }) project!: ContributionProjectDto | null;
-  @ApiProperty({ description: 'Amount in minor units (pence).' }) amountMinor!: number;
-  @ApiProperty({ example: 'GBP' }) currency!: string;
+  @ApiProperty({ description: 'Amount in cents (KES).' }) amountMinor!: number;
+  @ApiProperty({ example: 'KES' }) currency!: string;
   @ApiProperty({ enum: ContributionFrequency }) frequency!: ContributionFrequency;
   @ApiProperty({ enum: PaymentMethod }) method!: PaymentMethod;
+  @ApiProperty({ enum: PaymentChannel, description: 'How the gift was settled; MANUAL until an automatic channel confirms it.' })
+  channel!: PaymentChannel;
   @ApiProperty({ enum: ContributionStatus }) status!: ContributionStatus;
   @ApiPropertyOptional({ type: String, nullable: true }) paymentReference!: string | null;
   @ApiPropertyOptional({ type: String, nullable: true }) note!: string | null;
@@ -145,10 +164,58 @@ export class ContributionDto {
   @ApiPropertyOptional({ type: String, format: 'date-time', nullable: true }) confirmedAt!: Date | null;
   @ApiPropertyOptional({ type: String, format: 'date-time', nullable: true }) declinedAt!: Date | null;
   @ApiPropertyOptional({ type: String, nullable: true }) declineReason!: string | null;
-  @ApiPropertyOptional({ type: String, nullable: true, description: 'Issued when the treasurer confirms the gift.' })
+  @ApiPropertyOptional({
+    type: String,
+    nullable: true,
+    description: 'Issued when the treasurer or the verified payment provider confirms the gift.'
+  })
   receiptNumber!: string | null;
   @ApiProperty() createdAt!: Date;
   @ApiProperty() updatedAt!: Date;
+}
+
+export class GivingChannelsDto {
+  @ApiProperty({ enum: ['off', 'sandbox', 'live'], description: 'M-Pesa prompt (Daraja STK) availability.' })
+  mpesa!: 'off' | 'sandbox' | 'live';
+  @ApiProperty({ enum: ['off', 'test', 'live'], description: 'Card (Stripe Checkout) availability; test means test keys.' })
+  card!: 'off' | 'test' | 'live';
+}
+
+export class StartPaymentDto {
+  @ApiProperty({
+    enum: [PaymentChannel.STRIPE, PaymentChannel.DARAJA],
+    description: 'STRIPE opens a hosted Checkout Session; DARAJA sends an M-Pesa prompt to your registered phone.'
+  })
+  @IsIn([PaymentChannel.STRIPE, PaymentChannel.DARAJA], { message: 'Choose card or M-Pesa.' })
+  channel!: PaymentChannel;
+}
+
+export class StartedPaymentDto {
+  @ApiProperty() paymentId!: string;
+  @ApiProperty({ enum: PaymentChannel }) channel!: PaymentChannel;
+  @ApiProperty({ enum: PaymentStatus }) status!: PaymentStatus;
+  @ApiPropertyOptional({ type: String, nullable: true, description: 'Hosted Checkout URL to open for STRIPE payments.' })
+  redirectUrl!: string | null;
+  @ApiPropertyOptional({ type: String, nullable: true, description: 'What the member should do next (e.g. check their phone).' })
+  message!: string | null;
+}
+
+export class PaymentSummaryDto {
+  @ApiProperty() id!: string;
+  @ApiProperty({ enum: PaymentChannel }) channel!: PaymentChannel;
+  @ApiProperty({ enum: PaymentStatus }) status!: PaymentStatus;
+  @ApiPropertyOptional({ type: String, nullable: true, description: 'Checkout URL while a card session is still open.' })
+  redirectUrl!: string | null;
+  @ApiPropertyOptional({ type: String, nullable: true }) failureReason!: string | null;
+  @ApiPropertyOptional({ type: String, format: 'date-time', nullable: true }) expiresAt!: Date | null;
+  @ApiPropertyOptional({ type: String, format: 'date-time', nullable: true }) succeededAt!: Date | null;
+  @ApiProperty() createdAt!: Date;
+}
+
+export class ContributionDetailDto {
+  @ApiProperty({ type: ContributionDto }) contribution!: ContributionDto;
+  @ApiPropertyOptional({ type: PaymentSummaryDto, nullable: true, description: 'The latest payment attempt, when one exists.' })
+  payment!: PaymentSummaryDto | null;
 }
 
 export class ContributionListDto {
