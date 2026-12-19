@@ -35,6 +35,24 @@ enum OtpPurpose {
   LOGIN
 }
 
+enum PostKind {
+  NOTE
+  ANNOUNCEMENT
+}
+
+enum ReportReason {
+  SPAM
+  DISRESPECT
+  PRIVATE_INFO
+  OTHER
+}
+
+enum ReportStatus {
+  OPEN
+  RESOLVED
+  DISMISSED
+}
+
 model Branch {
   id          String       @id @default(cuid())
   name        String       @unique
@@ -95,9 +113,88 @@ model User {
   invitationsSent Invitation[] @relation("InvitationsSent")
   auditLogs       AuditLog[]   @relation("AuditActor")
   photo           UserPhoto?
+  posts           Post[]       @relation("PostsAuthored")
+  postsRemoved    Post[]       @relation("PostsRemoved")
+  comments        Comment[]    @relation("CommentsAuthored")
+  commentsRemoved Comment[]    @relation("CommentsRemoved")
+  reactions       Reaction[]
+  reportsFiled    PostReport[] @relation("ReportsFiled")
+  reportsReviewed PostReport[] @relation("ReportsReviewed")
 
   @@index([status])
   @@index([branchId])
+}
+
+// The community feed: one table for member notes and committee notices, one
+// for comments. Both are soft-removed so the committee's audit trail keeps
+// pointing at something; a removed row is never returned again.
+model Post {
+  id          String    @id @default(cuid())
+  authorId    String
+  author      User      @relation("PostsAuthored", fields: [authorId], references: [id], onDelete: Cascade)
+  kind        PostKind  @default(NOTE)
+  body        String
+  removedAt   DateTime?
+  removedById String?
+  removedBy   User?     @relation("PostsRemoved", fields: [removedById], references: [id], onDelete: SetNull)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  comments    Comment[]
+  reactions   Reaction[]
+  reports     PostReport[]
+
+  @@index([createdAt])
+  @@index([kind, createdAt])
+  @@index([authorId])
+}
+
+model Comment {
+  id          String    @id @default(cuid())
+  postId      String
+  post        Post      @relation(fields: [postId], references: [id], onDelete: Cascade)
+  authorId    String
+  author      User      @relation("CommentsAuthored", fields: [authorId], references: [id], onDelete: Cascade)
+  body        String
+  removedAt   DateTime?
+  removedById String?
+  removedBy   User?     @relation("CommentsRemoved", fields: [removedById], references: [id], onDelete: SetNull)
+  createdAt   DateTime  @default(now())
+
+  @@index([postId, createdAt])
+  @@index([authorId])
+}
+
+// One reaction per member per post (the heart), toggled on and off.
+model Reaction {
+  postId    String
+  post      Post     @relation(fields: [postId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@id([postId, userId])
+  @@index([userId])
+}
+
+// A member reports a post; a committee member or super admin settles it.
+// A member can hold only one report per post.
+model PostReport {
+  id           String       @id @default(cuid())
+  postId       String
+  post         Post         @relation(fields: [postId], references: [id], onDelete: Cascade)
+  reporterId   String
+  reporter     User         @relation("ReportsFiled", fields: [reporterId], references: [id], onDelete: Cascade)
+  reason       ReportReason
+  note         String?
+  status       ReportStatus @default(OPEN)
+  reviewedById String?
+  reviewedBy   User?        @relation("ReportsReviewed", fields: [reviewedById], references: [id], onDelete: SetNull)
+  reviewedAt   DateTime?
+  createdAt    DateTime     @default(now())
+
+  @@unique([postId, reporterId])
+  @@index([status, createdAt])
+  @@index([postId])
 }
 
 // Profile photos live in Postgres for the concept: one row per member, capped

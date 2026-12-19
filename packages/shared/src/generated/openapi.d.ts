@@ -346,6 +346,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/members": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The member directory: active members only, no phone numbers or emails
+         * @description Supports free-text search across name, household, town and branch, plus an optional branch filter.
+         */
+        get: operations["MembersController_listDirectory"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/members/branches": {
         parameters: {
             query?: never;
@@ -374,6 +394,143 @@ export interface paths {
         get: operations["MembersController_avatar"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/community/posts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The community feed, newest first; supports `filter=notices`, `cursor` and `limit` */
+        get: operations["CommunityController_listPosts"];
+        put?: never;
+        /** Share a note, or a notice from the committee or a super admin */
+        post: operations["CommunityController_createPost"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/community/posts/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove your own post, or any post as a moderator */
+        delete: operations["CommunityController_removePost"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/community/posts/{id}/comments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Comment on a post */
+        post: operations["CommunityController_createComment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/community/comments/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove your own comment, or any comment as a moderator */
+        delete: operations["CommunityController_removeComment"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/community/posts/{id}/reaction": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Toggle your reaction on a post */
+        post: operations["CommunityController_toggleReaction"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/community/posts/{id}/report": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Report a post to the committee */
+        post: operations["CommunityController_reportPost"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/community/reports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Open post reports, newest first (committee and super admins) */
+        get: operations["CommunityController_listReports"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/community/reports/{id}/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Settle an open report as resolved or dismissed (committee and super admins) */
+        post: operations["CommunityController_resolveReport"];
         delete?: never;
         options?: never;
         head?: never;
@@ -638,6 +795,143 @@ export interface components {
              * @example data:image/jpeg;base64,/9j/4AAQSkZJRgABAQ…
              */
             image: string;
+        };
+        DirectoryMemberDto: {
+            id: string;
+            /** @example Amina Abdalla */
+            fullName: string;
+            /** @example AA */
+            initials: string;
+            avatarUrl?: string | null;
+            /** @enum {string} */
+            role: "MEMBER" | "COMMITTEE" | "TREASURER" | "SUPER_ADMIN";
+            branch?: components["schemas"]["BranchDto"] | null;
+            /** @example Abdalla household */
+            household?: string | null;
+            bio?: string | null;
+            /** @example Mombasa */
+            location?: string | null;
+            /** Format: date-time */
+            joinedAt: string;
+        };
+        DirectoryPageDto: {
+            members: components["schemas"]["DirectoryMemberDto"][];
+            /** @description How many active members match the search. */
+            total: number;
+            /** @description True when more members match than were returned; narrow the search. */
+            truncated: boolean;
+        };
+        PostAuthorDto: {
+            id: string;
+            /** @example Amina Abdalla */
+            fullName: string;
+            /** @example AA */
+            initials: string;
+            /** @description Same-origin URL of the profile photo, or null when the member has none */
+            avatarUrl?: string | null;
+            /** @enum {string} */
+            role: "MEMBER" | "COMMITTEE" | "TREASURER" | "SUPER_ADMIN";
+        };
+        CommentDto: {
+            id: string;
+            body: string;
+            author: components["schemas"]["PostAuthorDto"];
+            /** Format: date-time */
+            createdAt: string;
+            /** @description True when the signed-in member wrote this comment. */
+            mine: boolean;
+            /** @description True when the signed-in member may remove this comment (their own, or a moderator). */
+            canRemove: boolean;
+        };
+        PostDto: {
+            id: string;
+            /** @enum {string} */
+            kind: "NOTE" | "ANNOUNCEMENT";
+            body: string;
+            author: components["schemas"]["PostAuthorDto"];
+            /** Format: date-time */
+            createdAt: string;
+            /** @description How many members have reacted. */
+            reactionCount: number;
+            /** @description True when the signed-in member has reacted. */
+            reacted: boolean;
+            /** @description Visible comments on this post. */
+            commentCount: number;
+            comments: components["schemas"]["CommentDto"][];
+            /** @description True when the signed-in member wrote this post. */
+            mine: boolean;
+            /** @description True when the signed-in member may remove this post. */
+            canRemove: boolean;
+            /** @description True when the signed-in member has an open report on this post. */
+            reported: boolean;
+        };
+        PostPageDto: {
+            posts: components["schemas"]["PostDto"][];
+            /** @description Pass as `cursor` to fetch the next (older) page; null on the last page. */
+            nextCursor?: string | null;
+        };
+        CreatePostDto: {
+            /** @example The monthly food drive is this Saturday after Maghrib. */
+            body: string;
+            /**
+             * @description ANNOUNCEMENT is accepted only from the committee or a super admin.
+             * @default NOTE
+             * @enum {string}
+             */
+            kind: "NOTE" | "ANNOUNCEMENT";
+        };
+        RemovedContentDto: {
+            id: string;
+            /** Format: date-time */
+            removedAt: string;
+        };
+        CreateCommentDto: {
+            body: string;
+        };
+        ReactionDto: {
+            reacted: boolean;
+            count: number;
+        };
+        ReportPostDto: {
+            /** @enum {string} */
+            reason: "SPAM" | "DISRESPECT" | "PRIVATE_INFO" | "OTHER";
+            /** @description Optional context for the committee. */
+            note?: string;
+        };
+        ReportFiledDto: {
+            id: string;
+            /** @enum {string} */
+            reason: "SPAM" | "DISRESPECT" | "PRIVATE_INFO" | "OTHER";
+            /** Format: date-time */
+            createdAt: string;
+        };
+        ReportReporterDto: {
+            id: string;
+            fullName: string;
+        };
+        ReportDto: {
+            id: string;
+            postId: string;
+            /** @description The reported post as it currently reads. */
+            postBody: string;
+            postAuthor: components["schemas"]["PostAuthorDto"];
+            reporter: components["schemas"]["ReportReporterDto"];
+            /** @enum {string} */
+            reason: "SPAM" | "DISRESPECT" | "PRIVATE_INFO" | "OTHER";
+            note?: string | null;
+            /** Format: date-time */
+            createdAt: string;
+        };
+        ResolveReportDto: {
+            /** @enum {string} */
+            status: "RESOLVED" | "DISMISSED";
+        };
+        ReportResolvedDto: {
+            id: string;
+            /** @enum {string} */
+            status: "OPEN" | "RESOLVED" | "DISMISSED";
+            /** Format: date-time */
+            reviewedAt?: string | null;
         };
     };
     responses: never;
@@ -1458,6 +1752,45 @@ export interface operations {
             };
         };
     };
+    MembersController_listDirectory: {
+        parameters: {
+            query?: {
+                /** @description Matches name, household, town or branch; each word must match one of them. */
+                q?: string;
+                /** @description Branch id from GET /api/members/branches. */
+                branchId?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DirectoryPageDto"];
+                };
+            };
+            /** @description Validation error */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No valid session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     MembersController_listBranches: {
         parameters: {
             query?: never;
@@ -1515,6 +1848,414 @@ export interface operations {
             };
             /** @description No profile photo was found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    CommunityController_listPosts: {
+        parameters: {
+            query?: {
+                /** @description `notices` returns committee announcements only. */
+                filter?: "all" | "notices";
+                /** @description The `nextCursor` from the previous page. */
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PostPageDto"];
+                };
+            };
+            /** @description No valid session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Signed in, but this action is not allowed for this member */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    CommunityController_createPost: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreatePostDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PostDto"];
+                };
+            };
+            /** @description Validation error */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No valid session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Only the committee and super admins can post a notice */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    CommunityController_removePost: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RemovedContentDto"];
+                };
+            };
+            /** @description No valid session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not your post */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Post not found or already removed */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    CommunityController_createComment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateCommentDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CommentDto"];
+                };
+            };
+            /** @description Validation error */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No valid session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Signed in, but this action is not allowed for this member */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Post not found or removed */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    CommunityController_removeComment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RemovedContentDto"];
+                };
+            };
+            /** @description No valid session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not your comment */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Comment not found or already removed */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    CommunityController_toggleReaction: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReactionDto"];
+                };
+            };
+            /** @description No valid session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Signed in, but this action is not allowed for this member */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Post not found or removed */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    CommunityController_reportPost: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReportPostDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReportFiledDto"];
+                };
+            };
+            /** @description Validation error or your own post */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No valid session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Signed in, but this action is not allowed for this member */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Post not found or removed */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description You have already reported this post */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    CommunityController_listReports: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReportDto"][];
+                };
+            };
+            /** @description No valid session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Signed in, but this action is not allowed for this member */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    CommunityController_resolveReport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResolveReportDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReportResolvedDto"];
+                };
+            };
+            /** @description No valid session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Signed in, but this action is not allowed for this member */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Report not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Report was already reviewed */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

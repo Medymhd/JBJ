@@ -4,9 +4,10 @@ import type { Request } from 'express';
 import { AuditService } from '../audit/audit.service';
 import { requestMeta, type AuthUser } from '../common/auth-user';
 import { PrismaService } from '../prisma/prisma.service';
+import type { DirectoryPageDto, ListDirectoryQueryDto } from './dto/directory.dto';
 import type { BranchDto } from './dto/profile.dto';
 import type { UpdateMeDto } from './dto/update-me.dto';
-import { profileInclude, toProfile } from './profile';
+import { initialsOf, profileInclude, toProfile } from './profile';
 
 /** Largest decoded photo the API stores; the web app sends far less than this. */
 export const MAX_AVATAR_BYTES = 1_200_000;
@@ -52,6 +53,66 @@ export class MembersService {
       orderBy: { name: 'asc' },
       select: { id: true, name: true, location: true }
     });
+  }
+
+  /**
+   * The member directory: active members only, alphabetical, and without any
+   * contact details. Every word in `q` must appear in the name, household,
+   * town or branch.
+   */
+  async listDirectory(query: ListDirectoryQueryDto): Promise<DirectoryPageDto> {
+    const tokens = (query.q ?? '').split(/\s+/).filter(Boolean).slice(0, 5);
+    const where: Prisma.UserWhereInput = {
+      status: UserStatus.ACTIVE,
+      ...(query.branchId ? { branchId: query.branchId } : {}),
+      ...(tokens.length > 0
+        ? {
+            AND: tokens.map((token) => {
+              const match = { contains: token, mode: 'insensitive' as const };
+              return {
+                OR: [
+                  { fullName: match },
+                  { household: match },
+                  { location: match },
+                  { branch: { is: { name: match } } }
+                ]
+              };
+            })
+          }
+        : {})
+    };
+
+    const limit = query.limit ?? 100;
+    const [rows, total] = await this.prisma.$transaction([
+      this.prisma.user.findMany({
+        where,
+        orderBy: { fullName: 'asc' },
+        take: limit,
+        include: { branch: true, photo: { select: { updatedAt: true } } }
+      }),
+      this.prisma.user.count({ where })
+    ]);
+
+    return {
+      members: rows.map((member) => ({
+        id: member.id,
+        fullName: member.fullName,
+        initials: initialsOf(member.fullName),
+        avatarUrl: member.photo
+          ? `/api/members/${encodeURIComponent(member.id)}/avatar?v=${member.photo.updatedAt.getTime()}`
+          : null,
+        role: member.role,
+        branch: member.branch
+          ? { id: member.branch.id, name: member.branch.name, location: member.branch.location }
+          : null,
+        household: member.household,
+        bio: member.bio,
+        location: member.location,
+        joinedAt: member.createdAt
+      })),
+      total,
+      truncated: total > rows.length
+    };
   }
 
   /** PATCH /api/me: members edit their own profile; role and phone stay with the committee. */

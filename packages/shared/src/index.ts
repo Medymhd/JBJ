@@ -1,4 +1,5 @@
 export * from './client';
+export * from './community';
 export * from './password';
 export * from './phone';
 export * from './roles';

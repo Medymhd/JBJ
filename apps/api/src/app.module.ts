@@ -6,6 +6,7 @@ import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { AdminModule } from './admin/admin.module';
 import { AuditModule } from './audit/audit.module';
 import { AuthModule } from './auth/auth.module';
+import { CommunityModule } from './community/community.module';
 import { RolesGuard } from './auth/roles.guard';
 import { SessionGuard } from './auth/session.guard';
 import { OriginGuard } from './common/guards/origin.guard';
@@ -43,7 +44,8 @@ import { SmsModule } from './sms/sms.module';
     HealthModule,
     AuthModule,
     AdminModule,
-    MembersModule
+    MembersModule,
+    CommunityModule
   ],
   providers: [
     { provide: APP_GUARD, useClass: ThrottlerGuard },

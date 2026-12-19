@@ -1,5 +1,6 @@
 import 'reflect-metadata';
 import assert from 'node:assert/strict';
+import { createHash, randomBytes } from 'node:crypto';
 import { after, before, test } from 'node:test';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { InvitationStatus, OtpPurpose, PrismaClient, Role, UserStatus } from '@prisma/client';
@@ -71,6 +72,19 @@ async function inviteAndRegister(
   return { invite, lookup: lookup.body, started: started.body, verify: verified.body, user: completed.body };
 }
 
+/** A signed-in request agent without spending the login rate limit: a real Session row and cookie. */
+async function sessionCookieFor(userId: string) {
+  const token = randomBytes(24).toString('base64url');
+  await prisma.session.create({
+    data: {
+      userId,
+      tokenHash: createHash('sha256').update(token).digest('hex'),
+      expiresAt: new Date(Date.now() + 86_400_000)
+    }
+  });
+  return `jbj_session=${token}`;
+}
+
 before(async () => {
   process.env.NODE_ENV = 'test';
   process.env.DATABASE_URL = TEST_DATABASE_URL;
@@ -92,6 +106,10 @@ before(async () => {
 
   prisma = new PrismaClient({ datasources: { db: { url: TEST_DATABASE_URL } } });
   await prisma.auditLog.deleteMany();
+  await prisma.postReport.deleteMany();
+  await prisma.reaction.deleteMany();
+  await prisma.comment.deleteMany();
+  await prisma.post.deleteMany();
   await prisma.session.deleteMany();
   await prisma.otpChallenge.deleteMany();
   await prisma.invitation.deleteMany();
@@ -657,5 +675,255 @@ test('invite-only membership lifecycle', async (t) => {
 
     // A request body above the JSON limit is refused instead of crashing the API.
     await committeeAgent.put('/api/me/avatar').send({ image: `data:image/jpeg;base64,${'A'.repeat(2_100_000)}` }).expect(413);
+  });
+
+  await t.test('the directory lists active members only and never their contact details', async () => {
+    await request(server()).get('/api/members').expect(401);
+
+    const cookie = await sessionCookieFor(aminaId);
+    const asMember = (url: string) => request(server()).get(url).set('Cookie', cookie);
+
+    const all = await asMember('/api/members').expect(200);
+    assert.equal(all.body.total, 4);
+    assert.equal(all.body.truncated, false);
+    assert.deepEqual(
+      all.body.members.map((member: { fullName: string }) => member.fullName),
+      ['Amina Abdalla', 'Halima Salim', 'Yusuf Mohamed', 'Yusuf Said']
+    );
+    for (const member of all.body.members) {
+      assert.equal(member.phone, undefined);
+      assert.equal(member.email, undefined);
+      assert.equal(member.status, undefined);
+      assert.equal('passwordHash' in member, false);
+    }
+
+    const rejected = await prisma.user.findUniqueOrThrow({ where: { phone: '+254744000004' }, select: { id: true } });
+    assert.ok(!all.body.members.some((member: { id: string }) => member.id === rejected.id));
+
+    // Search spans name, household, town and branch; every word must match.
+    const byName = await asMember('/api/members?q=yusuf').expect(200);
+    assert.equal(byName.body.total, 2);
+    const byHousehold = await asMember('/api/members?q=baloch').expect(200);
+    assert.equal(byHousehold.body.total, 1);
+    assert.equal(byHousehold.body.members[0].fullName, 'Yusuf Said');
+    const byTown = await asMember('/api/members?q=mombasa').expect(200);
+    assert.equal(byTown.body.total, 3);
+    const twoWords = await asMember('/api/members?q=yusuf%20mombasa').expect(200);
+    assert.equal(twoWords.body.total, 1);
+    assert.equal(twoWords.body.members[0].fullName, 'Yusuf Said');
+    const nobody = await asMember('/api/members?q=zzzznobody').expect(200);
+    assert.deepEqual(nobody.body, { members: [], total: 0, truncated: false });
+
+    const branchFiltered = await asMember(`/api/members?branchId=${mumbaiBranchId}`).expect(200);
+    assert.equal(branchFiltered.body.total, 3);
+    assert.ok(branchFiltered.body.members.every((member: { branch: { id: string } }) => member.branch.id === mumbaiBranchId));
+
+    const capped = await asMember('/api/members?limit=2').expect(200);
+    assert.equal(capped.body.members.length, 2);
+    assert.equal(capped.body.total, 4);
+    assert.equal(capped.body.truncated, true);
+
+    await asMember('/api/members?limit=500').expect(400);
+    await asMember('/api/members?q=' + 'x'.repeat(81)).expect(400);
+  });
+
+  await t.test('community feed: posts, notices, comments, reactions, reports and moderation', async () => {
+    const docs = await request(server()).get('/api/docs/openapi.json').expect(200);
+    assert.ok(docs.body.paths['/api/community/posts']);
+    assert.ok(docs.body.paths['/api/members']);
+
+    await request(server()).get('/api/community/posts').expect(401);
+    await request(server()).post('/api/community/posts').send({ body: 'Anon' }).expect(401);
+
+    const cookie = await sessionCookieFor(aminaId);
+    const base = () => request(server());
+    const mGet = (url: string) => base().get(url).set('Cookie', cookie);
+    const mPost = (url: string, body: Record<string, unknown> = {}) =>
+      base().post(url).set('Cookie', cookie).set('Origin', ALLOWED_ORIGIN).send(body);
+    const mDelete = (url: string) => base().delete(url).set('Cookie', cookie).set('Origin', ALLOWED_ORIGIN);
+
+    // A member shares a note; whitespace is trimmed and badges stay server-computed.
+    const note = await mPost('/api/community/posts', { body: '  Alhamdulillah, the food drive is on Saturday.  ' }).expect(201);
+    assert.equal(note.body.body, 'Alhamdulillah, the food drive is on Saturday.');
+    assert.equal(note.body.kind, 'NOTE');
+    assert.equal(note.body.author.id, aminaId);
+    assert.equal(note.body.author.initials, 'AA');
+    assert.equal(note.body.author.role, 'MEMBER');
+    assert.equal(note.body.mine, true);
+    assert.equal(note.body.canRemove, true);
+    assert.deepEqual(
+      { reactionCount: note.body.reactionCount, reacted: note.body.reacted, commentCount: note.body.commentCount, reported: note.body.reported },
+      { reactionCount: 0, reacted: false, commentCount: 0, reported: false }
+    );
+    assert.deepEqual(note.body.comments, []);
+
+    await mPost('/api/community/posts', { body: 'A notice from a member', kind: 'ANNOUNCEMENT' }).expect(403);
+    await mPost('/api/community/posts', { body: '   ' }).expect(400);
+    await mPost('/api/community/posts', { body: 'x'.repeat(2001) }).expect(400);
+    await mPost('/api/community/posts', { body: 'Fine note', kind: 'POLL' }).expect(400);
+    await mPost('/api/community/posts', { body: 'Fine note', pinned: true }).expect(400);
+
+    const notice = await committeeAgent.post('/api/community/posts').send({ body: 'Monthly meeting after Asr on Sunday.', kind: 'ANNOUNCEMENT' }).expect(201);
+    assert.equal(notice.body.kind, 'ANNOUNCEMENT');
+    assert.equal(notice.body.author.role, 'COMMITTEE');
+    const adminNote = await admin.post('/api/community/posts').send({ body: 'Please remember the food drive.' }).expect(201);
+
+    const createdAudit = await prisma.auditLog.findFirst({ where: { action: 'community.post_created', targetId: notice.body.id } });
+    assert.equal(createdAudit?.actorId, committeeId);
+    // The audit row records the kind, never the text of the post.
+    assert.deepEqual(createdAudit?.metadata, { kind: 'ANNOUNCEMENT' });
+
+    // Newest first, two per page, walked with the cursor and no duplicates.
+    const page1 = await mGet('/api/community/posts?limit=2').expect(200);
+    assert.deepEqual(page1.body.posts.map((post: { id: string }) => post.id), [adminNote.body.id, notice.body.id]);
+    assert.equal(page1.body.nextCursor, notice.body.id);
+    const page2 = await mGet(`/api/community/posts?limit=2&cursor=${page1.body.nextCursor}`).expect(200);
+    assert.deepEqual(page2.body.posts.map((post: { id: string }) => post.id), [note.body.id]);
+    assert.equal(page2.body.nextCursor, null);
+    await mGet('/api/community/posts?limit=31').expect(400);
+    await mGet('/api/community/posts?filter=polls').expect(400);
+
+    const noticesOnly = await mGet('/api/community/posts?filter=notices').expect(200);
+    assert.deepEqual(noticesOnly.body.posts.map((post: { id: string }) => post.id), [notice.body.id]);
+
+    // Comments: anyone signed in can comment; the returned flags are per viewer.
+    const aminaComment = await mPost(`/api/community/posts/${notice.body.id}/comments`, { body: 'JazakAllah khair, I will be there.' }).expect(201);
+    assert.equal(aminaComment.body.mine, true);
+    assert.equal(aminaComment.body.canRemove, true);
+    const committeeComment = await committeeAgent
+      .post(`/api/community/posts/${note.body.id}/comments`)
+      .send({ body: 'Well said, Amina.' })
+      .expect(201);
+    const adminComment = await admin.post(`/api/community/posts/${note.body.id}/comments`).send({ body: 'Alhamdulillah.' }).expect(201);
+    await mPost(`/api/community/posts/${note.body.id}/comments`, { body: '   ' }).expect(400);
+    await mPost(`/api/community/posts/${note.body.id}/comments`, { body: 'x'.repeat(1001) }).expect(400);
+    await mPost('/api/community/posts/missing-post/comments', { body: 'Hello' }).expect(404);
+
+    const withComments = await mGet('/api/community/posts?limit=5').expect(200);
+    const aminPost = withComments.body.posts.find((post: { id: string }) => post.id === note.body.id);
+    assert.equal(aminPost.commentCount, 2);
+    assert.deepEqual(aminPost.comments.map((comment: { id: string }) => comment.id), [committeeComment.body.id, adminComment.body.id]);
+    // Amina is not a moderator: she cannot remove other members' comments.
+    assert.equal(aminPost.comments[0].canRemove, false);
+    assert.equal(aminPost.comments[1].canRemove, false);
+    assert.equal(aminPost.canRemove, true);
+
+    // Moderation: committee removes someone else's comment; ownership is enforced.
+    const removedComment = await committeeAgent
+      .delete(`/api/community/comments/${aminaComment.body.id}`)
+      .set('Origin', ALLOWED_ORIGIN)
+      .expect(200);
+    assert.equal(removedComment.body.id, aminaComment.body.id);
+    await mDelete(`/api/community/comments/${committeeComment.body.id}`).expect(403);
+    await committeeAgent.delete(`/api/community/comments/${aminaComment.body.id}`).expect(404);
+    const noticeAfter = await mGet('/api/community/posts?filter=notices').expect(200);
+    assert.equal(noticeAfter.body.posts[0].commentCount, 0);
+    assert.deepEqual(noticeAfter.body.posts[0].comments, []);
+    const commentAudit = await prisma.auditLog.findFirst({ where: { action: 'community.comment_removed', targetId: aminaComment.body.id } });
+    assert.equal(commentAudit?.actorId, committeeId);
+    assert.deepEqual(commentAudit?.metadata, { postId: notice.body.id, byAuthor: false });
+
+    // Reactions toggle per member and the count is shared.
+    assert.deepEqual((await mPost(`/api/community/posts/${notice.body.id}/reaction`).expect(200)).body, { reacted: true, count: 1 });
+    assert.deepEqual((await mPost(`/api/community/posts/${notice.body.id}/reaction`).expect(200)).body, { reacted: false, count: 0 });
+    assert.deepEqual((await admin.post(`/api/community/posts/${notice.body.id}/reaction`).expect(200)).body, { reacted: true, count: 1 });
+    assert.deepEqual((await mPost(`/api/community/posts/${notice.body.id}/reaction`).expect(200)).body, { reacted: true, count: 2 });
+    const reactedView = await mGet('/api/community/posts?filter=notices').expect(200);
+    assert.equal(reactedView.body.posts[0].reactionCount, 2);
+    assert.equal(reactedView.body.posts[0].reacted, true);
+    const committeeView = await committeeAgent.get('/api/community/posts?filter=notices').expect(200);
+    assert.equal(committeeView.body.posts[0].reactionCount, 2);
+    assert.equal(committeeView.body.posts[0].reacted, false);
+    await mPost('/api/community/posts/missing-post/reaction').expect(404);
+
+    // Reports: one per member per post, never your own, committee-only inbox.
+    const report = await mPost(`/api/community/posts/${adminNote.body.id}/report`, {
+      reason: 'DISRESPECT',
+      note: '  This post is unkind.  '
+    }).expect(201);
+    assert.equal(report.body.reason, 'DISRESPECT');
+    await mPost(`/api/community/posts/${adminNote.body.id}/report`, { reason: 'SPAM' }).expect(409);
+    await mPost(`/api/community/posts/${note.body.id}/report`, { reason: 'SPAM' }).expect(400);
+    await mPost(`/api/community/posts/${adminNote.body.id}/report`, { reason: 'BORING' }).expect(400);
+    await mPost(`/api/community/posts/${adminNote.body.id}/report`, { reason: 'SPAM', note: 'x'.repeat(401) }).expect(400);
+    await mPost('/api/community/posts/missing-post/report', { reason: 'SPAM' }).expect(404);
+
+    await mGet('/api/community/reports').expect(403);
+    const openReports = await committeeAgent.get('/api/community/reports').expect(200);
+    assert.equal(openReports.body.length, 1);
+    assert.equal(openReports.body[0].postId, adminNote.body.id);
+    assert.equal(openReports.body[0].postBody, 'Please remember the food drive.');
+    assert.equal(openReports.body[0].postAuthor.fullName, 'Yusuf Mohamed');
+    assert.equal(openReports.body[0].reporter.fullName, 'Amina Abdalla');
+    assert.equal(openReports.body[0].reason, 'DISRESPECT');
+    assert.equal(openReports.body[0].note, 'This post is unkind.');
+
+    const filedAudit = await prisma.auditLog.findFirst({ where: { action: 'community.report_filed', targetId: adminNote.body.id } });
+    assert.equal(filedAudit?.actorId, aminaId);
+    // The note may hold personal details; the audit row keeps only the category.
+    assert.deepEqual(filedAudit?.metadata, { reason: 'DISRESPECT' });
+
+    const resolved = await committeeAgent
+      .post(`/api/community/reports/${report.body.id}/resolve`)
+      .send({ status: 'DISMISSED' })
+      .expect(200);
+    assert.equal(resolved.body.status, 'DISMISSED');
+    assert.ok(resolved.body.reviewedAt);
+    await committeeAgent.post(`/api/community/reports/${report.body.id}/resolve`).send({ status: 'RESOLVED' }).expect(409);
+    await committeeAgent.post(`/api/community/reports/${report.body.id}/resolve`).send({ status: 'OPEN' }).expect(400);
+    await committeeAgent.post('/api/community/reports/missing-report/resolve').send({ status: 'RESOLVED' }).expect(404);
+    const resolveAudit = await prisma.auditLog.findFirst({ where: { action: 'community.report_resolved' } });
+    assert.equal(resolveAudit?.actorId, committeeId);
+    assert.deepEqual(resolveAudit?.metadata, { reportId: report.body.id, status: 'DISMISSED', reason: 'DISRESPECT' });
+
+    assert.deepEqual((await committeeAgent.get('/api/community/reports').expect(200)).body, []);
+    // The reporter keeps the "Reported" state even after the report is settled.
+    const reportedView = await mGet('/api/community/posts?limit=5').expect(200);
+    assert.equal(reportedView.body.posts.find((post: { id: string }) => post.id === adminNote.body.id).reported, true);
+
+    // Removing posts: own only unless a moderator; open reports settle with the post.
+    await mDelete(`/api/community/posts/${notice.body.id}`).expect(403);
+    const removedOwn = await mDelete(`/api/community/posts/${note.body.id}`).expect(200);
+    assert.equal(removedOwn.body.id, note.body.id);
+    const storedNote = await prisma.post.findUniqueOrThrow({ where: { id: note.body.id } });
+    assert.ok(storedNote.removedAt);
+    assert.equal(storedNote.removedById, aminaId);
+    await mDelete(`/api/community/posts/${note.body.id}`).expect(404);
+
+    const reportedPost = await admin.post('/api/community/posts').send({ body: 'A post that will be reported.' }).expect(201);
+    const openReport = await committeeAgent
+      .post(`/api/community/posts/${reportedPost.body.id}/report`)
+      .send({ reason: 'SPAM' })
+      .expect(201);
+    await committeeAgent.delete(`/api/community/posts/${reportedPost.body.id}`).set('Origin', ALLOWED_ORIGIN).expect(200);
+    assert.deepEqual((await committeeAgent.get('/api/community/reports').expect(200)).body, []);
+    const closedReport = await prisma.postReport.findUniqueOrThrow({ where: { id: openReport.body.id } });
+    assert.equal(closedReport.status, 'RESOLVED');
+    assert.equal(closedReport.reviewedById, committeeId);
+    const removalAudit = await prisma.auditLog.findFirst({ where: { action: 'community.post_removed', targetId: reportedPost.body.id } });
+    assert.equal(removalAudit?.actorId, committeeId);
+    // A moderator removed someone else's post; the open report settled with it.
+    assert.deepEqual(removalAudit?.metadata, { kind: 'NOTE', byAuthor: false, reportsClosed: 1 });
+
+    const feed = await mGet('/api/community/posts?limit=10').expect(200);
+    const feedIds = feed.body.posts.map((post: { id: string }) => post.id);
+    assert.ok(!feedIds.includes(note.body.id));
+    assert.ok(!feedIds.includes(reportedPost.body.id));
+    assert.ok(feedIds.includes(adminNote.body.id));
+    assert.ok(feedIds.includes(notice.body.id));
+    await mDelete('/api/community/posts/missing-post').expect(404);
+
+    const actions = new Set(
+      (await admin.get('/api/admin/audit?limit=200').expect(200)).body.map((entry: { action: string }) => entry.action)
+    );
+    for (const action of [
+      'community.post_created',
+      'community.post_removed',
+      'community.comment_removed',
+      'community.report_filed',
+      'community.report_resolved'
+    ]) {
+      assert.ok(actions.has(action), `missing audit action ${action}`);
+    }
   });
 });

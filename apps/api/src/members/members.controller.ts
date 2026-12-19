@@ -1,5 +1,6 @@
-import { Controller, Get, Param, Res } from '@nestjs/common';
+import { Controller, Get, Param, Query, Res } from '@nestjs/common';
 import {
+  ApiBadRequestResponse,
   ApiCookieAuth,
   ApiNotFoundResponse,
   ApiOkResponse,
@@ -11,6 +12,7 @@ import {
 import type { Response } from 'express';
 import type { AuthUser } from '../common/auth-user';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
+import { DirectoryPageDto, ListDirectoryQueryDto } from './dto/directory.dto';
 import { BranchDto } from './dto/profile.dto';
 import { MembersService } from './members.service';
 
@@ -20,6 +22,17 @@ import { MembersService } from './members.service';
 @Controller('members')
 export class MembersController {
   constructor(private readonly members: MembersService) {}
+
+  @Get()
+  @ApiOperation({
+    summary: 'The member directory: active members only, no phone numbers or emails',
+    description: 'Supports free-text search across name, household, town and branch, plus an optional branch filter.'
+  })
+  @ApiOkResponse({ type: DirectoryPageDto })
+  @ApiBadRequestResponse({ description: 'Validation error' })
+  listDirectory(@Query() query: ListDirectoryQueryDto) {
+    return this.members.listDirectory(query);
+  }
 
   @Get('branches')
   @ApiOperation({ summary: 'Branches a member can choose from' })

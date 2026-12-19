@@ -9,3 +9,11 @@ export type CreatedInvitation = components['schemas']['InvitationCreatedDto'];
 export type InviteInfo = components['schemas']['InviteInfoDto'];
 export type AuditEntry = components['schemas']['AuditEntryDto'];
 export type Role = Profile['role'];
+
+// Directory and community feed contracts, generated from the API document.
+export type DirectoryMember = components['schemas']['DirectoryMemberDto'];
+export type DirectoryPage = components['schemas']['DirectoryPageDto'];
+export type Post = components['schemas']['PostDto'];
+export type PostPage = components['schemas']['PostPageDto'];
+export type PostComment = components['schemas']['CommentDto'];
+export type CommunityReport = components['schemas']['ReportDto'];

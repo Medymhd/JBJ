@@ -1,45 +1,27 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useForm } from 'react-hook-form';
-import { zodResolver } from '@hookform/resolvers/zod';
-import type { z } from 'zod';
-import { Check, Copy, MailPlus, ShieldAlert, UserPlus, X } from 'lucide-react';
-import {
-  ROLE_LABELS,
-  ROLES,
-  apiErrorMessage,
-  canManageMembers,
-  createInvitationSchema,
-  prettyPhone
-} from '@jbj/shared';
+import { Check, Copy, ShieldAlert, X } from 'lucide-react';
+import { ROLE_LABELS, apiErrorMessage, canManageMembers, prettyPhone } from '@jbj/shared';
 import {
   Avatar,
   Button,
   Card,
-  Dialog,
-  DialogClose,
-  DialogContent,
-  DialogTrigger,
-  Field,
   FormAlert,
   Input,
   PageHead,
   Pill,
-  Select,
   Spinner,
   Tabs,
   TabsContent,
   TabsList,
   TabsTrigger
 } from '@jbj/ui';
+import { InviteMemberDialog } from '../components/InviteMemberDialog';
 import { api, unwrap } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { firstName, formatDate, formatDateTime, greeting, humaniseAction } from '../lib/format';
 import type { AuditEntry, Branch, CreatedInvitation, Invitation, Profile } from '../lib/types';
-
-type InviteFormInput = z.input<typeof createInvitationSchema>;
-type InviteFormOutput = z.output<typeof createInvitationSchema>;
 
 const approvalsQuery = {
   queryKey: ['admin', 'approvals'] as const,
@@ -205,145 +187,6 @@ function ApprovalsPanel() {
 /* Invitations                                                         */
 /* ------------------------------------------------------------------ */
 
-function InviteDialog({
-  branches,
-  canAssignRoles,
-  onCreated
-}: {
-  branches: Branch[];
-  canAssignRoles: boolean;
-  onCreated: (invitation: CreatedInvitation) => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const [failure, setFailure] = useState<string | null>(null);
-
-  const form = useForm<InviteFormInput, unknown, InviteFormOutput>({
-    resolver: zodResolver(createInvitationSchema),
-    mode: 'onTouched',
-    defaultValues: { fullName: '', phone: '', role: 'MEMBER', branchId: '' }
-  });
-
-  const create = useMutation({
-    mutationFn: async (values: InviteFormOutput) =>
-      unwrap(
-        await api.POST('/api/admin/invitations', {
-          body: {
-            fullName: values.fullName,
-            phone: values.phone,
-            role: values.role,
-            branchId: values.branchId,
-            expiresInDays: 14
-          }
-        })
-      ),
-    onSuccess: (data) => {
-      handleOpen(false);
-      onCreated(data);
-    },
-    onError: (error) => setFailure(apiErrorMessage(error, 'Could not create the invitation. Try again in a moment.'))
-  });
-
-  function handleOpen(next: boolean) {
-    setOpen(next);
-    if (!next) {
-      form.reset();
-      setFailure(null);
-      create.reset();
-    }
-  }
-
-  return (
-    <Dialog open={open} onOpenChange={handleOpen}>
-      <DialogTrigger asChild>
-        <Button variant="primary" size="sm">
-          <UserPlus className="h-3.5 w-3.5" strokeWidth={1.8} /> Invite a member
-        </Button>
-      </DialogTrigger>
-      <DialogContent title="Invite a member" description="They receive a private link. Nobody can join JBJ without one.">
-        <form
-          noValidate
-          className="grid gap-3.5"
-          onSubmit={form.handleSubmit((values) => {
-            setFailure(null);
-            create.mutate(values);
-          })}
-        >
-          <Field label="Full name" htmlFor="invite-name" error={form.formState.errors.fullName?.message}>
-            <Input
-              id="invite-name"
-              autoComplete="off"
-              placeholder="Amina Abdalla"
-              invalid={Boolean(form.formState.errors.fullName)}
-              {...form.register('fullName')}
-            />
-          </Field>
-          <Field
-            label="Phone number"
-            htmlFor="invite-phone"
-            hint="Kenyan numbers can start with 07… We text the joining code to this number."
-            error={form.formState.errors.phone?.message}
-          >
-            <Input
-              id="invite-phone"
-              type="tel"
-              inputMode="tel"
-              autoComplete="off"
-              placeholder="0712 345 678"
-              invalid={Boolean(form.formState.errors.phone)}
-              {...form.register('phone')}
-            />
-          </Field>
-          <div className="grid gap-3.5 sm:grid-cols-2">
-            <Field
-              label="Role"
-              htmlFor="invite-role"
-              hint={canAssignRoles ? undefined : 'Only a super admin can invite for another role.'}
-              error={form.formState.errors.role?.message}
-            >
-              <Select id="invite-role" {...form.register('role')}>
-                {(canAssignRoles ? ROLES : (['MEMBER'] as const)).map((role) => (
-                  <option key={role} value={role}>
-                    {ROLE_LABELS[role]}
-                  </option>
-                ))}
-              </Select>
-            </Field>
-            <Field label="Branch" optional htmlFor="invite-branch" error={form.formState.errors.branchId?.message}>
-              <Select id="invite-branch" {...form.register('branchId')}>
-                <option value="">No branch yet</option>
-                {branches.map((branch) => (
-                  <option key={branch.id} value={branch.id}>
-                    {branch.name}
-                  </option>
-                ))}
-              </Select>
-            </Field>
-          </div>
-          {failure ? <FormAlert>{failure}</FormAlert> : null}
-          <div className="mt-1 flex items-center justify-end gap-2">
-            <DialogClose asChild>
-              <Button type="button" variant="ghost" size="sm">
-                Cancel
-              </Button>
-            </DialogClose>
-            <Button type="submit" variant="primary" disabled={create.isPending}>
-              {create.isPending ? (
-                <>
-                  <Spinner /> Creating…
-                </>
-              ) : (
-                <>
-                  <MailPlus className="h-3.5 w-3.5" strokeWidth={1.8} /> Create invitation
-                </>
-              )}
-            </Button>
-          </div>
-        </form>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
 function statusPill(invitation: Invitation) {
   if (invitation.status === 'ACCEPTED') return <Pill tone="green">Accepted</Pill>;
   if (invitation.status === 'REVOKED') return <Pill tone="plain">Withdrawn</Pill>;
@@ -487,7 +330,7 @@ function InvitationsPanel({ canAssignRoles }: { canAssignRoles: boolean }) {
           Invitations are single-use and expire after 14 days. Committee members can invite members; only a super admin can invite for another role.
         </span>
         {branches.data ? (
-          <InviteDialog
+          <InviteMemberDialog
             branches={branches.data}
             canAssignRoles={canAssignRoles}
             onCreated={(invitation) => {
