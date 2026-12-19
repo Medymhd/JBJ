@@ -9,11 +9,21 @@
 # Redis for a single node.
 #
 # The service was first published as `jbj-concept` (https://jbj-concept.onrender.com).
-# It is no longer a concept, so the blueprint now targets `jbj-live`. To move the
-# existing service: rename it in Render Dashboard -> Settings -> Name to `jbj-live`
-# (its URL becomes https://jbj-live.onrender.com and DATABASE_URL/AUTH_SECRET are
-# kept), then sync this blueprint. Re-point Stripe and Daraja webhooks, and reissue
-# any invitation links shared under the old host.
+# It is no longer a concept, so the blueprint now targets `jbj-live`.
+#
+# IMPORTANT: Render fixes a web service's onrender.com subdomain when the service
+# is created. Renaming an existing service only changes its display name; its URL
+# stays the same. To actually get https://jbj-live.onrender.com:
+#   1. Copy DATABASE_URL, AUTH_SECRET and any optional provider variables from the
+#      `jbj-concept` service's Environment tab.
+#   2. Delete that web service (do NOT delete the database: Neon or the Render
+#      Postgres still holds every row).
+#   3. Sync this blueprint (or New -> Blueprint). Render creates a fresh service
+#      named `jbj-live`, which gets the https://jbj-live.onrender.com subdomain.
+#   4. Paste the saved environment values, wait for the deploy, then re-point
+#      Stripe/Daraja webhooks and reissue invitation links shared under the old host.
+# Existing login cookies stop working because the origin changed, but all member,
+# project, giving and ledger data is untouched in the database.
 #
 # CONCEPT_AUTH_CODES stays "true" for now because a live host still has no real
 # SMS provider: with it off, invited members could not receive their one-time
