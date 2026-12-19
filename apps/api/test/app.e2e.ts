@@ -534,6 +534,9 @@ test('invite-only membership lifecycle', async (t) => {
   });
 
   await t.test('protected routes refuse anonymous callers', async () => {
+    // The production build never registers the showroom persona routes.
+    await request(server()).get('/api/showcase/personas').expect(404);
+    await request(server()).post('/api/showcase/login').send({ persona: 'member' }).expect(404);
     await request(server()).get('/api/auth/me').expect(401);
     await request(server()).get('/api/admin/approvals').expect(401);
     await request(server()).get('/api/admin/audit').expect(401);

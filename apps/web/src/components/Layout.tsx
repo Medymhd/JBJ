@@ -1,4 +1,4 @@
-import { Suspense, useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -315,6 +315,9 @@ function BottomNav() {
   );
 }
 
+// Showroom build only; dropped entirely from the normal production bundle.
+const ShowcaseBanner = __SHOWCASE__ ? lazy(() => import('../showcase/ShowcaseBanner')) : null;
+
 export default function Layout() {
   const { pathname } = useLocation();
   const mainRef = useRef<HTMLElement>(null);
@@ -332,6 +335,11 @@ export default function Layout() {
       <div className="app-content-offset flex min-w-0 flex-1 flex-col">
         <Topbar badges={badges} />
         <main ref={mainRef} className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain">
+          {ShowcaseBanner ? (
+            <Suspense fallback={null}>
+              <ShowcaseBanner />
+            </Suspense>
+          ) : null}
           <div key={pathname} className="animate-page-in mx-auto w-full max-w-[1180px] p-4 pt-3 pb-6 sm:p-5 lg:px-6 lg:py-[22px]">
             <Suspense fallback={<PageLoading />}>
               <Outlet />

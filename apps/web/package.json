@@ -6,7 +6,9 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
+    "build:showcase": "tsc -b && vite build --mode showcase --outDir dist-showcase --emptyOutDir",
     "preview": "vite preview",
+    "preview:showcase": "vite preview --mode showcase --outDir dist-showcase",
     "typecheck": "tsc -b --noEmit"
   },
   "dependencies": {

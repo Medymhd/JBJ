@@ -6,7 +6,10 @@
   "scripts": {
     "dev": "node --watch -r ts-node/register src/main.ts",
     "build": "tsc -p tsconfig.build.json",
+    "build:showcase": "tsc -p tsconfig.showcase.json",
     "start": "node dist/main.js",
+    "start:showcase": "node dist-showcase/showcase.js",
+    "db:seed:showcase": "tsx scripts/seed-showcase.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate deploy",

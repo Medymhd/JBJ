@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { Suspense, lazy, useState } from 'react';
 import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { useMutation } from '@tanstack/react-query';
 import { useForm } from 'react-hook-form';
@@ -34,6 +34,10 @@ import { useAuth } from '../lib/auth';
 
 const codeOnlySchema = verifyLoginOtpSchema.pick({ code: true });
 type CodeValues = z.infer<typeof codeOnlySchema>;
+
+// Showroom build only: the normal production bundle evaluates this to false,
+// so the dynamic import and all preview UI are dropped from the bundle.
+const ShowcaseEntry = __SHOWCASE__ ? lazy(() => import('../showcase/ShowcaseEntry')) : null;
 
 interface Failure {
   tone: 'error' | 'info';
@@ -310,6 +314,12 @@ export default function SignIn() {
           </Link>
           .
         </p>
+
+        {ShowcaseEntry ? (
+          <Suspense fallback={null}>
+            <ShowcaseEntry />
+          </Suspense>
+        ) : null}
       </div>
     </AuthLayout>
   );

@@ -218,8 +218,14 @@ export class GivingService {
     private readonly daraja: DarajaGateway
   ) {}
 
+  /** The showroom never moves real money, even if provider keys are present by mistake. */
+  private get showcaseMode(): boolean {
+    return this.config.get<boolean>('SHOWCASE_MODE') === true;
+  }
+
   /** Which automatic channels this deployment can offer right now. Manual giving is always available. */
   channels(): GivingChannelsDto {
+    if (this.showcaseMode) return { mpesa: 'off', card: 'off' };
     return { mpesa: this.daraja.mode, card: this.stripe.mode };
   }
 
@@ -240,7 +246,7 @@ export class GivingService {
   private async supportedCurrencies(rates?: Map<string, number>): Promise<string[]> {
     const published = rates ?? (await this.publishedRates());
     const candidates = [GIVING_CURRENCY, ...published.keys()].filter((code, index, all) => all.indexOf(code) === index);
-    const stripeList = this.stripe.enabled ? await this.stripe.supportedPresentmentCurrencies() : null;
+    const stripeList = this.stripe.enabled && !this.showcaseMode ? await this.stripe.supportedPresentmentCurrencies() : null;
     const allowed = stripeList ? candidates.filter((code) => code === GIVING_CURRENCY || stripeList.includes(code)) : candidates;
     const order = CURRENCY_CHOICES as readonly string[];
     return allowed.sort((a, b) => {
@@ -350,6 +356,7 @@ export class GivingService {
 
   instructions(): PaymentInstructionsDto {
     const value = (key: string) => {
+      if (this.showcaseMode) return null;
       const raw = this.config.get<string>(key)?.trim();
       return raw ? raw : null;
     };
@@ -375,7 +382,7 @@ export class GivingService {
   }
 
   async create(viewer: AuthUser, dto: CreateContributionDto): Promise<ContributionDto> {
-    if (dto.method === PaymentMethod.CARD && !this.stripe.enabled) {
+    if (dto.method === PaymentMethod.CARD && (!this.stripe.enabled || this.showcaseMode)) {
       throw new ServiceUnavailableException('Card giving is not available right now.');
     }
 
@@ -554,7 +561,7 @@ export class GivingService {
   }
 
   private async startStripePayment(viewer: AuthUser, contributionId: string): Promise<StartedPaymentDto> {
-    if (!this.stripe.enabled) throw new ServiceUnavailableException('Card giving is not available right now.');
+    if (!this.stripe.enabled || this.showcaseMode) throw new ServiceUnavailableException('Card giving is not available right now.');
     const row = await this.prisma.contribution.findFirst({
       where: { id: contributionId, userId: viewer.id },
       include: contributionInclude
@@ -665,7 +672,7 @@ export class GivingService {
   }
 
   private async startDarajaPayment(viewer: AuthUser, contributionId: string): Promise<StartedPaymentDto> {
-    if (!this.daraja.enabled) {
+    if (!this.daraja.enabled || this.showcaseMode) {
       throw new ServiceUnavailableException('M-Pesa prompts are not available right now. You can still pay via Paybill or Till.');
     }
     const row = await this.prisma.contribution.findFirst({

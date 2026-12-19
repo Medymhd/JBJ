@@ -22,6 +22,8 @@
     "db:migrate": "corepack pnpm --filter @jbj/api prisma:migrate",
     "db:dev": "corepack pnpm --filter @jbj/api prisma:dev",
     "db:seed": "corepack pnpm --filter @jbj/api db:seed",
+    "db:seed:showcase": "corepack pnpm --filter @jbj/api db:seed:showcase",
+    "build:showcase": "corepack pnpm --filter @jbj/shared build && corepack pnpm --filter @jbj/ui build && corepack pnpm --filter @jbj/web build:showcase && corepack pnpm --filter @jbj/api build:showcase",
     "test:api": "corepack pnpm --filter @jbj/api test:e2e"
   },
   "pnpm": {

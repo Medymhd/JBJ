@@ -47,6 +47,11 @@ const envSchema = z
     WEB_DIST_DIR: z.string().optional(),
     // Concept demos only: echoes one-time codes even with NODE_ENV=production.
     CONCEPT_AUTH_CODES: booleanFlag('false'),
+    // Showroom only: enables the one-tap demo personas and forces automatic
+    // payment channels and giving instructions off. The showcase entrypoint
+    // refuses to boot unless this is true, and the production entrypoint does
+    // not register the showcase routes at all.
+    SHOWCASE_MODE: booleanFlag('false'),
     // Manual giving channels shown in the app. Left empty until the committee
     // publishes real collection details; the "I have paid" flow still works.
     GIVING_PAYBILL: z.string().trim().optional(),

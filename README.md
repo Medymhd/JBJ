@@ -469,6 +469,8 @@ The build follows the architecture documents. Where the implementation deliberat
 
 35. **A member who forgot their password signs in with a one-time code, then sets a new one on Profile.** `PUT /api/me/password` takes only `newPassword` (min 6 characters, a letter, an uppercase letter and a number, shared policy), hashes it with Argon2id, and updates the signed-in member's own row — no old password is requested because the session already proves identity by password or one-time code. The same transaction revokes every other open session for that account (the session making the change stays usable) and writes an `auth.password_changed` audit row whose metadata holds only the count of sessions signed out, never password material. Profile's **Sign-in & security** card opens a dialog for the new password and its confirmation, with client-side policy and match checks and server errors shown in place. This closes the recovery loop while concept one-time codes are visible on screen; once a real SMS adapter is wired, the same flow works with a texted code. Self-service recovery for someone who cannot receive a code at all (a forgot-password link by email or SMS) is still open.
 
+36. **The showroom is a separate build on a separate database; production never carries demo data.** Instead of seeding demo people or money into live and wiping it later, the showroom is built by `pnpm build:showcase`: the API compiles `src/showcase.ts` to `dist-showcase/` (the showcase files are excluded from the production `tsconfig.build.json`) and the web builds `dist-showcase/` with Vite mode `showcase` (the `__SHOWCASE__` compile constant lets the normal production bundle drop the preview panel and its chunks entirely). Only the showcase build registers `GET /api/showcase/personas` and `POST /api/showcase/login`: the first lists the four seeded personas (Member Amira Salim, Committee Yusuf Mohamed, Treasurer Halima Abdalla, Super admin Idris Baloch), the second creates a normal session cookie only when `SHOWCASE_MODE=true` and the seeded placeholder phone exists. `SHOWCASE_MODE=true` also forces `GET /api/giving/channels` to `{ mpesa: 'off', card: 'off' }`, giving instructions to nulls, and refuses card/M-Pesa start attempts server-side even if provider keys are present. The showcase web bundle shows a sticky gold banner (“Showcase preview — demo family and demo money; not real records. This data is reset before handover.”) on every signed-in screen and a one-tap **Preview showcase** panel on sign-in; neither exists in the production bundle. `apps/api/scripts/seed-showcase.ts` refuses to run unless both `SHOWCASE_MODE=true` and `SHOWCASE_SEED_CONFIRM=jbj-showcase` are set, truncates every application table and seeds the fictional demo family: 26 users (24 active including the four personas, two pending approval) across eight branches, six exchange rates, five projects (75% / 48% / 76% / 10% / 100% funded from 68 contributions and 65 ledger entries), seven Sadaqah causes, 11 community posts with comments/hearts and one open report, eight events (published, proposed, cancelled and past) with RSVPs, three conversations, 11 notifications, two pending invitations and an audit trail. The production e2e suite asserts that `/api/showcase/*` returns 404. The showroom will run as a separate Render web service (`jbj-showcase`) on its own Neon branch/database, its own `AUTH_SECRET`, no real provider keys, `SERVE_WEB=true` and `WEB_DIST_DIR=apps/web/dist-showcase`; `jbj-live` stays clean. Production handover is a fresh provision from the repository plus an approved content pack, not a database wipe; this supersedes the earlier preview-on-live idea.
+
 ---
 
 ## Repository layout
@@ -658,6 +660,33 @@ Things worth knowing:
 - **What single-origin mode does.** With `SERVE_WEB=true` the API serves `apps/web/dist` (`WEB_DIST_DIR` overrides the path): hashed `/assets/*` is cached for a year as immutable, everything else revalidates (`no-cache`), extension-less `GET` routes fall back to `index.html`, and `/api/*` and missing files keep their normal API or 404 responses. If the web build is missing, the API logs a warning and serves the API only. The same mode works locally: run `corepack pnpm build`, then start the API with `SERVE_WEB=true NODE_ENV=production CONCEPT_AUTH_CODES=true RENDER_EXTERNAL_URL=http://127.0.0.1:4000 node apps/api/dist/main.js`.
 - **Render is the live-named single-node host, not the long-term production plan.** The architecture target stays Cloudflare + Caddy on the OVH VPS, as the architecture page says; the Neon database and the free Render instance are the small-family hosting step until then. Both this file and `render.yaml` use `jbj-live`; the old `https://jbj-concept.onrender.com` service stays live until a fresh `jbj-live` Blueprint service replaces it, because Render cannot change an existing service's onrender.com subdomain.
 
+### Showroom build (showcase)
+
+The showroom is a separate artifact and database, never the live environment (decision 36). It uses the same code and API but includes the one-tap persona routes and screens that the production build leaves out.
+
+```bash
+# 1. Build the showcase API + web bundles (dist-showcase/)
+corepack pnpm build:showcase
+
+# 2. With a dedicated showcase database URL (never jbj-live):
+#    apply migrations once, then seed/reset the fictional family
+DATABASE_URL='postgresql://…/jbj_showcase' corepack pnpm db:migrate
+SHOWCASE_MODE=true SHOWCASE_SEED_CONFIRM=jbj-showcase \
+  DATABASE_URL='postgresql://…/jbj_showcase' corepack pnpm db:seed:showcase
+
+# 3. Run the showcase server (single-origin; uses the showcase web build)
+SHOWCASE_MODE=true SERVE_WEB=true WEB_DIST_DIR=apps/web/dist-showcase \
+  DATABASE_URL='postgresql://…/jbj_showcase' AUTH_SECRET='…' \
+  RENDER_EXTERNAL_URL='http://127.0.0.1:4001' PORT=4001 \
+  NODE_ENV=production node apps/api/dist-showcase/showcase.js
+```
+
+- **Guards:** the showcase entrypoint refuses to boot without `SHOWCASE_MODE=true`; the seed script additionally requires `SHOWCASE_SEED_CONFIRM=jbj-showcase` and truncates every application table before seeding. Treat that command as showroom-only — never point it at the production `DATABASE_URL`.
+- **What the seed resets:** all demo users/personas, projects, causes, contributions/ledger/payments, posts, events, conversations, notifications, rates and audit rows. Rerun it before any stakeholder session to restore a pristine, current-dated showroom.
+- **What the showroom shows:** a gold preview banner on every signed-in screen, one-tap **Member / Committee / Treasurer / Super admin** entry on sign-in, and populated Community, Directory, Projects, Events, Give, Messages, Notifications, Profile and Administration screens using the demo family. Automatic card/M-Pesa channels are forced off even if provider keys are accidentally present.
+- **What never ships:** the production build (`pnpm build:web` / `pnpm build:api`) contains no showcase routes or preview chunks; the e2e suite asserts `/api/showcase/*` is 404 on the production app.
+- **Planned hosting:** a separate Render web service named `jbj-showcase` (build: `pnpm install` → `pnpm build:showcase`; start: `node apps/api/dist-showcase/showcase.js`) with its own Neon branch/database, `SERVE_WEB=true`, `WEB_DIST_DIR=apps/web/dist-showcase`, `SHOWCASE_MODE=true`, its own `AUTH_SECRET`, and no real Stripe/Daraja/SMS credentials. `jbj-live` stays untouched.
+
 ### Run the API
 
 The API lives in `apps/api`. It needs PostgreSQL; Redis is optional.
@@ -755,6 +784,7 @@ Copy `apps/api/.env.example` to `apps/api/.env`. Real environment variables over
 | `SERVE_WEB` | `false` | Single-origin mode: the API also serves the built web app from `apps/web/dist` (with SPA fallback; `/api/*` untouched). Used by the Render blueprint |
 | `WEB_DIST_DIR` | — | Path to the web build when it is not at `apps/web/dist` |
 | `CONCEPT_AUTH_CODES` | `false` | Concept demos only: returns one-time codes in API responses and logs them even when `NODE_ENV=production`. Never enable for real members |
+| `SHOWCASE_MODE` | `false` | Showroom build only: enables the one-tap demo personas and forces automatic payment channels and giving instructions off. Never set on `jbj-live`; the showcase entrypoint refuses to boot without it |
 | `GIVING_PAYBILL` | — | M-Pesa Paybill number shown in the giving sheet. Unset = the sheet says details are not published yet |
 | `GIVING_TILL` | — | M-Pesa Till (Buy Goods) number shown in the giving sheet |
 | `GIVING_BANK_NAME` | — | Bank name for bank transfer giving |
@@ -875,7 +905,7 @@ $env:TEST_DATABASE_URL=$env:DATABASE_URL
 corepack pnpm test:api
 ```
 
-The suite has twenty-eight tests and covers health and OpenAPI, anonymous access, the full invitation → OTP → password → approval → sign-in journey, OTP sign-in, logout, committee and treasurer boundaries, role changes, invitation withdrawal, audit filters, input validation, member profile edits and photos, the directory's search, privacy and branch rules, the community feed through reports, text search (`q`, including combination with `filter=notices` and the 80-character cap) and moderation, projects and their ledger-derived totals, events (suggest, publish, cancel, RSVP capacity and permissions), giving in KES (fund rules, references and payment codes, instructions, treasurer-only queue, confirm → ledger + receipt, decline → resubmit, Zakat privacy), direct messages (404 for outsiders, unread counts, read state), notifications (mark one, mark all), both automatic channels, the daily canon (`/api/daily` returns Arabic and English from the committed files, 6,236 verses and more than 14,000 hadiths, and the same selection to two members), treasurer-only flagged-payment review (`/api/giving/review` lists the mismatches and duplicates from the payment suites, and every other role gets 403), and password changes (`PUT /api/me/password`: policy validation, unknown fields refused, 401 without a session, other sessions revoked while the current one stays, the stored Argon2id hash matches only the new password, and the audit row carries no password). The daily test reads `apps/api/content/`, so run the suite from `apps/api` (the `test:api` script already does). The two payment suites run the real Stripe SDK and the real Daraja HTTP calls against small local stand-ins started by the test itself (no network, no accounts): hosted Checkout creation and reuse, signed webhooks, replay, amount mismatch, duplicate payment, expiry, reconciliation on read and Zakat audit privacy for Stripe; STK push fields, callback token and status-query verification, "processing" retries, cancellation reasons, amount mismatch, duplicate receipts, late receipt attachment, reconciliation on read and OAuth token caching for Daraja. For schema work, use `corepack pnpm --filter @jbj/api prisma:dev` or `corepack pnpm db:dev`; it reads `DATABASE_URL` and creates a new migration.
+The suite has twenty-eight tests and covers health and OpenAPI, anonymous access (including 404 for the showroom-only `/api/showcase/*` routes on the production app), the full invitation → OTP → password → approval → sign-in journey, OTP sign-in, logout, committee and treasurer boundaries, role changes, invitation withdrawal, audit filters, input validation, member profile edits and photos, the directory's search, privacy and branch rules, the community feed through reports, text search (`q`, including combination with `filter=notices` and the 80-character cap) and moderation, projects and their ledger-derived totals, events (suggest, publish, cancel, RSVP capacity and permissions), giving in KES (fund rules, references and payment codes, instructions, treasurer-only queue, confirm → ledger + receipt, decline → resubmit, Zakat privacy), direct messages (404 for outsiders, unread counts, read state), notifications (mark one, mark all), both automatic channels, the daily canon (`/api/daily` returns Arabic and English from the committed files, 6,236 verses and more than 14,000 hadiths, and the same selection to two members), treasurer-only flagged-payment review (`/api/giving/review` lists the mismatches and duplicates from the payment suites, and every other role gets 403), and password changes (`PUT /api/me/password`: policy validation, unknown fields refused, 401 without a session, other sessions revoked while the current one stays, the stored Argon2id hash matches only the new password, and the audit row carries no password). The daily test reads `apps/api/content/`, so run the suite from `apps/api` (the `test:api` script already does). The two payment suites run the real Stripe SDK and the real Daraja HTTP calls against small local stand-ins started by the test itself (no network, no accounts): hosted Checkout creation and reuse, signed webhooks, replay, amount mismatch, duplicate payment, expiry, reconciliation on read and Zakat audit privacy for Stripe; STK push fields, callback token and status-query verification, "processing" retries, cancellation reasons, amount mismatch, duplicate receipts, late receipt attachment, reconciliation on read and OAuth token caching for Daraja. For schema work, use `corepack pnpm --filter @jbj/api prisma:dev` or `corepack pnpm db:dev`; it reads `DATABASE_URL` and creates a new migration.
 
 ### Root scripts
 
@@ -898,7 +928,9 @@ Turborepo drives `dev:*`, `build:*`, `typecheck:*`, `build` and `typecheck`. It 
 | `db:migrate` | Apply committed migrations (`prisma migrate deploy`) |
 | `db:dev` | Create and apply a development migration (`prisma migrate dev`) |
 | `db:seed` | Upsert branches and, when seed env vars are set, the first super admin |
-| `test:api` | Compile and run the API end-to-end suite (twenty-eight tests) against `TEST_DATABASE_URL` |
+| `db:seed:showcase` | Showroom only: reset and seed the fictional demo family (requires `SHOWCASE_MODE=true` and `SHOWCASE_SEED_CONFIRM=jbj-showcase`; never run against production) |
+| `build:showcase` | Build the separate showroom artifacts: `apps/web/dist-showcase` and `apps/api/dist-showcase` |
+| `test:api` | Compile and run the API end-to-end suite (twenty-eight tests, including 404 for showcase routes in production) against `TEST_DATABASE_URL` |
 | `apps/api` `build-content` | `node apps/api/scripts/build-content.cjs` — rebuild the local canon under `apps/api/content/` from raw downloads in `apps/api/.content-sources/` (or `CONTENT_SOURCES_DIR`); not part of normal builds |
 
 ### Where to look first
@@ -926,6 +958,8 @@ Turborepo drives `dev:*`, `build:*`, `typecheck:*`, `build` and `typecheck`. It 
 - `apps/web/src/lib/currencies.ts` — `useCurrencies`, `convertMinor`, `fromKes`, `displayKes` and currency symbols behind the member's currency lens
 - `apps/web/src/lib/{hijri,prayer,islamic}.ts` — Umm al-Qura conversion, Mombasa prayer times/qibla, and Islamic occasions, greetings and reminders
 - `apps/api/src/daily/daily.service.ts` — picks and caches the day's verse and hadith from `apps/api/content/`; `apps/api/content/sources.json` lists upstream sources and hashes
+- `apps/web/src/showcase/` (`ShowcaseEntry.tsx`, `ShowcaseBanner.tsx`) — showroom-only UI, loaded lazily only when built with Vite mode `showcase`; `apps/web/vite.config.ts` defines `__SHOWCASE__`
+- `apps/api/src/showcase/` and `apps/api/src/showcase.ts` — the separate showroom API entrypoint and one-tap persona routes (excluded from the production build); `apps/api/scripts/seed-showcase.ts` — the guarded fictional-family seed/reset
 - `apps/api/src/giving/giving.service.ts` `review()` — the treasurer's flagged-payment list (`GET /api/giving/review`)
 - `apps/api/src/members/members.service.ts` `setPassword()` and `apps/web/src/pages/Profile.tsx` `ChangePasswordDialog` — the signed-in password reset (`PUT /api/me/password`)
 - `apps/api/src/common/throttler/redis-throttler.storage.ts` — optional shared rate-limit storage and its fail-soft fallback
