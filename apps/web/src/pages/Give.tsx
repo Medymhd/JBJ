@@ -1929,8 +1929,14 @@ export default function Give() {
                 <Heart className="h-3 w-3 text-jbj-emerald" strokeWidth={1.7} /> No public amounts, no leaderboards
               </span>
               <span className="flex items-center gap-1.5">
-                <Landmark className="h-3 w-3 text-jbj-emerald" strokeWidth={1.7} /> M-Pesa prompt, card and bank · manual Paybill/Till
-                always available
+                <Landmark className="h-3 w-3 text-jbj-emerald" strokeWidth={1.7} />
+                {mpesaAuto && cardOn
+                  ? 'M-Pesa prompt, card and bank · manual Paybill/Till always available'
+                  : cardOn
+                    ? 'Card and manual M-Pesa or bank · confirmed by card or the treasurer'
+                    : mpesaAuto
+                      ? 'M-Pesa prompt and manual Paybill or bank'
+                      : 'M-Pesa and bank transfer · confirmed by the treasurer'}
               </span>
             </div>
           </Card>
