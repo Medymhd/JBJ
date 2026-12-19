@@ -478,6 +478,11 @@ before(async () => {
   await prisma.projectUpdate.deleteMany({ where: { authorId: { not: null } } });
   await prisma.project.deleteMany({ where: { createdById: { not: null } } });
   await prisma.postReport.deleteMany();
+  await prisma.pollSelection.deleteMany();
+  await prisma.pollBallot.deleteMany();
+  await prisma.pollOption.deleteMany();
+  await prisma.poll.deleteMany();
+  await prisma.postAcknowledgement.deleteMany();
   await prisma.reaction.deleteMany();
   await prisma.comment.deleteMany();
   await prisma.post.deleteMany();
@@ -1212,10 +1217,26 @@ test('invite-only membership lifecycle', async (t) => {
     assert.deepEqual(commentAudit?.metadata, { postId: notice.body.id, byAuthor: false });
 
     // Reactions toggle per member and the count is shared.
-    assert.deepEqual((await mPost(`/api/community/posts/${notice.body.id}/reaction`).expect(200)).body, { reacted: true, count: 1 });
-    assert.deepEqual((await mPost(`/api/community/posts/${notice.body.id}/reaction`).expect(200)).body, { reacted: false, count: 0 });
-    assert.deepEqual((await admin.post(`/api/community/posts/${notice.body.id}/reaction`).expect(200)).body, { reacted: true, count: 1 });
-    assert.deepEqual((await mPost(`/api/community/posts/${notice.body.id}/reaction`).expect(200)).body, { reacted: true, count: 2 });
+    const firstReaction = await mPost(`/api/community/posts/${notice.body.id}/reaction`).expect(200);
+    assert.deepEqual(
+      { reacted: firstReaction.body.reacted, count: firstReaction.body.count, myReaction: firstReaction.body.myReaction },
+      { reacted: true, count: 1, myReaction: 'DUA' }
+    );
+    const removedReaction = await mPost(`/api/community/posts/${notice.body.id}/reaction`).expect(200);
+    assert.deepEqual(
+      { reacted: removedReaction.body.reacted, count: removedReaction.body.count, myReaction: removedReaction.body.myReaction },
+      { reacted: false, count: 0, myReaction: null }
+    );
+    const adminReaction = await admin.post(`/api/community/posts/${notice.body.id}/reaction`).send({}).expect(200);
+    assert.deepEqual(
+      { reacted: adminReaction.body.reacted, count: adminReaction.body.count, myReaction: adminReaction.body.myReaction },
+      { reacted: true, count: 1, myReaction: 'DUA' }
+    );
+    const secondReaction = await mPost(`/api/community/posts/${notice.body.id}/reaction`).expect(200);
+    assert.deepEqual(
+      { reacted: secondReaction.body.reacted, count: secondReaction.body.count, myReaction: secondReaction.body.myReaction },
+      { reacted: true, count: 2, myReaction: 'DUA' }
+    );
     const reactedView = await mGet('/api/community/posts?filter=notices').expect(200);
     assert.equal(reactedView.body.posts[0].reactionCount, 2);
     assert.equal(reactedView.body.posts[0].reacted, true);
@@ -2650,5 +2671,464 @@ test('projects, events, giving, messages and notifications', async (t) => {
     assert.equal(audit?.actorId, aminaId);
     assert.equal(typeof (audit?.metadata as { otherSessionsSignedOut?: number })?.otherSessionsSignedOut, 'number');
     assert.ok(!JSON.stringify(audit?.metadata).includes(newPassword));
+  });
+});
+
+test('community feed v2: polls, reactions, acknowledgements, pinning, replies, mentions and undo', async (t) => {
+  const aminaCookie = await sessionCookieFor(aminaId);
+  const amina = {
+    get: (url: string) => request(server()).get(url).set('Cookie', aminaCookie),
+    post: (url: string, body: Record<string, unknown> = {}) =>
+      request(server()).post(url).set('Cookie', aminaCookie).set('Origin', ALLOWED_ORIGIN).send(body),
+    delete: (url: string) => request(server()).delete(url).set('Cookie', aminaCookie).set('Origin', ALLOWED_ORIGIN)
+  };
+  const plainUser = await prisma.user.create({
+    data: {
+      phone: '+254799555123',
+      fullName: 'Safiya Suleiman',
+      role: 'MEMBER',
+      status: 'ACTIVE',
+      phoneVerifiedAt: new Date()
+    }
+  });
+  const plain = await cookieClient(plainUser.id);
+  const plainPost = (url: string, body: Record<string, unknown> = {}) =>
+    plain.post(url).set('Origin', ALLOWED_ORIGIN).send(body);
+  const adminPost = (url: string, body: Record<string, unknown> = {}) =>
+    admin.post(url).set('Origin', ALLOWED_ORIGIN).send(body);
+  const committeePost = (url: string, body: Record<string, unknown> = {}) =>
+    committeeAgent.post(url).set('Origin', ALLOWED_ORIGIN).send(body);
+
+  const people = await prisma.user.findMany({
+    where: { id: { in: [aminaId, adminId, committeeId, plainUser.id] } },
+    select: { id: true, fullName: true }
+  });
+  const nameOf = (id: string) => people.find((person) => person.id === id)?.fullName ?? '';
+  const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  await t.test('polls: validation, secret ballot, change vote, multi-select, close and one reminder', async () => {
+    const newPoll = (
+      options: string[],
+      extra: Record<string, unknown> = {},
+      body = 'Which Saturday works best for the year-end gathering?'
+    ) => amina.post('/api/community/posts', { kind: 'POLL', body, poll: { options, ...extra } });
+
+    await amina.post('/api/community/posts', { kind: 'POLL', body: 'No options attached' }).expect(400);
+    await amina.post('/api/community/posts', { kind: 'NOTE', body: 'Not a poll', poll: { options: ['A', 'B'] } }).expect(400);
+    await newPoll(['Only one']).expect(400);
+    await newPoll(['1', '2', '3', '4', '5', '6', '7']).expect(400);
+    await newPoll(['Same', ' same ']).expect(400);
+    await newPoll(['A', 'B'], { maxSelections: 2 }).expect(400);
+    await newPoll(['A', 'B'], { allowMultiple: true, maxSelections: 3 }).expect(400);
+    await newPoll(['A', 'B'], { durationDays: 5 }).expect(400);
+    await newPoll(['A', 'B'], { surprise: true }).expect(400);
+
+    const before = Date.now();
+    const created = await newPoll(['Saturday 26 December', 'Saturday 2 January', 'Saturday 9 January'], { durationDays: 3 }).expect(201);
+    assert.equal(created.body.kind, 'POLL');
+    assert.equal(created.body.poll.options.length, 3);
+    assert.equal(created.body.poll.allowMultiple, false);
+    assert.equal(created.body.poll.voted, false);
+    assert.equal(created.body.poll.resultsVisible, true); // the member who asked sees turnout
+    assert.equal(created.body.poll.totalVotes, 0);
+    assert.equal(created.body.poll.canClose, true);
+    assert.equal(created.body.poll.canRemind, true);
+    const closesAt = new Date(created.body.poll.closesAt).getTime();
+    assert.ok(closesAt >= before + 3 * 86_400_000 - 5_000 && closesAt <= Date.now() + 3 * 86_400_000 + 5_000);
+    const pollPostId = created.body.id as string;
+    const [optA, optB, optC] = created.body.poll.options as Array<{ id: string; label: string }>;
+    const pollAudit = await prisma.auditLog.findFirst({ where: { action: 'community.post_created', targetId: pollPostId } });
+    assert.deepEqual(pollAudit?.metadata, { kind: 'POLL', options: 3, allowMultiple: false, durationDays: 3 });
+    assert.ok(!JSON.stringify(pollAudit?.metadata).includes('Saturday'));
+
+    // A member who has not voted cannot see counts or turnout. (Moderators can.)
+    const beforeVote = (await plain.get(`/api/community/posts/${pollPostId}`).expect(200)).body.poll;
+    assert.equal(beforeVote.resultsVisible, false);
+    assert.equal(beforeVote.totalVotes, 0);
+    assert.ok(beforeVote.options.every((option: { count: number; percent: number }) => option.count === 0 && option.percent === 0));
+
+    // One answer per ballot in a single-choice poll; options must belong to this poll.
+    await adminPost(`/api/community/posts/${pollPostId}/poll/vote`, { optionIds: [optA.id, optB.id] }).expect(400);
+    await adminPost(`/api/community/posts/${pollPostId}/poll/vote`, { optionIds: ['not-an-option'] }).expect(400);
+    await adminPost(`/api/community/posts/${pollPostId}/poll/vote`, { optionIds: [] }).expect(400);
+    const adminVote = await adminPost(`/api/community/posts/${pollPostId}/poll/vote`, { optionIds: [optA.id] }).expect(200);
+    assert.equal(adminVote.body.voted, true);
+    assert.equal(adminVote.body.resultsVisible, true);
+    assert.equal(adminVote.body.totalVotes, 1);
+    assert.deepEqual(adminVote.body.yourOptionIds, [optA.id]);
+    assert.deepEqual(
+      adminVote.body.options.map((option: { count: number; percent: number; selected: boolean }) => [
+        option.count,
+        option.percent,
+        option.selected
+      ]),
+      [
+        [1, 100, true],
+        [0, 0, false],
+        [0, 0, false]
+      ]
+    );
+    // Changing a vote replaces the ballot instead of adding a second one.
+    const changed = await adminPost(`/api/community/posts/${pollPostId}/poll/vote`, { optionIds: [optB.id] }).expect(200);
+    assert.equal(changed.body.totalVotes, 1);
+    assert.deepEqual(changed.body.yourOptionIds, [optB.id]);
+    assert.deepEqual(changed.body.options.map((option: { count: number }) => option.count), [0, 1, 0]);
+    // Amina (the creator) votes too.
+    await amina.post(`/api/community/posts/${pollPostId}/poll/vote`, { optionIds: [optB.id] }).expect(200);
+    const twoVotes = (await amina.get(`/api/community/posts/${pollPostId}`).expect(200)).body.poll;
+    assert.equal(twoVotes.totalVotes, 2);
+    assert.deepEqual(twoVotes.options.map((option: { count: number; percent: number }) => [option.count, option.percent]), [
+      [0, 0],
+      [2, 100],
+      [0, 0]
+    ]);
+    // The still-undecided member sees no counts, no turnout and no clues about other voters.
+    const hiddenView = (await plain.get(`/api/community/posts/${pollPostId}`).expect(200)).body.poll;
+    assert.equal(hiddenView.resultsVisible, false);
+    assert.equal(hiddenView.totalVotes, 0);
+    assert.ok(hiddenView.options.every((option: { count: number }) => option.count === 0));
+    assert.ok(!JSON.stringify(hiddenView).includes(adminId));
+    assert.ok(!JSON.stringify(twoVotes).includes(adminId));
+
+    // Only the member who asked (or a moderator) may close it.
+    await plainPost(`/api/community/posts/${pollPostId}/poll/close`).expect(403);
+    const closed = await amina.post(`/api/community/posts/${pollPostId}/poll/close`).expect(200);
+    assert.equal(closed.body.closed, true);
+    assert.ok(closed.body.closedAt);
+    assert.equal(closed.body.canClose, false);
+    assert.equal(closed.body.canRemind, false);
+    assert.equal(closed.body.totalVotes, 2);
+    await adminPost(`/api/community/posts/${pollPostId}/poll/vote`, { optionIds: [optC.id] }).expect(409);
+    await amina.post(`/api/community/posts/${pollPostId}/poll/close`).expect(409);
+    const closedAudit = await prisma.auditLog.findFirst({ where: { action: 'community.poll_closed', targetId: pollPostId } });
+    assert.deepEqual(closedAudit?.metadata, { votes: 2 });
+    // Now everyone sees the result, and voting is no longer possible.
+    const finalView = (await plain.get(`/api/community/posts/${pollPostId}`).expect(200)).body.poll;
+    assert.equal(finalView.closed, true);
+    assert.equal(finalView.resultsVisible, true);
+    assert.deepEqual(finalView.options.map((option: { count: number }) => option.count), [0, 2, 0]);
+
+    // Multiple answers with a limit; percentages are shares of voters.
+    const multi = await newPoll(['A', 'B', 'C'], { allowMultiple: true, maxSelections: 2, durationDays: 7 }).expect(201);
+    const multiId = multi.body.id as string;
+    const [m1, m2, m3] = multi.body.poll.options as Array<{ id: string }>;
+    await adminPost(`/api/community/posts/${multiId}/poll/vote`, { optionIds: [m1.id, m2.id, m3.id] }).expect(400);
+    const multiVote = await adminPost(`/api/community/posts/${multiId}/poll/vote`, { optionIds: [m1.id, m2.id] }).expect(200);
+    assert.equal(multiVote.body.totalVotes, 1);
+    assert.deepEqual(multiVote.body.options.map((option: { count: number; percent: number }) => [option.count, option.percent]), [
+      [1, 100],
+      [1, 100],
+      [0, 0]
+    ]);
+    await plainPost(`/api/community/posts/${multiId}/poll/vote`, { optionIds: [m2.id] }).expect(200);
+    const twoMulti = (await admin.get(`/api/community/posts/${multiId}`).expect(200)).body.poll;
+    assert.equal(twoMulti.totalVotes, 2);
+    assert.deepEqual(twoMulti.options.map((option: { count: number }) => option.count), [1, 2, 0]);
+    assert.deepEqual(twoMulti.options.map((option: { percent: number }) => option.percent), [50, 100, 0]);
+
+    // One reminder, from the member who asked only, to members who have not voted.
+    const open = await newPoll(['Tea', 'Coffee'], { durationDays: 1 }, 'Tea or coffee after the meeting?').expect(201);
+    const openId = open.body.id as string;
+    await plainPost(`/api/community/posts/${openId}/poll/remind`).expect(403);
+    await amina.post(`/api/community/posts/${openId}/poll/vote`, { optionIds: [open.body.poll.options[0].id] }).expect(200);
+    const activeCount = await prisma.user.count({ where: { status: 'ACTIVE' } });
+    const reminderTitle = `${nameOf(aminaId)} asked you to vote`;
+    const remindersBefore = await prisma.notification.count({ where: { title: reminderTitle } });
+    const remind = await amina.post(`/api/community/posts/${openId}/poll/remind`).expect(200);
+    assert.equal(remind.body.notified, activeCount - 1);
+    assert.ok(remind.body.remindedAt);
+    assert.equal(await prisma.notification.count({ where: { title: reminderTitle } }), remindersBefore + activeCount - 1);
+    const reminder = await prisma.notification.findFirst({ where: { userId: plainUser.id, title: reminderTitle } });
+    assert.equal(reminder?.link, `/community?post=${openId}`);
+    assert.equal(reminder?.body, 'Tea or coffee after the meeting?');
+    await amina.post(`/api/community/posts/${openId}/poll/remind`).expect(409);
+    const remindAudit = await prisma.auditLog.findFirst({ where: { action: 'community.poll_reminded', targetId: openId } });
+    assert.deepEqual(remindAudit?.metadata, { notified: activeCount - 1 });
+    const openView = (await amina.get(`/api/community/posts/${openId}`).expect(200)).body.poll;
+    assert.equal(openView.canRemind, false);
+    assert.ok(openView.remindedAt);
+
+    // A poll past its closing time refuses votes even if nobody pressed close.
+    const openPollRow = await prisma.poll.findUniqueOrThrow({ where: { postId: openId } });
+    await prisma.poll.update({ where: { id: openPollRow.id }, data: { closesAt: new Date(Date.now() - 1000) } });
+    await adminPost(`/api/community/posts/${openId}/poll/vote`, { optionIds: [open.body.poll.options[1].id] }).expect(409);
+    const lapsed = (await amina.get(`/api/community/posts/${openId}`).expect(200)).body.poll;
+    assert.equal(lapsed.closed, true);
+    assert.equal(lapsed.resultsVisible, true);
+
+    // Poll endpoints reject posts that are not polls, and missing posts.
+    const plainNote = await amina.post('/api/community/posts', { body: 'A plain note, not a poll.' }).expect(201);
+    await adminPost(`/api/community/posts/${plainNote.body.id}/poll/vote`, { optionIds: [optA.id] }).expect(400);
+    await adminPost(`/api/community/posts/${plainNote.body.id}/poll/close`).expect(400);
+    await amina.post('/api/community/posts/missing-post/poll/close').expect(404);
+  });
+
+  await t.test('reactions: four warm choices, one per member, names behind them', async () => {
+    const note = await amina.post('/api/community/posts', { body: 'Alhamdulillah, the new pump passed its test today.' }).expect(201);
+    const id = note.body.id as string;
+    assert.equal(note.body.myReaction, null);
+    assert.deepEqual(note.body.reactions, []);
+    await amina.post(`/api/community/posts/${id}/reaction`, { type: 'SAD' }).expect(400);
+
+    const first = await amina.post(`/api/community/posts/${id}/reaction`, { type: 'MASHALLAH' }).expect(200);
+    assert.deepEqual(
+      { reacted: first.body.reacted, count: first.body.count, myReaction: first.body.myReaction },
+      { reacted: true, count: 1, myReaction: 'MASHALLAH' }
+    );
+    assert.deepEqual(
+      first.body.reactions.map((tally: { type: string; count: number; reactors: Array<{ fullName: string }> }) => [
+        tally.type,
+        tally.count,
+        tally.reactors.map((reactor) => reactor.fullName)
+      ]),
+      [['MASHALLAH', 1, [nameOf(aminaId)]]]
+    );
+
+    // Picking another reaction swaps it; the total stays the same.
+    const swapped = await amina.post(`/api/community/posts/${id}/reaction`, { type: 'JAZAKALLAH' }).expect(200);
+    assert.equal(swapped.body.count, 1);
+    assert.equal(swapped.body.myReaction, 'JAZAKALLAH');
+    assert.deepEqual(swapped.body.reactions.map((tally: { type: string }) => tally.type), ['JAZAKALLAH']);
+
+    // Someone else adds a different reaction; both tallies appear in vocabulary order.
+    const second = await adminPost(`/api/community/posts/${id}/reaction`, { type: 'CONGRATULATE' }).expect(200);
+    assert.deepEqual(second.body.reactions.map((tally: { type: string }) => tally.type), ['JAZAKALLAH', 'CONGRATULATE']);
+    const listed = await admin.get(`/api/community/posts/${id}`).expect(200);
+    assert.equal(listed.body.reactionCount, 2);
+    assert.equal(listed.body.myReaction, 'CONGRATULATE');
+    const jazak = listed.body.reactions.find((tally: { type: string }) => tally.type === 'JAZAKALLAH');
+    assert.equal(jazak.reactors[0].id, aminaId);
+
+    // Picking your current reaction again removes it, leaving the other member's.
+    const removed = await adminPost(`/api/community/posts/${id}/reaction`, { type: 'CONGRATULATE' }).expect(200);
+    assert.equal(removed.body.count, 1);
+    assert.equal(removed.body.myReaction, null);
+    assert.deepEqual(removed.body.reactions.map((tally: { type: string }) => tally.type), ['JAZAKALLAH']);
+    const plainView = await plain.get(`/api/community/posts/${id}`).expect(200);
+    assert.equal(plainView.body.reacted, false);
+    assert.equal(plainView.body.reactionCount, 1);
+    assert.equal(plainView.body.myReaction, null);
+    await plainPost('/api/community/posts/missing-post/reaction', { type: 'DUA' }).expect(404);
+  });
+
+  await t.test('notices & recommendations: pin up to three, read acknowledgements, mark resolved', async () => {
+    const noticeA = await committeePost('/api/community/posts', { kind: 'ANNOUNCEMENT', body: 'Eid prayer will be at 7:00am at the grounds.' }).expect(201);
+    const noticeB = await committeePost('/api/community/posts', { kind: 'ANNOUNCEMENT', body: 'Road closure near Jamnagar House on Sunday.' }).expect(201);
+    const noticeC = await committeePost('/api/community/posts', { kind: 'ANNOUNCEMENT', body: 'Zakat desk open after Jumu‘ah this week.' }).expect(201);
+    const note = await amina.post('/api/community/posts', { body: 'A member note that cannot be pinned.' }).expect(201);
+    const noticeIds = [noticeA.body.id, noticeB.body.id, noticeC.body.id] as string[];
+
+    // The notice notification deep-links to the post itself.
+    const noticeNotification = await prisma.notification.findFirst({
+      where: { userId: aminaId, title: 'New notice from the committee', link: `/community?post=${noticeIds[2]}` }
+    });
+    assert.ok(noticeNotification);
+
+    // Pin: moderators only, notices only.
+    await plainPost(`/api/community/posts/${noticeIds[0]}/pin`, { pinned: true }).expect(403);
+    await amina.post(`/api/community/posts/${noticeIds[0]}/pin`, { pinned: true }).expect(403);
+    await committeePost(`/api/community/posts/${note.body.id}/pin`, { pinned: true }).expect(400);
+    assert.equal(noticeA.body.canPin, true);
+    assert.equal(note.body.canPin, false);
+    const pinnedIds: string[] = [];
+    for (const id of noticeIds) {
+      const pinned = await committeePost(`/api/community/posts/${id}/pin`, { pinned: true }).expect(200);
+      assert.equal(pinned.body.pinned, true);
+      pinnedIds.push(id);
+      await sleep(5);
+    }
+    // Pinned notices lead the feed, most recently pinned first; then everything else newest first.
+    const feed = (await amina.get('/api/community/posts?limit=10').expect(200)).body;
+    assert.deepEqual(feed.posts.slice(0, 3).map((post: { id: string }) => post.id), [...pinnedIds].reverse());
+    assert.ok(feed.posts.slice(3).every((post: { pinned: boolean }) => !post.pinned));
+    const pinAudit = await prisma.auditLog.findFirst({ where: { action: 'community.post_pinned', targetId: noticeIds[0] } });
+    assert.equal(pinAudit?.actorId, committeeId);
+
+    // A fourth pinned notice is refused until one is unpinned.
+    const noticeD = await committeePost('/api/community/posts', { kind: 'ANNOUNCEMENT', body: 'Fourth notice waiting for a free pin.' }).expect(201);
+    await committeePost(`/api/community/posts/${noticeD.body.id}/pin`, { pinned: true }).expect(409);
+    const unpinned = await adminPost(`/api/community/posts/${noticeIds[0]}/pin`, { pinned: false }).expect(200);
+    assert.equal(unpinned.body.pinned, false);
+    assert.ok(await prisma.auditLog.findFirst({ where: { action: 'community.post_unpinned', targetId: noticeIds[0] } }));
+    await committeePost(`/api/community/posts/${noticeD.body.id}/pin`, { pinned: true }).expect(200);
+    const noticesFeed = (await plain.get('/api/community/posts?filter=notices&limit=5').expect(200)).body;
+    assert.equal(noticesFeed.posts[0].id, noticeD.body.id);
+    assert.ok(noticesFeed.posts.every((post: { kind: string }) => post.kind === 'ANNOUNCEMENT'));
+
+    // Paged feed keeps pinned notices up top and still walks cleanly without duplicates.
+    const page1 = (await plain.get('/api/community/posts?limit=4').expect(200)).body;
+    assert.equal(page1.posts[0].id, noticeD.body.id);
+    assert.ok(page1.nextCursor);
+    const page2 = (await plain.get(`/api/community/posts?limit=4&cursor=${page1.nextCursor}`).expect(200)).body;
+    const seen = new Set([...page1.posts, ...page2.posts].map((post: { id: string }) => post.id));
+    assert.equal(seen.size, page1.posts.length + page2.posts.length);
+
+    // Acknowledgements: notices only, toggled per member, counts shared.
+    await amina.post(`/api/community/posts/${note.body.id}/acknowledgement`).expect(400);
+    const acked = await amina.post(`/api/community/posts/${noticeB.body.id}/acknowledgement`, {}).expect(200);
+    assert.deepEqual(acked.body, { acknowledged: true, count: 1 });
+    assert.deepEqual(await committeePost(`/api/community/posts/${noticeB.body.id}/acknowledgement`, {}).expect(200).then((res) => res.body), {
+      acknowledged: true,
+      count: 2
+    });
+    const aminaNoticeView = (await amina.get(`/api/community/posts/${noticeB.body.id}`).expect(200)).body;
+    assert.equal(aminaNoticeView.acknowledged, true);
+    assert.equal(aminaNoticeView.acknowledgementCount, 2);
+    assert.equal(aminaNoticeView.canAcknowledge, true);
+    const plainNoticeView = (await plain.get(`/api/community/posts/${noticeB.body.id}`).expect(200)).body;
+    assert.equal(plainNoticeView.acknowledged, false);
+    assert.equal(plainNoticeView.acknowledgementCount, 2);
+    const unacked = await amina.post(`/api/community/posts/${noticeB.body.id}/acknowledgement`, {}).expect(200);
+    assert.deepEqual(unacked.body, { acknowledged: false, count: 1 });
+    assert.equal((await amina.get(`/api/community/posts/${noticeB.body.id}`).expect(200)).body.acknowledged, false);
+    await plainPost('/api/community/posts/missing-post/acknowledgement').expect(404);
+
+    // Recommendations: author or moderator resolves; anyone else is refused.
+    const rec = await amina.post('/api/community/posts', { kind: 'RECOMMENDATION', body: 'Can anyone recommend a reliable tailor in Mombasa?' }).expect(201);
+    assert.equal(rec.body.canResolve, true);
+    assert.equal(rec.body.resolved, false);
+    await plainPost(`/api/community/posts/${rec.body.id}/resolve`, { resolved: true }).expect(403);
+    await committeePost(`/api/community/posts/${note.body.id}/resolve`, { resolved: true }).expect(400);
+    const resolved = await committeePost(`/api/community/posts/${rec.body.id}/resolve`, { resolved: true }).expect(200);
+    assert.equal(resolved.body.resolved, true);
+    assert.equal(resolved.body.canResolve, true);
+    const resolvedView = (await plain.get(`/api/community/posts/${rec.body.id}`).expect(200)).body;
+    assert.equal(resolvedView.resolved, true);
+    assert.equal(resolvedView.canResolve, false);
+    assert.ok(await prisma.auditLog.findFirst({ where: { action: 'community.post_resolved', targetId: rec.body.id } }));
+    const reopened = await amina.post(`/api/community/posts/${rec.body.id}/resolve`, { resolved: false }).expect(200);
+    assert.equal(reopened.body.resolved, false);
+    assert.ok(await prisma.auditLog.findFirst({ where: { action: 'community.post_reopened', targetId: rec.body.id } }));
+  });
+
+  await t.test('replies, mentions, deep links and undo', async () => {
+    const aminaName = nameOf(aminaId);
+    const adminName = nameOf(adminId);
+    const plainName = nameOf(plainUser.id);
+    const post = await amina.post('/api/community/posts', { body: 'Who is coming to the cleanup on Saturday morning?' }).expect(201);
+    const postId = post.body.id as string;
+
+    // A top-level comment notifies the post author, with a deep link straight to the comment.
+    const top = await adminPost(`/api/community/posts/${postId}/comments`, { body: 'I will be there with the pick-up, insha’Allah.' }).expect(201);
+    assert.equal(top.body.parentId, null);
+    const topNotice = await prisma.notification.findFirst({ where: { userId: aminaId, link: `/community?post=${postId}&comment=${top.body.id}` } });
+    assert.equal(topNotice?.title, `${adminName} commented on your post`);
+    assert.equal(topNotice?.kind, 'COMMUNITY');
+
+    // Replying joins the thread under the top-level comment and notifies that comment's author.
+    const reply = await amina
+      .post(`/api/community/posts/${postId}/comments`, { body: 'JazakAllah khair, see you at 8.', parentId: top.body.id })
+      .expect(201);
+    assert.equal(reply.body.parentId, top.body.id);
+    const replyNotice = await prisma.notification.findFirst({ where: { userId: adminId, link: `/community?post=${postId}&comment=${reply.body.id}` } });
+    assert.equal(replyNotice?.title, `${aminaName} replied to your comment`);
+
+    // Replying to a reply stays one level deep; the mention is the one notification sent (no duplicate).
+    const nested = await plainPost(`/api/community/posts/${postId}/comments`, {
+      body: `@${aminaName} should I bring gloves?`,
+      parentId: reply.body.id
+    }).expect(201);
+    assert.equal(nested.body.parentId, top.body.id);
+    const mentionNotice = await prisma.notification.findFirst({
+      where: { userId: aminaId, link: `/community?post=${postId}&comment=${nested.body.id}` }
+    });
+    assert.equal(mentionNotice?.title, `${plainName} mentioned you in a comment`);
+    assert.equal(
+      await prisma.notification.count({ where: { userId: aminaId, link: `/community?post=${postId}&comment=${nested.body.id}` } }),
+      1
+    );
+
+    // Mentioning another member notifies them, linked to the comment.
+    const mentionAdmin = await amina
+      .post(`/api/community/posts/${postId}/comments`, { body: `@${adminName} could you bring the ladder too?` })
+      .expect(201);
+    assert.equal(
+      await prisma.notification.count({
+        where: {
+          userId: adminId,
+          link: `/community?post=${postId}&comment=${mentionAdmin.body.id}`,
+          title: `${aminaName} mentioned you in a comment`
+        }
+      }),
+      1
+    );
+
+    // A parent must belong to this post and still be visible.
+    const other = await amina.post('/api/community/posts', { body: 'Another note.' }).expect(201);
+    const stranger = await adminPost(`/api/community/posts/${other.body.id}/comments`, { body: 'A comment on another post.' }).expect(201);
+    await amina.post(`/api/community/posts/${postId}/comments`, { body: 'Cross-thread reply', parentId: stranger.body.id }).expect(400);
+    await amina.post(`/api/community/posts/${postId}/comments`, { body: 'Missing parent', parentId: 'missing-comment' }).expect(400);
+    await amina.post('/api/community/posts/missing-post/comments', { body: 'Hello', parentId: top.body.id }).expect(404);
+
+    // The thread comes back flat, oldest first, replies flagged with their top-level parent.
+    const full = (await plain.get(`/api/community/posts/${postId}`).expect(200)).body;
+    assert.equal(full.commentCount, 4);
+    assert.deepEqual(full.comments.map((comment: { id: string }) => comment.id), [top.body.id, reply.body.id, nested.body.id, mentionAdmin.body.id]);
+    assert.deepEqual(full.comments.map((comment: { parentId: string | null }) => comment.parentId), [null, top.body.id, top.body.id, null]);
+    assert.equal(full.comments[1].mine, false);
+    assert.equal(full.comments[1].canRemove, false);
+    assert.equal(full.comments[2].mine, true);
+    assert.equal(full.comments[2].author.fullName, plainName);
+
+    // Undo: only the member who removed the comment, only within the window, only while the post is up.
+    const toUndo = await amina.post(`/api/community/posts/${postId}/comments`, { body: 'Oops, duplicate message.' }).expect(201);
+    const undoId = toUndo.body.id as string;
+    await amina.delete(`/api/community/comments/${undoId}`).expect(200);
+    assert.equal((await plain.get(`/api/community/posts/${postId}`).expect(200)).body.commentCount, 4);
+    await plainPost(`/api/community/comments/${undoId}/restore`).expect(403);
+    const restored = await amina.post(`/api/community/comments/${undoId}/restore`, {}).expect(200);
+    assert.equal(restored.body.id, undoId);
+    assert.equal(restored.body.parentId, null);
+    assert.equal(restored.body.mine, true);
+    assert.equal((await plain.get(`/api/community/posts/${postId}`).expect(200)).body.commentCount, 5);
+    await amina.post(`/api/community/comments/${undoId}/restore`, {}).expect(409);
+    assert.ok(await prisma.auditLog.findFirst({ where: { action: 'community.comment_restored', targetId: undoId } }));
+
+    // A moderator removing someone else's comment cannot be undone by its author…
+    const moderated = await plainPost(`/api/community/posts/${postId}/comments`, { body: 'A comment a moderator will remove.' }).expect(201);
+    await committeeAgent.delete(`/api/community/comments/${moderated.body.id}`).set('Origin', ALLOWED_ORIGIN).expect(200);
+    await plainPost(`/api/community/comments/${moderated.body.id}/restore`).expect(403);
+    // …while the moderator who removed it can undo.
+    const moderatorUndo = await committeePost(`/api/community/comments/${moderated.body.id}/restore`, {}).expect(200);
+    assert.equal(moderatorUndo.body.id, moderated.body.id);
+
+    // Removing a top-level comment takes its replies with it; undo brings the whole thread back.
+    await committeeAgent.delete(`/api/community/comments/${top.body.id}`).set('Origin', ALLOWED_ORIGIN).expect(200);
+    const rootGone = (await plain.get(`/api/community/posts/${postId}`).expect(200)).body;
+    assert.ok(!rootGone.comments.some((comment: { id: string }) => [top.body.id, reply.body.id, nested.body.id].includes(comment.id)));
+    const rootRestored = await committeePost(`/api/community/comments/${top.body.id}/restore`, {}).expect(200);
+    assert.equal(rootRestored.body.id, top.body.id);
+    const threadBack = (await plain.get(`/api/community/posts/${postId}`).expect(200)).body;
+    assert.deepEqual(threadBack.comments.slice(0, 3).map((comment: { id: string }) => comment.id), [top.body.id, reply.body.id, nested.body.id]);
+
+    // Past the five-minute window the undo is refused.
+    const stale = await amina.post(`/api/community/posts/${postId}/comments`, { body: 'A comment removed a while ago.' }).expect(201);
+    await amina.delete(`/api/community/comments/${stale.body.id}`).expect(200);
+    await prisma.comment.update({ where: { id: stale.body.id }, data: { removedAt: new Date(Date.now() - 6 * 60_000) } });
+    await amina.post(`/api/community/comments/${stale.body.id}/restore`, {}).expect(409);
+
+    // A removed post cannot get its comments back, and a removed post is 404 by id.
+    const doomedPost = await amina.post('/api/community/posts', { body: 'A post about to be removed.' }).expect(201);
+    const doomedComment = await amina.post(`/api/community/posts/${doomedPost.body.id}/comments`, { body: 'A comment on a post that will go.' }).expect(201);
+    await amina.delete(`/api/community/comments/${doomedComment.body.id}`).expect(200);
+    await amina.delete(`/api/community/posts/${doomedPost.body.id}`).expect(200);
+    await amina.post(`/api/community/comments/${doomedComment.body.id}/restore`, {}).expect(400);
+    await plain.get(`/api/community/posts/${doomedPost.body.id}`).expect(404);
+    await amina.post('/api/community/comments/missing-comment/restore', {}).expect(404);
+
+    const actions = new Set(
+      (await admin.get('/api/admin/audit?limit=200').expect(200)).body.map((entry: { action: string }) => entry.action)
+    );
+    for (const action of [
+      'community.post_pinned',
+      'community.post_unpinned',
+      'community.post_resolved',
+      'community.post_reopened',
+      'community.poll_closed',
+      'community.poll_reminded',
+      'community.comment_restored'
+    ]) {
+      assert.ok(actions.has(action), `missing audit action ${action}`);
+    }
   });
 });

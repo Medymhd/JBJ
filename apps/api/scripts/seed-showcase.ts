@@ -48,7 +48,7 @@ async function main() {
 
   console.log('Clearing the showcase database…');
   await prisma.$executeRawUnsafe(
-    `TRUNCATE TABLE "Branch","Invitation","UserPhoto","User","Session","OtpChallenge","AuditLog","Post","Comment","Reaction","PostReport","Project","ProjectBudgetItem","ProjectUpdate","Event","EventRsvp","Cause","Contribution","LedgerEntry","Payment","ExchangeRate","WebhookEvent","Conversation","ConversationParticipant","Message","Notification" RESTART IDENTITY CASCADE`
+    `TRUNCATE TABLE "Branch","Invitation","UserPhoto","User","Session","OtpChallenge","AuditLog","Post","PostAcknowledgement","Poll","PollOption","PollBallot","PollSelection","Comment","Reaction","PostReport","Project","ProjectBudgetItem","ProjectUpdate","Event","EventRsvp","Cause","Contribution","LedgerEntry","Payment","ExchangeRate","WebhookEvent","Conversation","ConversationParticipant","Message","Notification" RESTART IDENTITY CASCADE`
   );
 
   /* ------------------------------- branches ------------------------------- */
@@ -858,6 +858,7 @@ async function main() {
     data: {
       authorId: committeeId,
       kind: 'ANNOUNCEMENT',
+      pinnedAt: daysAgo(2, 1),
       body: 'Monthly Jammat meeting — Sunday after Asr at Jamnagar House. We will review the water project, the madrasa classrooms and the Ramadan food drive. All members are welcome.',
       createdAt: daysAgo(2, 1)
     }
@@ -889,7 +890,9 @@ async function main() {
   const fatmaNote = await prisma.post.create({
     data: {
       authorId: users.fatma.id,
-      kind: 'NOTE',
+      kind: 'RECOMMENDATION',
+      resolvedAt: daysAgo(1),
+      resolvedById: committeeId,
       body: 'Does anyone have a recommendation for a reliable tailor in Mombasa? Preparing for a wedding next month.',
       createdAt: daysAgo(2, 4)
     }
@@ -943,6 +946,91 @@ async function main() {
     }
   });
 
+  // A secret-ballot poll with thirteen votes: the second option leads.
+  const pollPost = await prisma.post.create({
+    data: {
+      authorId: users.amira.id,
+      kind: 'POLL',
+      body: 'Which Saturday works best for the year-end gathering?',
+      createdAt: daysAgo(0, 6)
+    }
+  });
+  const poll = await prisma.poll.create({
+    data: {
+      postId: pollPost.id,
+      allowMultiple: false,
+      closesAt: new Date(Date.now() + 3 * 86_400_000),
+      createdAt: daysAgo(0, 6),
+      options: {
+        create: [
+          { label: 'Saturday 26 December', sortOrder: 0 },
+          { label: 'Saturday 2 January', sortOrder: 1 },
+          { label: 'Saturday 9 January', sortOrder: 2 }
+        ]
+      }
+    },
+    include: { options: { orderBy: { sortOrder: 'asc' } } }
+  });
+  const pollBallots: Array<[string, number]> = [
+    ['amira', 1],
+    ['fatma', 0],
+    ['ibrahim', 1],
+    ['omar', 0],
+    ['safiya', 1],
+    ['hassan', 2],
+    ['zainab', 1],
+    ['mariam', 0],
+    ['salim', 1],
+    ['laila', 2],
+    ['tariq', 0],
+    ['hawa', 1],
+    ['yusuf', 0]
+  ];
+  for (const [key, optionIndex] of pollBallots) {
+    await prisma.pollBallot.create({
+      data: {
+        pollId: poll.id,
+        userId: users[key]!.id,
+        createdAt: daysAgo(0, 5),
+        selections: { create: [{ optionId: poll.options[optionIndex]!.id }] }
+      }
+    });
+  }
+  const pollComment = await prisma.comment.create({
+    data: {
+      postId: pollPost.id,
+      authorId: users.fatma.id,
+      body: 'Either Saturday works for us. JazakAllah khair for organising.',
+      createdAt: daysAgo(0, 5)
+    }
+  });
+  const pollReplyOne = await prisma.comment.create({
+    data: {
+      postId: pollPost.id,
+      authorId: users.amira.id,
+      parentId: pollComment.id,
+      body: `@${users.fatma.fullName} JazakAllah khair. I will note you for the 26th if that wins.`,
+      createdAt: daysAgo(0, 4)
+    }
+  });
+  await prisma.comment.create({
+    data: {
+      postId: pollPost.id,
+      authorId: users.ibrahim.id,
+      body: 'I can bring the projector on 2 January, insha’Allah.',
+      createdAt: daysAgo(0, 3)
+    }
+  });
+  await prisma.comment.create({
+    data: {
+      postId: pollPost.id,
+      authorId: users.hassan.id,
+      parentId: pollComment.id,
+      body: 'The 2nd suits the Lamu families too.',
+      createdAt: daysAgo(0, 2)
+    }
+  });
+
   const comments: { postId: string; authorId: string; body: string; createdAt: Date }[] = [
     { postId: noticeBoard.id, authorId: users.fatma.id, body: 'JazakAllah khair. I will bring the attendance sheet.', createdAt: daysAgo(2) },
     { postId: noticeBoard.id, authorId: users.omar.id, body: 'I will join from Lamu on the phone, insha’Allah.', createdAt: daysAgo(1, 20) },
@@ -961,30 +1049,40 @@ async function main() {
   await prisma.comment.createMany({ data: comments });
 
   await prisma.reaction.createMany({
-    data: [
-      ['fatma', amiraNote.id],
-      ['ibrahim', amiraNote.id],
-      ['hawa', amiraNote.id],
-      ['safiya', amiraNote.id],
-      ['salim', amiraNote.id],
-      ['yusuf', amiraNote.id],
-      ['omar', noticeBoard.id],
-      ['fatma', noticeBoard.id],
-      ['salim', noticeBoard.id],
-      ['aisha', ramadanNotice.id],
-      ['zainab', ramadanNotice.id],
-      ['tariq', ramadanNotice.id],
-      ['amira', welcomeNotice.id],
-      ['omar', welcomeNotice.id],
-      ['fatma', welcomeNotice.id],
-      ['mariam', fatmaNote.id],
-      ['amira', fatmaNote.id],
-      ['laila', clinicNote.id],
-      ['yusufs', londonNote.id],
-      ['tariq', amiraNote.id],
-      ['amira', noticeBoard.id],
-      ['hassan', noticeBoard.id]
-    ].map(([key, postId]) => ({ postId: postId as string, userId: users[key as string]!.id, createdAt: daysAgo(1, 2) }))
+    data: (
+      [
+        ['fatma', amiraNote.id, 'MASHALLAH'],
+        ['ibrahim', amiraNote.id, 'JAZAKALLAH'],
+        ['hawa', amiraNote.id, 'DUA'],
+        ['safiya', amiraNote.id, 'DUA'],
+        ['salim', amiraNote.id, 'CONGRATULATE'],
+        ['yusuf', amiraNote.id, 'DUA'],
+        ['omar', noticeBoard.id, 'DUA'],
+        ['fatma', noticeBoard.id, 'DUA'],
+        ['salim', noticeBoard.id, 'DUA'],
+        ['aisha', ramadanNotice.id, 'DUA'],
+        ['zainab', ramadanNotice.id, 'DUA'],
+        ['tariq', ramadanNotice.id, 'DUA'],
+        ['amira', welcomeNotice.id, 'JAZAKALLAH'],
+        ['omar', welcomeNotice.id, 'JAZAKALLAH'],
+        ['fatma', welcomeNotice.id, 'JAZAKALLAH'],
+        ['mariam', fatmaNote.id, 'JAZAKALLAH'],
+        ['amira', fatmaNote.id, 'JAZAKALLAH'],
+        ['laila', clinicNote.id, 'MASHALLAH'],
+        ['yusufs', londonNote.id, 'DUA'],
+        ['tariq', amiraNote.id, 'DUA'],
+        ['amira', noticeBoard.id, 'DUA'],
+        ['hassan', noticeBoard.id, 'DUA']
+      ] as Array<[string, string, 'DUA' | 'MASHALLAH' | 'JAZAKALLAH' | 'CONGRATULATE']>
+    ).map(([key, postId, type]) => ({ postId, userId: users[key]!.id, type, createdAt: daysAgo(1, 2) }))
+  });
+  // Seven members have acknowledged the pinned notice; Amira has not yet.
+  await prisma.postAcknowledgement.createMany({
+    data: ['fatma', 'ibrahim', 'hawa', 'safiya', 'omar', 'mariam', 'salim'].map((key) => ({
+      postId: noticeBoard.id,
+      userId: users[key]!.id,
+      createdAt: daysAgo(1, 22)
+    }))
   });
 
   await prisma.postReport.create({

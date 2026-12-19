@@ -1183,7 +1183,7 @@
             "cookie": []
           }
         ],
-        "summary": "The community feed, newest first; supports `q` (text search), `filter=notices`, `cursor` and `limit`",
+        "summary": "The community feed, newest first with pinned notices ahead; supports `q` (text search), `filter=notices`, `cursor` and `limit`",
         "tags": [
           "community"
         ]
@@ -1213,7 +1213,7 @@
             }
           },
           "400": {
-            "description": "Validation error"
+            "description": "Validation error, a POLL without a `poll`, or `poll` sent with another kind"
           },
           "401": {
             "description": "No valid session"
@@ -1227,13 +1227,56 @@
             "cookie": []
           }
         ],
-        "summary": "Share a note, or a notice from the committee or a super admin",
+        "summary": "Share a note, recommendation or poll — or a notice from the committee or a super admin",
         "tags": [
           "community"
         ]
       }
     },
     "/api/community/posts/{id}": {
+      "get": {
+        "operationId": "CommunityController_getPost",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PostDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid session"
+          },
+          "403": {
+            "description": "Signed in, but this action is not allowed for this member"
+          },
+          "404": {
+            "description": "Post not found or removed"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "One post by id, for permalinks and notifications (`/community?post=…`)",
+        "tags": [
+          "community"
+        ]
+      },
       "delete": {
         "operationId": "CommunityController_removePost",
         "parameters": [
@@ -1313,7 +1356,7 @@
             }
           },
           "400": {
-            "description": "Validation error"
+            "description": "Validation error or the parent comment is gone"
           },
           "401": {
             "description": "No valid session"
@@ -1330,7 +1373,7 @@
             "cookie": []
           }
         ],
-        "summary": "Comment on a post",
+        "summary": "Comment on a post or reply to a comment; `@Full Name` mentions notify members, with deep links",
         "tags": [
           "community"
         ]
@@ -1381,9 +1424,9 @@
         ]
       }
     },
-    "/api/community/posts/{id}/reaction": {
+    "/api/community/comments/{id}/restore": {
       "post": {
-        "operationId": "CommunityController_toggleReaction",
+        "operationId": "CommunityController_restoreComment",
         "parameters": [
           {
             "name": "id",
@@ -1400,10 +1443,74 @@
             "content": {
               "application/json": {
                 "schema": {
+                  "$ref": "#/components/schemas/CommentDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The post has been removed"
+          },
+          "401": {
+            "description": "No valid session"
+          },
+          "403": {
+            "description": "Someone else removed this comment"
+          },
+          "404": {
+            "description": "Comment not found"
+          },
+          "409": {
+            "description": "The comment is already visible or the undo window has passed"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "Undo removing a comment (only the member who removed it, within five minutes)",
+        "tags": [
+          "community"
+        ]
+      }
+    },
+    "/api/community/posts/{id}/reaction": {
+      "post": {
+        "operationId": "CommunityController_toggleReaction",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ToggleReactionDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
                   "$ref": "#/components/schemas/ReactionDto"
                 }
               }
             }
+          },
+          "400": {
+            "description": "Unknown reaction type"
           },
           "401": {
             "description": "No valid session"
@@ -1420,7 +1527,337 @@
             "cookie": []
           }
         ],
-        "summary": "Toggle your reaction on a post",
+        "summary": "Add, change or remove your reaction (Du‘a, Mashallah, JazakAllah khair or Congratulate)",
+        "tags": [
+          "community"
+        ]
+      }
+    },
+    "/api/community/posts/{id}/acknowledgement": {
+      "post": {
+        "operationId": "CommunityController_toggleAcknowledgement",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AcknowledgementDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not a committee notice"
+          },
+          "401": {
+            "description": "No valid session"
+          },
+          "403": {
+            "description": "Signed in, but this action is not allowed for this member"
+          },
+          "404": {
+            "description": "Post not found or removed"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "Acknowledge reading a committee notice, or take the acknowledgement back",
+        "tags": [
+          "community"
+        ]
+      }
+    },
+    "/api/community/posts/{id}/pin": {
+      "post": {
+        "operationId": "CommunityController_setPinned",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PinPostDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PostDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not a committee notice"
+          },
+          "401": {
+            "description": "No valid session"
+          },
+          "403": {
+            "description": "Signed in, but this action is not allowed for this member"
+          },
+          "404": {
+            "description": "Post not found or removed"
+          },
+          "409": {
+            "description": "Three notices are already pinned"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "Pin or unpin a committee notice (at most three pinned at once)",
+        "tags": [
+          "community"
+        ]
+      }
+    },
+    "/api/community/posts/{id}/resolve": {
+      "post": {
+        "operationId": "CommunityController_setResolved",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResolvePostDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PostDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not a recommendation"
+          },
+          "401": {
+            "description": "No valid session"
+          },
+          "403": {
+            "description": "Only its author or a moderator"
+          },
+          "404": {
+            "description": "Post not found or removed"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "Mark a recommendation resolved or reopen it (its author or a moderator)",
+        "tags": [
+          "community"
+        ]
+      }
+    },
+    "/api/community/posts/{id}/poll/vote": {
+      "post": {
+        "operationId": "CommunityController_votePoll",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VotePollDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PollDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not a poll, unknown option or wrong number of choices"
+          },
+          "401": {
+            "description": "No valid session"
+          },
+          "403": {
+            "description": "Signed in, but this action is not allowed for this member"
+          },
+          "404": {
+            "description": "Post not found or removed"
+          },
+          "409": {
+            "description": "The poll has closed"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "Cast or change your secret-ballot vote until the poll closes",
+        "tags": [
+          "community"
+        ]
+      }
+    },
+    "/api/community/posts/{id}/poll/close": {
+      "post": {
+        "operationId": "CommunityController_closePoll",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PollDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not a poll"
+          },
+          "401": {
+            "description": "No valid session"
+          },
+          "403": {
+            "description": "Only the member who asked or a moderator"
+          },
+          "404": {
+            "description": "Post not found or removed"
+          },
+          "409": {
+            "description": "The poll has already closed"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "Close a poll early (the member who asked, or a moderator)",
+        "tags": [
+          "community"
+        ]
+      }
+    },
+    "/api/community/posts/{id}/poll/remind": {
+      "post": {
+        "operationId": "CommunityController_remindPoll",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PollReminderDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not a poll"
+          },
+          "401": {
+            "description": "No valid session"
+          },
+          "403": {
+            "description": "Only the member who asked"
+          },
+          "404": {
+            "description": "Post not found or removed"
+          },
+          "409": {
+            "description": "The poll has closed or a reminder was already sent"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "Send the one-time reminder to members who have not voted (the member who asked only)",
         "tags": [
           "community"
         ]
@@ -3931,6 +4368,36 @@
           "role"
         ]
       },
+      "ReactionTallyDto": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "DUA",
+              "MASHALLAH",
+              "JAZAKALLAH",
+              "CONGRATULATE"
+            ]
+          },
+          "count": {
+            "type": "number",
+            "description": "Members who chose this reaction."
+          },
+          "reactors": {
+            "description": "The members behind this reaction, oldest first — names for the who-reacted popover.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PostAuthorDto"
+            }
+          }
+        },
+        "required": [
+          "type",
+          "count",
+          "reactors"
+        ]
+      },
       "CommentDto": {
         "type": "object",
         "properties": {
@@ -3954,6 +4421,11 @@
           "canRemove": {
             "type": "boolean",
             "description": "True when the signed-in member may remove this comment (their own, or a moderator)."
+          },
+          "parentId": {
+            "type": "string",
+            "nullable": true,
+            "description": "Top-level comment this reply belongs to; null for top-level comments."
           }
         },
         "required": [
@@ -3962,7 +4434,122 @@
           "author",
           "createdAt",
           "mine",
-          "canRemove"
+          "canRemove",
+          "parentId"
+        ]
+      },
+      "PollOptionDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string",
+            "example": "Saturday 2 January"
+          },
+          "count": {
+            "type": "number",
+            "description": "How many members chose this option. Zero while results are hidden."
+          },
+          "percent": {
+            "type": "number",
+            "description": "Share of voters who chose this option, rounded to a whole percent. Zero while results are hidden."
+          },
+          "selected": {
+            "type": "boolean",
+            "description": "True when this is one of your choices."
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "count",
+          "percent",
+          "selected"
+        ]
+      },
+      "PollDto": {
+        "type": "object",
+        "properties": {
+          "closesAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the poll closes on its own."
+          },
+          "closed": {
+            "type": "boolean",
+            "description": "True once the poll has closed, early or at `closesAt`."
+          },
+          "closedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true,
+            "description": "When it was closed early; null if it has not been."
+          },
+          "allowMultiple": {
+            "type": "boolean",
+            "description": "True when members may pick more than one option."
+          },
+          "maxSelections": {
+            "type": "number",
+            "nullable": true,
+            "description": "Most options one member may pick, or null for no limit beyond the options."
+          },
+          "totalVotes": {
+            "type": "number",
+            "description": "How many members have voted. Zero while results are hidden."
+          },
+          "options": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PollOptionDto"
+            }
+          },
+          "voted": {
+            "type": "boolean",
+            "description": "True when you have voted."
+          },
+          "yourOptionIds": {
+            "description": "The option ids you chose; empty when you have not voted.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "resultsVisible": {
+            "type": "boolean",
+            "description": "Counts are returned only once you have voted, the poll has closed, or you asked it or moderate the room."
+          },
+          "canClose": {
+            "type": "boolean",
+            "description": "True when you may close it early (the member who asked, or a moderator)."
+          },
+          "canRemind": {
+            "type": "boolean",
+            "description": "True when you may send the one-time reminder (the member who asked, still open, not yet reminded)."
+          },
+          "remindedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true,
+            "description": "When the one-time reminder was sent, or null."
+          }
+        },
+        "required": [
+          "closesAt",
+          "closed",
+          "closedAt",
+          "allowMultiple",
+          "maxSelections",
+          "totalVotes",
+          "options",
+          "voted",
+          "yourOptionIds",
+          "resultsVisible",
+          "canClose",
+          "canRemind",
+          "remindedAt"
         ]
       },
       "PostDto": {
@@ -3975,11 +4562,14 @@
             "type": "string",
             "enum": [
               "NOTE",
-              "ANNOUNCEMENT"
+              "ANNOUNCEMENT",
+              "POLL",
+              "RECOMMENDATION"
             ]
           },
           "body": {
-            "type": "string"
+            "type": "string",
+            "description": "The note or notice text; for a poll, the question itself."
           },
           "author": {
             "$ref": "#/components/schemas/PostAuthorDto"
@@ -3990,15 +4580,33 @@
           },
           "reactionCount": {
             "type": "number",
-            "description": "How many members have reacted."
+            "description": "How many members have reacted (any reaction)."
           },
           "reacted": {
             "type": "boolean",
             "description": "True when the signed-in member has reacted."
           },
+          "myReaction": {
+            "type": "string",
+            "enum": [
+              "DUA",
+              "MASHALLAH",
+              "JAZAKALLAH",
+              "CONGRATULATE"
+            ],
+            "nullable": true,
+            "description": "The signed-in member’s reaction, or null."
+          },
+          "reactions": {
+            "description": "Reactions present on the post, with the members behind them.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReactionTallyDto"
+            }
+          },
           "commentCount": {
             "type": "number",
-            "description": "Visible comments on this post."
+            "description": "Visible comments on this post, oldest first; replies carry `parentId`."
           },
           "comments": {
             "type": "array",
@@ -4017,6 +4625,44 @@
           "reported": {
             "type": "boolean",
             "description": "True when the signed-in member has reported this post."
+          },
+          "pinned": {
+            "type": "boolean",
+            "description": "True when a moderator has pinned this notice to the top of the feed."
+          },
+          "canPin": {
+            "type": "boolean",
+            "description": "True when the signed-in member may pin or unpin it (moderators, on notices)."
+          },
+          "acknowledged": {
+            "type": "boolean",
+            "description": "True when the signed-in member has acknowledged reading this notice."
+          },
+          "acknowledgementCount": {
+            "type": "number",
+            "description": "How many members have acknowledged this notice."
+          },
+          "canAcknowledge": {
+            "type": "boolean",
+            "description": "True on notices, where members can tap “I’ve read this”."
+          },
+          "canResolve": {
+            "type": "boolean",
+            "description": "True when the signed-in member may mark a recommendation resolved (author or moderator)."
+          },
+          "resolved": {
+            "type": "boolean",
+            "description": "True when a recommendation has been marked resolved."
+          },
+          "poll": {
+            "nullable": true,
+            "description": "Present on POLL posts.",
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/PollDto"
+              }
+            ]
           }
         },
         "required": [
@@ -4027,11 +4673,21 @@
           "createdAt",
           "reactionCount",
           "reacted",
+          "myReaction",
+          "reactions",
           "commentCount",
           "comments",
           "mine",
           "canRemove",
-          "reported"
+          "reported",
+          "pinned",
+          "canPin",
+          "acknowledged",
+          "acknowledgementCount",
+          "canAcknowledge",
+          "canResolve",
+          "resolved",
+          "poll"
         ]
       },
       "PostPageDto": {
@@ -4053,22 +4709,77 @@
           "posts"
         ]
       },
+      "CreatePollDto": {
+        "type": "object",
+        "properties": {
+          "options": {
+            "minItems": 2,
+            "maxItems": 6,
+            "example": [
+              "Saturday 26 December",
+              "Saturday 2 January",
+              "Saturday 9 January"
+            ],
+            "description": "Between two and six answers; each must have its own wording.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "allowMultiple": {
+            "type": "boolean",
+            "default": false,
+            "description": "Let members pick more than one option."
+          },
+          "maxSelections": {
+            "type": "number",
+            "minimum": 2,
+            "maximum": 6,
+            "description": "Most options one member may pick. Only allowed with `allowMultiple` and never more than the number of options."
+          },
+          "durationDays": {
+            "type": "number",
+            "enum": [
+              1,
+              3,
+              7,
+              14
+            ],
+            "default": 7,
+            "description": "Days until the poll closes on its own (1, 3, 7 or 14)."
+          }
+        },
+        "required": [
+          "options"
+        ]
+      },
       "CreatePostDto": {
         "type": "object",
         "properties": {
           "body": {
             "type": "string",
             "maxLength": 2000,
-            "example": "The monthly food drive is this Saturday after Maghrib."
+            "example": "The monthly food drive is this Saturday after Maghrib.",
+            "description": "The note or notice text; for a poll, the question itself."
           },
           "kind": {
             "type": "string",
             "enum": [
               "NOTE",
-              "ANNOUNCEMENT"
+              "ANNOUNCEMENT",
+              "POLL",
+              "RECOMMENDATION"
             ],
             "default": "NOTE",
-            "description": "ANNOUNCEMENT is accepted only from the committee or a super admin."
+            "description": "POLL needs `poll`; ANNOUNCEMENT is accepted only from the committee or a super admin. NOTE and RECOMMENDATION are open to every approved member."
+          },
+          "poll": {
+            "description": "Required when `kind` is POLL and rejected for every other kind.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/CreatePollDto"
+              }
+            ]
           }
         },
         "required": [
@@ -4097,11 +4808,32 @@
           "body": {
             "type": "string",
             "maxLength": 1000
+          },
+          "parentId": {
+            "type": "string",
+            "maxLength": 50,
+            "description": "The comment being replied to. Replies sit one level under the top-level comment; mention a member with `@Full Name` to notify them."
           }
         },
         "required": [
           "body"
         ]
+      },
+      "ToggleReactionDto": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "DUA",
+              "MASHALLAH",
+              "JAZAKALLAH",
+              "CONGRATULATE"
+            ],
+            "default": "DUA",
+            "description": "Picking your current reaction again removes it; picking another changes it."
+          }
+        }
       },
       "ReactionDto": {
         "type": "object",
@@ -4110,12 +4842,108 @@
             "type": "boolean"
           },
           "count": {
-            "type": "number"
+            "type": "number",
+            "description": "How many members have reacted (any reaction)."
+          },
+          "myReaction": {
+            "type": "string",
+            "enum": [
+              "DUA",
+              "MASHALLAH",
+              "JAZAKALLAH",
+              "CONGRATULATE"
+            ],
+            "nullable": true,
+            "description": "Your reaction after the toggle, or null."
+          },
+          "reactions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReactionTallyDto"
+            }
           }
         },
         "required": [
           "reacted",
+          "count",
+          "myReaction",
+          "reactions"
+        ]
+      },
+      "AcknowledgementDto": {
+        "type": "object",
+        "properties": {
+          "acknowledged": {
+            "type": "boolean"
+          },
+          "count": {
+            "type": "number",
+            "description": "How many members have acknowledged the notice."
+          }
+        },
+        "required": [
+          "acknowledged",
           "count"
+        ]
+      },
+      "PinPostDto": {
+        "type": "object",
+        "properties": {
+          "pinned": {
+            "type": "boolean",
+            "description": "True to pin the notice to the top; false to unpin it."
+          }
+        },
+        "required": [
+          "pinned"
+        ]
+      },
+      "ResolvePostDto": {
+        "type": "object",
+        "properties": {
+          "resolved": {
+            "type": "boolean",
+            "description": "True to mark the recommendation resolved; false to reopen it."
+          }
+        },
+        "required": [
+          "resolved"
+        ]
+      },
+      "VotePollDto": {
+        "type": "object",
+        "properties": {
+          "optionIds": {
+            "minItems": 1,
+            "maxItems": 6,
+            "description": "The option ids you are choosing. One for a single-answer poll; up to the limit for a multiple-answer poll.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "optionIds"
+        ]
+      },
+      "PollReminderDto": {
+        "type": "object",
+        "properties": {
+          "notified": {
+            "type": "number",
+            "description": "How many members who had not voted were notified."
+          },
+          "remindedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true,
+            "description": "When the reminder was sent; null when nobody needed one."
+          }
+        },
+        "required": [
+          "notified",
+          "remindedAt"
         ]
       },
       "ReportPostDto": {

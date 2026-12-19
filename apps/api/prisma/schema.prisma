@@ -38,6 +38,15 @@ enum OtpPurpose {
 enum PostKind {
   NOTE
   ANNOUNCEMENT
+  POLL
+  RECOMMENDATION
+}
+
+enum ReactionType {
+  DUA
+  MASHALLAH
+  JAZAKALLAH
+  CONGRATULATE
 }
 
 enum ReportReason {
@@ -118,6 +127,9 @@ model User {
   photo           UserPhoto?
   posts           Post[]       @relation("PostsAuthored")
   postsRemoved    Post[]       @relation("PostsRemoved")
+  postsResolved   Post[]       @relation("PostsResolved")
+  postAcknowledgements PostAcknowledgement[]
+  pollBallots     PollBallot[]
   comments        Comment[]    @relation("CommentsAuthored")
   commentsRemoved Comment[]    @relation("CommentsRemoved")
   reactions       Reaction[]
@@ -153,15 +165,33 @@ model Post {
   removedAt   DateTime?
   removedById String?
   removedBy   User?     @relation("PostsRemoved", fields: [removedById], references: [id], onDelete: SetNull)
+  pinnedAt    DateTime?
+  resolvedAt  DateTime?
+  resolvedById String?
+  resolvedBy  User?     @relation("PostsResolved", fields: [resolvedById], references: [id], onDelete: SetNull)
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
   comments    Comment[]
   reactions   Reaction[]
   reports     PostReport[]
+  poll        Poll?
+  acknowledgements PostAcknowledgement[]
 
   @@index([createdAt])
   @@index([kind, createdAt])
   @@index([authorId])
+  @@index([pinnedAt])
+}
+
+model PostAcknowledgement {
+  postId    String
+  post      Post     @relation(fields: [postId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@id([postId, userId])
+  @@index([userId])
 }
 
 model Comment {
@@ -170,6 +200,9 @@ model Comment {
   post        Post      @relation(fields: [postId], references: [id], onDelete: Cascade)
   authorId    String
   author      User      @relation("CommentsAuthored", fields: [authorId], references: [id], onDelete: Cascade)
+  parentId    String?
+  parent      Comment?  @relation("CommentReplies", fields: [parentId], references: [id], onDelete: SetNull)
+  replies     Comment[] @relation("CommentReplies")
   body        String
   removedAt   DateTime?
   removedById String?
@@ -178,15 +211,17 @@ model Comment {
 
   @@index([postId, createdAt])
   @@index([authorId])
+  @@index([parentId])
 }
 
 // One reaction per member per post (the heart), toggled on and off.
 model Reaction {
   postId    String
-  post      Post     @relation(fields: [postId], references: [id], onDelete: Cascade)
+  post      Post         @relation(fields: [postId], references: [id], onDelete: Cascade)
   userId    String
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  createdAt DateTime @default(now())
+  user      User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type      ReactionType @default(DUA)
+  createdAt DateTime     @default(now())
 
   @@id([postId, userId])
   @@index([userId])
@@ -216,6 +251,59 @@ model PostReport {
 // Profile photos live in Postgres for the concept: one row per member, capped
 // at 1.2 MB after the API checks the bytes really are JPEG, PNG or WebP. The
 // media pipeline (object storage + derived sizes) replaces this later.
+/* ----------------------------------- Polls ----------------------------------- */
+
+// A poll is attached to one POLL post. Ballots are always secret in the API:
+// counts and the viewer's own choices are returned, never who voted for what.
+model Poll {
+  id            String        @id @default(cuid())
+  postId        String        @unique
+  post          Post          @relation(fields: [postId], references: [id], onDelete: Cascade)
+  allowMultiple Boolean       @default(false)
+  maxSelections Int?
+  closesAt      DateTime
+  closedAt      DateTime?
+  remindedAt    DateTime?
+  createdAt     DateTime      @default(now())
+  options       PollOption[]
+  ballots       PollBallot[]
+}
+
+model PollOption {
+  id         String         @id @default(cuid())
+  pollId     String
+  poll       Poll           @relation(fields: [pollId], references: [id], onDelete: Cascade)
+  label      String
+  sortOrder  Int            @default(0)
+  selections PollSelection[]
+
+  @@index([pollId, sortOrder])
+}
+
+model PollBallot {
+  id         String         @id @default(cuid())
+  pollId     String
+  poll       Poll           @relation(fields: [pollId], references: [id], onDelete: Cascade)
+  userId     String
+  user       User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt  DateTime       @default(now())
+  updatedAt  DateTime       @updatedAt
+  selections PollSelection[]
+
+  @@unique([pollId, userId])
+  @@index([userId])
+}
+
+model PollSelection {
+  ballotId String
+  ballot   PollBallot @relation(fields: [ballotId], references: [id], onDelete: Cascade)
+  optionId String
+  option   PollOption @relation(fields: [optionId], references: [id], onDelete: Cascade)
+
+  @@id([ballotId, optionId])
+  @@index([optionId])
+}
+
 model UserPhoto {
   userId    String   @id
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)

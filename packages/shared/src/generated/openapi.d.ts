@@ -424,10 +424,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The community feed, newest first; supports `q` (text search), `filter=notices`, `cursor` and `limit` */
+        /** The community feed, newest first with pinned notices ahead; supports `q` (text search), `filter=notices`, `cursor` and `limit` */
         get: operations["CommunityController_listPosts"];
         put?: never;
-        /** Share a note, or a notice from the committee or a super admin */
+        /** Share a note, recommendation or poll — or a notice from the committee or a super admin */
         post: operations["CommunityController_createPost"];
         delete?: never;
         options?: never;
@@ -442,7 +442,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** One post by id, for permalinks and notifications (`/community?post=…`) */
+        get: operations["CommunityController_getPost"];
         put?: never;
         post?: never;
         /** Remove your own post, or any post as a moderator */
@@ -461,7 +462,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Comment on a post */
+        /** Comment on a post or reply to a comment; `@Full Name` mentions notify members, with deep links */
         post: operations["CommunityController_createComment"];
         delete?: never;
         options?: never;
@@ -486,6 +487,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/community/comments/{id}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Undo removing a comment (only the member who removed it, within five minutes) */
+        post: operations["CommunityController_restoreComment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/community/posts/{id}/reaction": {
         parameters: {
             query?: never;
@@ -495,8 +513,110 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Toggle your reaction on a post */
+        /** Add, change or remove your reaction (Du‘a, Mashallah, JazakAllah khair or Congratulate) */
         post: operations["CommunityController_toggleReaction"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/community/posts/{id}/acknowledgement": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Acknowledge reading a committee notice, or take the acknowledgement back */
+        post: operations["CommunityController_toggleAcknowledgement"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/community/posts/{id}/pin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Pin or unpin a committee notice (at most three pinned at once) */
+        post: operations["CommunityController_setPinned"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/community/posts/{id}/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Mark a recommendation resolved or reopen it (its author or a moderator) */
+        post: operations["CommunityController_setResolved"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/community/posts/{id}/poll/vote": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Cast or change your secret-ballot vote until the poll closes */
+        post: operations["CommunityController_votePoll"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/community/posts/{id}/poll/close": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Close a poll early (the member who asked, or a moderator) */
+        post: operations["CommunityController_closePoll"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/community/posts/{id}/poll/remind": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Send the one-time reminder to members who have not voted (the member who asked only) */
+        post: operations["CommunityController_remindPoll"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1401,6 +1521,14 @@ export interface components {
             /** @enum {string} */
             role: "MEMBER" | "COMMITTEE" | "TREASURER" | "SUPER_ADMIN";
         };
+        ReactionTallyDto: {
+            /** @enum {string} */
+            type: "DUA" | "MASHALLAH" | "JAZAKALLAH" | "CONGRATULATE";
+            /** @description Members who chose this reaction. */
+            count: number;
+            /** @description The members behind this reaction, oldest first — names for the who-reacted popover. */
+            reactors: components["schemas"]["PostAuthorDto"][];
+        };
         CommentDto: {
             id: string;
             body: string;
@@ -1411,20 +1539,77 @@ export interface components {
             mine: boolean;
             /** @description True when the signed-in member may remove this comment (their own, or a moderator). */
             canRemove: boolean;
+            /** @description Top-level comment this reply belongs to; null for top-level comments. */
+            parentId: string | null;
+        };
+        PollOptionDto: {
+            id: string;
+            /** @example Saturday 2 January */
+            label: string;
+            /** @description How many members chose this option. Zero while results are hidden. */
+            count: number;
+            /** @description Share of voters who chose this option, rounded to a whole percent. Zero while results are hidden. */
+            percent: number;
+            /** @description True when this is one of your choices. */
+            selected: boolean;
+        };
+        PollDto: {
+            /**
+             * Format: date-time
+             * @description When the poll closes on its own.
+             */
+            closesAt: string;
+            /** @description True once the poll has closed, early or at `closesAt`. */
+            closed: boolean;
+            /**
+             * Format: date-time
+             * @description When it was closed early; null if it has not been.
+             */
+            closedAt: string | null;
+            /** @description True when members may pick more than one option. */
+            allowMultiple: boolean;
+            /** @description Most options one member may pick, or null for no limit beyond the options. */
+            maxSelections: number | null;
+            /** @description How many members have voted. Zero while results are hidden. */
+            totalVotes: number;
+            options: components["schemas"]["PollOptionDto"][];
+            /** @description True when you have voted. */
+            voted: boolean;
+            /** @description The option ids you chose; empty when you have not voted. */
+            yourOptionIds: string[];
+            /** @description Counts are returned only once you have voted, the poll has closed, or you asked it or moderate the room. */
+            resultsVisible: boolean;
+            /** @description True when you may close it early (the member who asked, or a moderator). */
+            canClose: boolean;
+            /** @description True when you may send the one-time reminder (the member who asked, still open, not yet reminded). */
+            canRemind: boolean;
+            /**
+             * Format: date-time
+             * @description When the one-time reminder was sent, or null.
+             */
+            remindedAt: string | null;
         };
         PostDto: {
             id: string;
             /** @enum {string} */
-            kind: "NOTE" | "ANNOUNCEMENT";
+            kind: "NOTE" | "ANNOUNCEMENT" | "POLL" | "RECOMMENDATION";
+            /** @description The note or notice text; for a poll, the question itself. */
             body: string;
             author: components["schemas"]["PostAuthorDto"];
             /** Format: date-time */
             createdAt: string;
-            /** @description How many members have reacted. */
+            /** @description How many members have reacted (any reaction). */
             reactionCount: number;
             /** @description True when the signed-in member has reacted. */
             reacted: boolean;
-            /** @description Visible comments on this post. */
+            /**
+             * @description The signed-in member’s reaction, or null.
+             * @enum {string|null}
+             */
+            myReaction: "DUA" | "MASHALLAH" | "JAZAKALLAH" | "CONGRATULATE" | null;
+            /** @description Reactions present on the post, with the members behind them. */
+            reactions: components["schemas"]["ReactionTallyDto"][];
+            /** @description Visible comments on this post, oldest first; replies carry `parentId`. */
             commentCount: number;
             comments: components["schemas"]["CommentDto"][];
             /** @description True when the signed-in member wrote this post. */
@@ -1433,21 +1618,66 @@ export interface components {
             canRemove: boolean;
             /** @description True when the signed-in member has reported this post. */
             reported: boolean;
+            /** @description True when a moderator has pinned this notice to the top of the feed. */
+            pinned: boolean;
+            /** @description True when the signed-in member may pin or unpin it (moderators, on notices). */
+            canPin: boolean;
+            /** @description True when the signed-in member has acknowledged reading this notice. */
+            acknowledged: boolean;
+            /** @description How many members have acknowledged this notice. */
+            acknowledgementCount: number;
+            /** @description True on notices, where members can tap “I’ve read this”. */
+            canAcknowledge: boolean;
+            /** @description True when the signed-in member may mark a recommendation resolved (author or moderator). */
+            canResolve: boolean;
+            /** @description True when a recommendation has been marked resolved. */
+            resolved: boolean;
+            /** @description Present on POLL posts. */
+            poll: components["schemas"]["PollDto"] | null;
         };
         PostPageDto: {
             posts: components["schemas"]["PostDto"][];
             /** @description Pass as `cursor` to fetch the next (older) page; null on the last page. */
             nextCursor?: string | null;
         };
+        CreatePollDto: {
+            /**
+             * @description Between two and six answers; each must have its own wording.
+             * @example [
+             *       "Saturday 26 December",
+             *       "Saturday 2 January",
+             *       "Saturday 9 January"
+             *     ]
+             */
+            options: string[];
+            /**
+             * @description Let members pick more than one option.
+             * @default false
+             */
+            allowMultiple: boolean;
+            /** @description Most options one member may pick. Only allowed with `allowMultiple` and never more than the number of options. */
+            maxSelections?: number;
+            /**
+             * @description Days until the poll closes on its own (1, 3, 7 or 14).
+             * @default 7
+             * @enum {number}
+             */
+            durationDays: 1 | 3 | 7 | 14;
+        };
         CreatePostDto: {
-            /** @example The monthly food drive is this Saturday after Maghrib. */
+            /**
+             * @description The note or notice text; for a poll, the question itself.
+             * @example The monthly food drive is this Saturday after Maghrib.
+             */
             body: string;
             /**
-             * @description ANNOUNCEMENT is accepted only from the committee or a super admin.
+             * @description POLL needs `poll`; ANNOUNCEMENT is accepted only from the committee or a super admin. NOTE and RECOMMENDATION are open to every approved member.
              * @default NOTE
              * @enum {string}
              */
-            kind: "NOTE" | "ANNOUNCEMENT";
+            kind: "NOTE" | "ANNOUNCEMENT" | "POLL" | "RECOMMENDATION";
+            /** @description Required when `kind` is POLL and rejected for every other kind. */
+            poll?: components["schemas"]["CreatePollDto"];
         };
         RemovedContentDto: {
             id: string;
@@ -1456,10 +1686,53 @@ export interface components {
         };
         CreateCommentDto: {
             body: string;
+            /** @description The comment being replied to. Replies sit one level under the top-level comment; mention a member with `@Full Name` to notify them. */
+            parentId?: string;
+        };
+        ToggleReactionDto: {
+            /**
+             * @description Picking your current reaction again removes it; picking another changes it.
+             * @default DUA
+             * @enum {string}
+             */
+            type: "DUA" | "MASHALLAH" | "JAZAKALLAH" | "CONGRATULATE";
         };
         ReactionDto: {
             reacted: boolean;
+            /** @description How many members have reacted (any reaction). */
             count: number;
+            /**
+             * @description Your reaction after the toggle, or null.
+             * @enum {string|null}
+             */
+            myReaction: "DUA" | "MASHALLAH" | "JAZAKALLAH" | "CONGRATULATE" | null;
+            reactions: components["schemas"]["ReactionTallyDto"][];
+        };
+        AcknowledgementDto: {
+            acknowledged: boolean;
+            /** @description How many members have acknowledged the notice. */
+            count: number;
+        };
+        PinPostDto: {
+            /** @description True to pin the notice to the top; false to unpin it. */
+            pinned: boolean;
+        };
+        ResolvePostDto: {
+            /** @description True to mark the recommendation resolved; false to reopen it. */
+            resolved: boolean;
+        };
+        VotePollDto: {
+            /** @description The option ids you are choosing. One for a single-answer poll; up to the limit for a multiple-answer poll. */
+            optionIds: string[];
+        };
+        PollReminderDto: {
+            /** @description How many members who had not voted were notified. */
+            notified: number;
+            /**
+             * Format: date-time
+             * @description When the reminder was sent; null when nobody needed one.
+             */
+            remindedAt: string | null;
         };
         ReportPostDto: {
             /** @enum {string} */
@@ -3140,7 +3413,7 @@ export interface operations {
                     "application/json": components["schemas"]["PostDto"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error, a POLL without a `poll`, or `poll` sent with another kind */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -3156,6 +3429,48 @@ export interface operations {
             };
             /** @description Only the committee and super admins can post a notice */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    CommunityController_getPost: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PostDto"];
+                };
+            };
+            /** @description No valid session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Signed in, but this action is not allowed for this member */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Post not found or removed */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -3228,7 +3543,7 @@ export interface operations {
                     "application/json": components["schemas"]["CommentDto"];
                 };
             };
-            /** @description Validation error */
+            /** @description Validation error or the parent comment is gone */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -3300,7 +3615,7 @@ export interface operations {
             };
         };
     };
-    CommunityController_toggleReaction: {
+    CommunityController_restoreComment: {
         parameters: {
             query?: never;
             header?: never;
@@ -3316,8 +3631,75 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
+                    "application/json": components["schemas"]["CommentDto"];
+                };
+            };
+            /** @description The post has been removed */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No valid session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Someone else removed this comment */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Comment not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The comment is already visible or the undo window has passed */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    CommunityController_toggleReaction: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ToggleReactionDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
                     "application/json": components["schemas"]["ReactionDto"];
                 };
+            };
+            /** @description Unknown reaction type */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description No valid session */
             401: {
@@ -3335,6 +3717,340 @@ export interface operations {
             };
             /** @description Post not found or removed */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    CommunityController_toggleAcknowledgement: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AcknowledgementDto"];
+                };
+            };
+            /** @description Not a committee notice */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No valid session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Signed in, but this action is not allowed for this member */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Post not found or removed */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    CommunityController_setPinned: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PinPostDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PostDto"];
+                };
+            };
+            /** @description Not a committee notice */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No valid session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Signed in, but this action is not allowed for this member */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Post not found or removed */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Three notices are already pinned */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    CommunityController_setResolved: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResolvePostDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PostDto"];
+                };
+            };
+            /** @description Not a recommendation */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No valid session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Only its author or a moderator */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Post not found or removed */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    CommunityController_votePoll: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VotePollDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PollDto"];
+                };
+            };
+            /** @description Not a poll, unknown option or wrong number of choices */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No valid session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Signed in, but this action is not allowed for this member */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Post not found or removed */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The poll has closed */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    CommunityController_closePoll: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PollDto"];
+                };
+            };
+            /** @description Not a poll */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No valid session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Only the member who asked or a moderator */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Post not found or removed */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The poll has already closed */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    CommunityController_remindPoll: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PollReminderDto"];
+                };
+            };
+            /** @description Not a poll */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No valid session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Only the member who asked */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Post not found or removed */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The poll has closed or a reminder was already sent */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

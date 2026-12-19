@@ -266,6 +266,31 @@ body {
   }
 }
 
+/* Community feed v2: popovers rise 4px and comment highlights fade back to paper.
+   Both collapse to instant under prefers-reduced-motion below. */
+@keyframes community-pop {
+  from { opacity: 0; transform: translateY(4px) scale(0.97); }
+  to { opacity: 1; transform: none; }
+}
+.community-pop {
+  animation: community-pop 160ms var(--ease-settle) both;
+}
+@keyframes community-comment-flash {
+  0%, 55% { background-color: rgba(217, 155, 82, 0.22); }
+  100% { background-color: transparent; }
+}
+.community-comment-flash {
+  animation: community-comment-flash 2.4s var(--ease-settle) both;
+}
+/* A shared post lands with a brief gold ring so the reader sees where it is. */
+@keyframes community-ring {
+  0% { box-shadow: 0 0 0 3px rgba(217, 155, 82, 0.55); }
+  100% { box-shadow: 0 0 0 3px rgba(217, 155, 82, 0); }
+}
+.community-ring {
+  animation: community-ring 2.2s var(--ease-settle) both;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
