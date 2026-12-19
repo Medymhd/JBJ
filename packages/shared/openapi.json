@@ -2021,7 +2021,28 @@
     "/api/notifications": {
       "get": {
         "operationId": "NotificationsController_list",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "maximum": 50,
+              "default": 50,
+              "type": "number"
+            }
+          },
+          {
+            "name": "cursor",
+            "required": false,
+            "in": "query",
+            "description": "The `nextCursor` from the previous page (older notifications).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "",
@@ -2042,7 +2063,7 @@
             "cookie": []
           }
         ],
-        "summary": "Your in-app notifications, newest first, with the unread count",
+        "summary": "Your in-app notifications, newest first, with the unread count; `limit` and `cursor` for older pages",
         "tags": [
           "notifications"
         ]
@@ -2115,6 +2136,48 @@
           }
         ],
         "summary": "Mark one of your notifications as read",
+        "tags": [
+          "notifications"
+        ]
+      }
+    },
+    "/api/notifications/{id}/unread": {
+      "post": {
+        "operationId": "NotificationsController_markUnread",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid session"
+          },
+          "404": {
+            "description": "Notification not found"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "Mark one of your notifications as unread again",
         "tags": [
           "notifications"
         ]
@@ -2271,6 +2334,558 @@
           }
         ],
         "summary": "Post a progress or financial update (committee and super admins)",
+        "tags": [
+          "projects"
+        ]
+      }
+    },
+    "/api/project-proposals": {
+      "get": {
+        "operationId": "ProjectProposalsController_list",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectProposalListDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid session"
+          },
+          "403": {
+            "description": "Signed in, but this action is not allowed for this member"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "Project proposals with vote tallies, hold reasons and the viewer’s possible actions",
+        "tags": [
+          "projects"
+        ]
+      },
+      "post": {
+        "operationId": "ProjectProposalsController_create",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateProjectProposalDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectProposalDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation error, or budget lines above the target"
+          },
+          "401": {
+            "description": "No valid session"
+          },
+          "403": {
+            "description": "Signed in, but this action is not allowed for this member"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "Suggest a project (any active member); opens for the committee’s vote",
+        "tags": [
+          "projects"
+        ]
+      }
+    },
+    "/api/project-proposals/{id}": {
+      "get": {
+        "operationId": "ProjectProposalsController_detail",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectProposalDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid session"
+          },
+          "403": {
+            "description": "Signed in, but this action is not allowed for this member"
+          },
+          "404": {
+            "description": "Proposal not found"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "One project proposal",
+        "tags": [
+          "projects"
+        ]
+      }
+    },
+    "/api/project-proposals/{id}/votes": {
+      "post": {
+        "operationId": "ProjectProposalsController_vote",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VoteProposalDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectProposalDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid session"
+          },
+          "403": {
+            "description": "Signed in, but this action is not allowed for this member"
+          },
+          "404": {
+            "description": "Proposal not found"
+          },
+          "409": {
+            "description": "Voting on this proposal is closed"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "Vote APPROVE or REJECT as a committee member (changeable until a majority decides)",
+        "tags": [
+          "projects"
+        ]
+      }
+    },
+    "/api/project-proposals/{id}/withdraw": {
+      "post": {
+        "operationId": "ProjectProposalsController_withdraw",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectProposalDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid session"
+          },
+          "403": {
+            "description": "Signed in, but this action is not allowed for this member"
+          },
+          "404": {
+            "description": "Proposal not found"
+          },
+          "409": {
+            "description": "The proposal can no longer be withdrawn"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "Withdraw your own proposal before it is published",
+        "tags": [
+          "projects"
+        ]
+      }
+    },
+    "/api/project-proposals/{id}/budget/confirm": {
+      "post": {
+        "operationId": "ProjectProposalsController_confirmBudget",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectProposalDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid session"
+          },
+          "403": {
+            "description": "Signed in, but this action is not allowed for this member"
+          },
+          "404": {
+            "description": "Proposal not found"
+          },
+          "409": {
+            "description": "The proposal is not waiting for the treasurer"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "Treasurer confirms the budget of a committee-approved proposal",
+        "tags": [
+          "projects"
+        ]
+      }
+    },
+    "/api/project-proposals/{id}/budget/decline": {
+      "post": {
+        "operationId": "ProjectProposalsController_declineBudget",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProposalReasonDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectProposalDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "No valid session"
+          },
+          "403": {
+            "description": "Signed in, but this action is not allowed for this member"
+          },
+          "404": {
+            "description": "Proposal not found"
+          },
+          "409": {
+            "description": "The proposal is not waiting for the treasurer"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "Treasurer declines the budget with a public reason",
+        "tags": [
+          "projects"
+        ]
+      }
+    },
+    "/api/project-proposals/{id}/hold": {
+      "post": {
+        "operationId": "ProjectProposalsController_hold",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProposalReasonDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectProposalDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "No valid session"
+          },
+          "403": {
+            "description": "Signed in, but this action is not allowed for this member"
+          },
+          "404": {
+            "description": "Proposal not found"
+          },
+          "409": {
+            "description": "The proposal cannot be put on hold now"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "Super admin places a proposal on hold with a public reason",
+        "tags": [
+          "projects"
+        ]
+      }
+    },
+    "/api/project-proposals/{id}/release": {
+      "post": {
+        "operationId": "ProjectProposalsController_release",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProposalReleaseDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectProposalDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid session"
+          },
+          "403": {
+            "description": "Signed in, but this action is not allowed for this member"
+          },
+          "404": {
+            "description": "Proposal not found"
+          },
+          "409": {
+            "description": "The proposal is not on hold"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "Super admin releases a hold with an optional note",
+        "tags": [
+          "projects"
+        ]
+      }
+    },
+    "/api/project-proposals/{id}/override": {
+      "post": {
+        "operationId": "ProjectProposalsController_overrideHold",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectProposalDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid session"
+          },
+          "403": {
+            "description": "Signed in, but this action is not allowed for this member"
+          },
+          "404": {
+            "description": "Proposal not found"
+          },
+          "409": {
+            "description": "The proposal is not on hold"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "Committee member votes to override a hold (two-thirds of active committee members releases it)",
+        "tags": [
+          "projects"
+        ]
+      }
+    },
+    "/api/project-proposals/{id}/publish": {
+      "post": {
+        "operationId": "ProjectProposalsController_publish",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectProposalDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid session"
+          },
+          "403": {
+            "description": "Signed in, but this action is not allowed for this member"
+          },
+          "404": {
+            "description": "Proposal not found"
+          },
+          "409": {
+            "description": "The proposal is not ready to be published or already published"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "Super admin publishes a treasurer-approved proposal as a live fundraising project",
         "tags": [
           "projects"
         ]
@@ -5159,6 +5774,11 @@
           "unreadCount": {
             "type": "number",
             "description": "How many of your notifications are still unread."
+          },
+          "nextCursor": {
+            "type": "string",
+            "nullable": true,
+            "description": "Pass as `cursor` to fetch older notifications; null when there are no older ones."
           }
         },
         "required": [
@@ -5476,6 +6096,482 @@
           "title",
           "body"
         ]
+      },
+      "ProposalUserDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "fullName": {
+            "type": "string"
+          },
+          "initials": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "MEMBER",
+              "COMMITTEE",
+              "TREASURER",
+              "SUPER_ADMIN"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "fullName",
+          "initials",
+          "role"
+        ]
+      },
+      "ProposalBudgetItemDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "amountMinor": {
+            "type": "number",
+            "description": "Amount in minor units (cents)."
+          },
+          "sortOrder": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "amountMinor",
+          "sortOrder"
+        ]
+      },
+      "ProposalVoteDto": {
+        "type": "object",
+        "properties": {
+          "user": {
+            "$ref": "#/components/schemas/ProposalUserDto"
+          },
+          "choice": {
+            "type": "string",
+            "enum": [
+              "APPROVE",
+              "REJECT"
+            ]
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user",
+          "choice",
+          "createdAt"
+        ]
+      },
+      "ProposalVotesDto": {
+        "type": "object",
+        "properties": {
+          "committeeSize": {
+            "type": "number",
+            "description": "Active committee members who may vote."
+          },
+          "required": {
+            "type": "number",
+            "description": "Approvals needed to move to the treasurer (simple majority of all active committee members)."
+          },
+          "approve": {
+            "type": "number"
+          },
+          "reject": {
+            "type": "number"
+          },
+          "cast": {
+            "description": "Recorded votes, oldest first.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProposalVoteDto"
+            }
+          }
+        },
+        "required": [
+          "committeeSize",
+          "required",
+          "approve",
+          "reject",
+          "cast"
+        ]
+      },
+      "ProposalOverrideDto": {
+        "type": "object",
+        "properties": {
+          "committeeSize": {
+            "type": "number",
+            "description": "Active committee members whose override would release a hold."
+          },
+          "required": {
+            "type": "number",
+            "description": "Override votes needed (two-thirds of active committee members, at least one)."
+          },
+          "count": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "committeeSize",
+          "required",
+          "count"
+        ]
+      },
+      "ProjectProposalDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "category": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "targetMinor": {
+            "type": "number",
+            "description": "Funding target in minor units (cents), KES."
+          },
+          "budgetMinor": {
+            "type": "number",
+            "description": "Sum of the proposal budget lines, in minor units."
+          },
+          "currency": {
+            "type": "string",
+            "example": "KES"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "SUBMITTED",
+              "COMMITTEE_APPROVED",
+              "BUDGET_DECLINED",
+              "TREASURER_APPROVED",
+              "PUBLISHED",
+              "REJECTED",
+              "WITHDRAWN",
+              "HELD"
+            ]
+          },
+          "proposer": {
+            "$ref": "#/components/schemas/ProposalUserDto"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "committeeDecidedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "budgetDecidedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "budgetDecidedBy": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProposalUserDto"
+              }
+            ]
+          },
+          "budgetNote": {
+            "type": "string",
+            "nullable": true,
+            "description": "Treasurer’s public reason when the budget was declined."
+          },
+          "heldFromStatus": {
+            "type": "string",
+            "enum": [
+              "SUBMITTED",
+              "COMMITTEE_APPROVED",
+              "BUDGET_DECLINED",
+              "TREASURER_APPROVED",
+              "PUBLISHED",
+              "REJECTED",
+              "WITHDRAWN",
+              "HELD"
+            ],
+            "nullable": true,
+            "description": "The status the proposal had before it was placed on hold."
+          },
+          "heldAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "heldBy": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProposalUserDto"
+              }
+            ]
+          },
+          "holdReason": {
+            "type": "string",
+            "nullable": true,
+            "description": "The super admin’s public reason for the hold."
+          },
+          "holdResolvedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "holdResolution": {
+            "type": "string",
+            "enum": [
+              "RELEASED",
+              "OVERRIDDEN"
+            ],
+            "nullable": true
+          },
+          "withdrawnAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "publishedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "publishedProjectId": {
+            "type": "string",
+            "nullable": true,
+            "description": "The Project created when this proposal was published."
+          },
+          "budgetItems": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProposalBudgetItemDto"
+            }
+          },
+          "votes": {
+            "$ref": "#/components/schemas/ProposalVotesDto"
+          },
+          "override": {
+            "$ref": "#/components/schemas/ProposalOverrideDto"
+          },
+          "myVote": {
+            "type": "string",
+            "enum": [
+              "APPROVE",
+              "REJECT"
+            ],
+            "nullable": true,
+            "description": "Your committee vote, if you have one."
+          },
+          "myOverride": {
+            "type": "boolean",
+            "description": "True when you have voted to override the current hold."
+          },
+          "mine": {
+            "type": "boolean",
+            "description": "True when you suggested this project."
+          },
+          "canVote": {
+            "type": "boolean",
+            "description": "True when you are an active committee member and voting is open."
+          },
+          "canWithdraw": {
+            "type": "boolean",
+            "description": "True when you may withdraw it (the proposer, before publication)."
+          },
+          "canDecideBudget": {
+            "type": "boolean",
+            "description": "True when the treasurer may confirm or decline the budget now."
+          },
+          "canHold": {
+            "type": "boolean",
+            "description": "True when a super admin may place this proposal on hold now."
+          },
+          "canRelease": {
+            "type": "boolean",
+            "description": "True when a super admin may release the current hold."
+          },
+          "canOverride": {
+            "type": "boolean",
+            "description": "True when a committee member may vote to override the current hold."
+          },
+          "canPublish": {
+            "type": "boolean",
+            "description": "True when a super admin may publish this approved proposal now."
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "category",
+          "summary",
+          "description",
+          "targetMinor",
+          "budgetMinor",
+          "currency",
+          "status",
+          "proposer",
+          "createdAt",
+          "budgetItems",
+          "votes",
+          "override",
+          "myVote",
+          "myOverride",
+          "mine",
+          "canVote",
+          "canWithdraw",
+          "canDecideBudget",
+          "canHold",
+          "canRelease",
+          "canOverride",
+          "canPublish"
+        ]
+      },
+      "ProjectProposalListDto": {
+        "type": "object",
+        "properties": {
+          "proposals": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProjectProposalDto"
+            }
+          },
+          "committeeSize": {
+            "type": "number",
+            "description": "Active committee members eligible to vote."
+          }
+        },
+        "required": [
+          "proposals",
+          "committeeSize"
+        ]
+      },
+      "ProposalBudgetItemInputDto": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string",
+            "maxLength": 80,
+            "example": "Solar pump and panels"
+          },
+          "amountMinor": {
+            "type": "number",
+            "minimum": 1,
+            "description": "Budget line in minor units (cents), KES."
+          }
+        },
+        "required": [
+          "label",
+          "amountMinor"
+        ]
+      },
+      "CreateProjectProposalDto": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "maxLength": 80,
+            "example": "Solar water for the Mtwapa madrasa"
+          },
+          "category": {
+            "type": "string",
+            "maxLength": 50,
+            "example": "Water"
+          },
+          "summary": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "One or two sentences for the project card."
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 4000,
+            "description": "The story: what will be done and why."
+          },
+          "targetMinor": {
+            "type": "number",
+            "minimum": 100000,
+            "maximum": 100000000000,
+            "description": "Target in minor units (cents), KES."
+          },
+          "budgetItems": {
+            "minItems": 1,
+            "maxItems": 12,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProposalBudgetItemInputDto"
+            }
+          }
+        },
+        "required": [
+          "title",
+          "category",
+          "summary",
+          "description",
+          "targetMinor",
+          "budgetItems"
+        ]
+      },
+      "VoteProposalDto": {
+        "type": "object",
+        "properties": {
+          "choice": {
+            "type": "string",
+            "enum": [
+              "APPROVE",
+              "REJECT"
+            ],
+            "description": "APPROVE or REJECT. Committee members may change their vote until the majority decides."
+          }
+        },
+        "required": [
+          "choice"
+        ]
+      },
+      "ProposalReasonDto": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "string",
+            "maxLength": 400,
+            "description": "Public reason shown on the proposal (and in notifications)."
+          }
+        },
+        "required": [
+          "reason"
+        ]
+      },
+      "ProposalReleaseDto": {
+        "type": "object",
+        "properties": {
+          "note": {
+            "type": "string",
+            "maxLength": 400,
+            "description": "Optional note explaining why the hold was released."
+          }
+        }
       },
       "EventDto": {
         "type": "object",

@@ -681,7 +681,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Your in-app notifications, newest first, with the unread count */
+        /** Your in-app notifications, newest first, with the unread count; `limit` and `cursor` for older pages */
         get: operations["NotificationsController_list"];
         put?: never;
         post?: never;
@@ -719,6 +719,23 @@ export interface paths {
         put?: never;
         /** Mark one of your notifications as read */
         post: operations["NotificationsController_markRead"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/notifications/{id}/unread": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Mark one of your notifications as unread again */
+        post: operations["NotificationsController_markUnread"];
         delete?: never;
         options?: never;
         head?: never;
@@ -770,6 +787,177 @@ export interface paths {
         put?: never;
         /** Post a progress or financial update (committee and super admins) */
         post: operations["ProjectsController_addUpdate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/project-proposals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Project proposals with vote tallies, hold reasons and the viewer’s possible actions */
+        get: operations["ProjectProposalsController_list"];
+        put?: never;
+        /** Suggest a project (any active member); opens for the committee’s vote */
+        post: operations["ProjectProposalsController_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/project-proposals/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One project proposal */
+        get: operations["ProjectProposalsController_detail"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/project-proposals/{id}/votes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Vote APPROVE or REJECT as a committee member (changeable until a majority decides) */
+        post: operations["ProjectProposalsController_vote"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/project-proposals/{id}/withdraw": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Withdraw your own proposal before it is published */
+        post: operations["ProjectProposalsController_withdraw"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/project-proposals/{id}/budget/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Treasurer confirms the budget of a committee-approved proposal */
+        post: operations["ProjectProposalsController_confirmBudget"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/project-proposals/{id}/budget/decline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Treasurer declines the budget with a public reason */
+        post: operations["ProjectProposalsController_declineBudget"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/project-proposals/{id}/hold": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Super admin places a proposal on hold with a public reason */
+        post: operations["ProjectProposalsController_hold"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/project-proposals/{id}/release": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Super admin releases a hold with an optional note */
+        post: operations["ProjectProposalsController_release"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/project-proposals/{id}/override": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Committee member votes to override a hold (two-thirds of active committee members releases it) */
+        post: operations["ProjectProposalsController_overrideHold"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/project-proposals/{id}/publish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Super admin publishes a treasurer-approved proposal as a live fundraising project */
+        post: operations["ProjectProposalsController_publish"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1794,6 +1982,8 @@ export interface components {
             notifications: components["schemas"]["NotificationDto"][];
             /** @description How many of your notifications are still unread. */
             unreadCount: number;
+            /** @description Pass as `cursor` to fetch older notifications; null when there are no older ones. */
+            nextCursor?: string | null;
         };
         ReadAllResponseDto: {
             /** @description How many notifications were marked as read. */
@@ -1887,6 +2077,154 @@ export interface components {
             /** @example Foundations complete and stone delivered */
             title: string;
             body: string;
+        };
+        ProposalUserDto: {
+            id: string;
+            fullName: string;
+            initials: string;
+            /** @enum {string} */
+            role: "MEMBER" | "COMMITTEE" | "TREASURER" | "SUPER_ADMIN";
+        };
+        ProposalBudgetItemDto: {
+            id: string;
+            label: string;
+            /** @description Amount in minor units (cents). */
+            amountMinor: number;
+            sortOrder: number;
+        };
+        ProposalVoteDto: {
+            user: components["schemas"]["ProposalUserDto"];
+            /** @enum {string} */
+            choice: "APPROVE" | "REJECT";
+            /** Format: date-time */
+            createdAt: string;
+        };
+        ProposalVotesDto: {
+            /** @description Active committee members who may vote. */
+            committeeSize: number;
+            /** @description Approvals needed to move to the treasurer (simple majority of all active committee members). */
+            required: number;
+            approve: number;
+            reject: number;
+            /** @description Recorded votes, oldest first. */
+            cast: components["schemas"]["ProposalVoteDto"][];
+        };
+        ProposalOverrideDto: {
+            /** @description Active committee members whose override would release a hold. */
+            committeeSize: number;
+            /** @description Override votes needed (two-thirds of active committee members, at least one). */
+            required: number;
+            count: number;
+        };
+        ProjectProposalDto: {
+            id: string;
+            title: string;
+            category: string;
+            summary: string;
+            description: string;
+            /** @description Funding target in minor units (cents), KES. */
+            targetMinor: number;
+            /** @description Sum of the proposal budget lines, in minor units. */
+            budgetMinor: number;
+            /** @example KES */
+            currency: string;
+            /** @enum {string} */
+            status: "SUBMITTED" | "COMMITTEE_APPROVED" | "BUDGET_DECLINED" | "TREASURER_APPROVED" | "PUBLISHED" | "REJECTED" | "WITHDRAWN" | "HELD";
+            proposer: components["schemas"]["ProposalUserDto"];
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            committeeDecidedAt?: string | null;
+            /** Format: date-time */
+            budgetDecidedAt?: string | null;
+            budgetDecidedBy?: components["schemas"]["ProposalUserDto"] | null;
+            /** @description Treasurer’s public reason when the budget was declined. */
+            budgetNote?: string | null;
+            /**
+             * @description The status the proposal had before it was placed on hold.
+             * @enum {string|null}
+             */
+            heldFromStatus?: "SUBMITTED" | "COMMITTEE_APPROVED" | "BUDGET_DECLINED" | "TREASURER_APPROVED" | "PUBLISHED" | "REJECTED" | "WITHDRAWN" | "HELD" | null;
+            /** Format: date-time */
+            heldAt?: string | null;
+            heldBy?: components["schemas"]["ProposalUserDto"] | null;
+            /** @description The super admin’s public reason for the hold. */
+            holdReason?: string | null;
+            /** Format: date-time */
+            holdResolvedAt?: string | null;
+            /** @enum {string|null} */
+            holdResolution?: "RELEASED" | "OVERRIDDEN" | null;
+            /** Format: date-time */
+            withdrawnAt?: string | null;
+            /** Format: date-time */
+            publishedAt?: string | null;
+            /** @description The Project created when this proposal was published. */
+            publishedProjectId?: string | null;
+            budgetItems: components["schemas"]["ProposalBudgetItemDto"][];
+            votes: components["schemas"]["ProposalVotesDto"];
+            override: components["schemas"]["ProposalOverrideDto"];
+            /**
+             * @description Your committee vote, if you have one.
+             * @enum {string|null}
+             */
+            myVote: "APPROVE" | "REJECT" | null;
+            /** @description True when you have voted to override the current hold. */
+            myOverride: boolean;
+            /** @description True when you suggested this project. */
+            mine: boolean;
+            /** @description True when you are an active committee member and voting is open. */
+            canVote: boolean;
+            /** @description True when you may withdraw it (the proposer, before publication). */
+            canWithdraw: boolean;
+            /** @description True when the treasurer may confirm or decline the budget now. */
+            canDecideBudget: boolean;
+            /** @description True when a super admin may place this proposal on hold now. */
+            canHold: boolean;
+            /** @description True when a super admin may release the current hold. */
+            canRelease: boolean;
+            /** @description True when a committee member may vote to override the current hold. */
+            canOverride: boolean;
+            /** @description True when a super admin may publish this approved proposal now. */
+            canPublish: boolean;
+        };
+        ProjectProposalListDto: {
+            proposals: components["schemas"]["ProjectProposalDto"][];
+            /** @description Active committee members eligible to vote. */
+            committeeSize: number;
+        };
+        ProposalBudgetItemInputDto: {
+            /** @example Solar pump and panels */
+            label: string;
+            /** @description Budget line in minor units (cents), KES. */
+            amountMinor: number;
+        };
+        CreateProjectProposalDto: {
+            /** @example Solar water for the Mtwapa madrasa */
+            title: string;
+            /** @example Water */
+            category: string;
+            /** @description One or two sentences for the project card. */
+            summary: string;
+            /** @description The story: what will be done and why. */
+            description: string;
+            /** @description Target in minor units (cents), KES. */
+            targetMinor: number;
+            budgetItems: components["schemas"]["ProposalBudgetItemInputDto"][];
+        };
+        VoteProposalDto: {
+            /**
+             * @description APPROVE or REJECT. Committee members may change their vote until the majority decides.
+             * @enum {string}
+             */
+            choice: "APPROVE" | "REJECT";
+        };
+        ProposalReasonDto: {
+            /** @description Public reason shown on the proposal (and in notifications). */
+            reason: string;
+        };
+        ProposalReleaseDto: {
+            /** @description Optional note explaining why the hold was released. */
+            note?: string;
         };
         EventDto: {
             id: string;
@@ -4206,7 +4544,11 @@ export interface operations {
     };
     NotificationsController_list: {
         parameters: {
-            query?: never;
+            query?: {
+                limit?: number;
+                /** @description The `nextCursor` from the previous page (older notifications). */
+                cursor?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -4257,6 +4599,41 @@ export interface operations {
         };
     };
     NotificationsController_markRead: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationDto"];
+                };
+            };
+            /** @description No valid session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Notification not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    NotificationsController_markUnread: {
         parameters: {
             query?: never;
             header?: never;
@@ -4422,6 +4799,547 @@ export interface operations {
             };
             /** @description Project not found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectProposalsController_list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectProposalListDto"];
+                };
+            };
+            /** @description No valid session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Signed in, but this action is not allowed for this member */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectProposalsController_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateProjectProposalDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectProposalDto"];
+                };
+            };
+            /** @description Validation error, or budget lines above the target */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No valid session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Signed in, but this action is not allowed for this member */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectProposalsController_detail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectProposalDto"];
+                };
+            };
+            /** @description No valid session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Signed in, but this action is not allowed for this member */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Proposal not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectProposalsController_vote: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VoteProposalDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectProposalDto"];
+                };
+            };
+            /** @description No valid session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Signed in, but this action is not allowed for this member */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Proposal not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Voting on this proposal is closed */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectProposalsController_withdraw: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectProposalDto"];
+                };
+            };
+            /** @description No valid session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Signed in, but this action is not allowed for this member */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Proposal not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The proposal can no longer be withdrawn */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectProposalsController_confirmBudget: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectProposalDto"];
+                };
+            };
+            /** @description No valid session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Signed in, but this action is not allowed for this member */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Proposal not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The proposal is not waiting for the treasurer */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectProposalsController_declineBudget: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProposalReasonDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectProposalDto"];
+                };
+            };
+            /** @description Validation error */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No valid session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Signed in, but this action is not allowed for this member */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Proposal not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The proposal is not waiting for the treasurer */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectProposalsController_hold: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProposalReasonDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectProposalDto"];
+                };
+            };
+            /** @description Validation error */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No valid session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Signed in, but this action is not allowed for this member */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Proposal not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The proposal cannot be put on hold now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectProposalsController_release: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProposalReleaseDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectProposalDto"];
+                };
+            };
+            /** @description No valid session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Signed in, but this action is not allowed for this member */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Proposal not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The proposal is not on hold */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectProposalsController_overrideHold: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectProposalDto"];
+                };
+            };
+            /** @description No valid session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Signed in, but this action is not allowed for this member */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Proposal not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The proposal is not on hold */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectProposalsController_publish: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectProposalDto"];
+                };
+            };
+            /** @description No valid session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Signed in, but this action is not allowed for this member */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Proposal not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The proposal is not ready to be published or already published */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

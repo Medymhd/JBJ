@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
-import { useQuery, keepPreviousData } from '@tanstack/react-query';
-import { BadgeCheck, Search, Users } from 'lucide-react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { keepPreviousData, useMutation, useQuery } from '@tanstack/react-query';
+import { BadgeCheck, Check, Copy, MessageCircle, Search, Users } from 'lucide-react';
 import { ROLE_LABELS, apiErrorMessage, canManageMembers } from '@jbj/shared';
 import { Dialog, DialogClose, DialogContent, FormAlert, Select, Spinner } from '@jbj/ui';
 import { Avatar, Button, Card, PageHead, Pill } from '../components/ui';
@@ -57,7 +57,36 @@ function Detail({ label, value }: { label: string; value: string }) {
   );
 }
 
-function MemberDialog({ member, isSelf, onClose }: { member: DirectoryMember | null; isSelf: boolean; onClose: () => void }) {
+function MemberDialog({
+  member,
+  isSelf,
+  onClose,
+  onMessage,
+  messaging,
+  messageError
+}: {
+  member: DirectoryMember | null;
+  isSelf: boolean;
+  onClose: () => void;
+  onMessage: (member: DirectoryMember) => void;
+  messaging: boolean;
+  messageError: string | null;
+}) {
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    setCopied(false);
+  }, [member?.id]);
+  const copyLink = async () => {
+    if (!member) return;
+    const url = `${window.location.origin}/directory?member=${member.id}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2200);
+    } catch {
+      // Clipboard unavailable: the link is still the page URL while the sheet is open.
+    }
+  };
   return (
     <Dialog open={member !== null} onOpenChange={(open) => !open && onClose()}>
       <DialogContent
@@ -99,9 +128,26 @@ function MemberDialog({ member, isSelf, onClose }: { member: DirectoryMember | n
             <p className="rounded-xl border border-jbj-charcoal/10 bg-jbj-soft px-3 py-2 text-[11.5px] leading-relaxed text-jbj-muted">
               Phone numbers and emails are never shown in the directory. Only each member and the committee can see them.
             </p>
-            <div className="flex justify-end">
+            {messageError ? <FormAlert>{messageError}</FormAlert> : null}
+            <div className="flex flex-wrap items-center gap-2">
+              {!isSelf ? (
+                <Button
+                  type="button"
+                  variant="primary"
+                  size="sm"
+                  className="min-h-11 flex-1 px-4"
+                  disabled={messaging}
+                  onClick={() => member && onMessage(member)}
+                >
+                  {messaging ? <Spinner /> : <MessageCircle className="h-3.5 w-3.5" strokeWidth={1.8} />} Message
+                </Button>
+              ) : null}
+              <Button type="button" variant="secondary" size="sm" className="min-h-11 px-4" onClick={() => void copyLink()}>
+                {copied ? <Check className="h-3.5 w-3.5" strokeWidth={2.2} /> : <Copy className="h-3.5 w-3.5" strokeWidth={1.8} />}
+                {copied ? 'Link copied' : 'Copy link'}
+              </Button>
               <DialogClose asChild>
-                <Button variant="secondary" size="sm">
+                <Button variant="ghost" size="sm" className="min-h-11 px-4">
                   Close
                 </Button>
               </DialogClose>
@@ -115,25 +161,50 @@ function MemberDialog({ member, isSelf, onClose }: { member: DirectoryMember | n
 
 export default function Directory() {
   const { user } = useAuth();
-  // Arriving from global search with ?q=Name opens the directory already filtered to that name.
-  const [searchParams] = useSearchParams();
+  const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const urlQuery = searchParams.get('q') ?? '';
+  const urlBranch = searchParams.get('branch') ?? '';
+  const urlMember = searchParams.get('member');
   const [query, setQuery] = useState(urlQuery);
-  useEffect(() => {
-    if (urlQuery) setQuery(urlQuery);
-  }, [urlQuery]);
   const debouncedQuery = useDebouncedValue(query);
-  const [branchId, setBranchId] = useState('');
-  const [selected, setSelected] = useState<DirectoryMember | null>(null);
   const [invited, setInvited] = useState<CreatedInvitation | null>(null);
+  const [messageError, setMessageError] = useState<string | null>(null);
+
+  const patchParams = (patch: Record<string, string | null>, replace = true) => {
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        for (const [key, value] of Object.entries(patch)) {
+          if (value) next.set(key, value);
+          else next.delete(key);
+        }
+        return next;
+      },
+      { replace }
+    );
+  };
+
+  // The URL is the directory's state: typing settles into ?q=, the branch lives in ?branch=, an open profile in ?member=.
+  useEffect(() => {
+    const next = debouncedQuery.trim();
+    if (next === urlQuery) return;
+    patchParams({ q: next || null }, true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [debouncedQuery, urlQuery]);
+  useEffect(() => {
+    setQuery((current) => (current.trim() === urlQuery ? current : urlQuery));
+  }, [urlQuery]);
 
   const canInvite = canManageMembers(user?.role);
   const canAssignRoles = user?.role === 'SUPER_ADMIN';
 
+  const branches = useQuery(branchesQuery);
+  const branchId = urlBranch && branches.data && !branches.data.some((branch) => branch.id === urlBranch) ? '' : urlBranch;
+
   const q = debouncedQuery.trim();
   const isFiltered = q !== '' || branchId !== '';
 
-  const branches = useQuery(branchesQuery);
   const directory = useQuery({
     queryKey: ['directory', q, branchId] as const,
     queryFn: async (): Promise<DirectoryPage> =>
@@ -148,6 +219,25 @@ export default function Directory() {
   const members = useMemo(() => directory.data?.members ?? [], [directory.data]);
   const total = directory.data?.total ?? 0;
   const firstLoad = directory.isPending && !directory.data;
+  const selected = urlMember ? (members.find((member) => member.id === urlMember) ?? null) : null;
+
+  const startMessage = useMutation({
+    mutationFn: async (memberId: string) => unwrap(await api.POST('/api/messages/conversations', { body: { memberId } })),
+    onSuccess: (conversation) => {
+      setMessageError(null);
+      navigate(`/messages?c=${conversation.id}`);
+    },
+    onError: (error) => setMessageError(apiErrorMessage(error, 'Could not open a conversation. Try again in a moment.'))
+  });
+
+  const openMember = (member: DirectoryMember) => {
+    setMessageError(null);
+    patchParams({ member: member.id }, false);
+  };
+  const closeMember = () => {
+    setMessageError(null);
+    patchParams({ member: null }, true);
+  };
 
   const countLabel = firstLoad
     ? 'Loading members…'
@@ -155,7 +245,7 @@ export default function Directory() {
 
   const clearFilters = () => {
     setQuery('');
-    setBranchId('');
+    patchParams({ q: null, branch: null }, true);
   };
 
   const inviteDialog =
@@ -181,21 +271,21 @@ export default function Directory() {
       {invited ? <InvitationLinkCard invitation={invited} onDismiss={() => setInvited(null)} /> : null}
 
       <div className="mb-3 flex flex-wrap items-center gap-2.5">
-        <label className="flex h-[34px] w-full max-w-[340px] items-center gap-2 rounded-full border border-jbj-charcoal/10 bg-jbj-surface px-3.5 text-jbj-muted focus-within:ring-2 focus-within:ring-jbj-gold/50">
-          <Search className="h-[13px] w-[13px] shrink-0 text-jbj-bronze" strokeWidth={1.7} />
+        <label className="flex h-11 w-full max-w-[360px] items-center gap-2 rounded-full border border-jbj-charcoal/10 bg-jbj-surface px-4 text-jbj-muted focus-within:ring-2 focus-within:ring-jbj-gold/50">
+          <Search className="h-4 w-4 shrink-0 text-jbj-bronze" strokeWidth={1.7} />
           <input
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             placeholder="Search name, household, town or branch"
             aria-label="Search members"
-            className="w-full bg-transparent text-[14px] outline-none placeholder:text-jbj-muted"
+            className="w-full bg-transparent text-base outline-none placeholder:text-jbj-muted"
           />
         </label>
         <Select
           aria-label="Filter by branch"
           value={branchId}
-          onChange={(event) => setBranchId(event.target.value)}
-          className="h-[34px] w-auto min-w-[160px] rounded-full bg-jbj-surface py-0 text-[13px] font-semibold"
+          onChange={(event) => patchParams({ branch: event.target.value || null })}
+          className="h-11 w-auto min-w-[170px] rounded-full bg-jbj-surface py-0 text-[15px] font-semibold"
         >
           <option value="">Every branch</option>
           {branches.data?.map((branch) => (
@@ -260,7 +350,7 @@ export default function Directory() {
                 <button
                   key={member.id}
                   type="button"
-                  onClick={() => setSelected(member)}
+                  onClick={() => openMember(member)}
                   className="flex cursor-pointer flex-col gap-2 rounded-[16px] border border-jbj-charcoal/12 bg-jbj-surface p-3.5 text-left shadow-card transition duration-200 ease-out hover:border-jbj-bronze/40 focus-visible:ring-2 focus-visible:ring-jbj-gold/60 focus-visible:outline-none"
                 >
                   <div className="flex items-center gap-2.5">
@@ -327,7 +417,14 @@ export default function Directory() {
         ) : null}
       </section>
 
-      <MemberDialog member={selected} isSelf={selected?.id === user?.id} onClose={() => setSelected(null)} />
+      <MemberDialog
+        member={selected}
+        isSelf={selected?.id === user?.id}
+        onClose={closeMember}
+        onMessage={(member) => startMessage.mutate(member.id)}
+        messaging={startMessage.isPending && startMessage.variables === selected?.id}
+        messageError={messageError}
+      />
     </div>
   );
 }

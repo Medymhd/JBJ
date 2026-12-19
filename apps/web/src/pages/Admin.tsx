@@ -87,6 +87,7 @@ function QueryError({ error, onRetry }: { error: unknown; onRetry: () => void })
 function ApprovalsPanel() {
   const queryClient = useQueryClient();
   const [notice, setNotice] = useState<Notice | null>(null);
+  const [confirmDeclineId, setConfirmDeclineId] = useState<string | null>(null);
   const approvals = useQuery(approvalsQuery);
 
   const refresh = () => queryClient.invalidateQueries({ queryKey: ['admin'] });
@@ -160,15 +161,37 @@ function ApprovalsPanel() {
                   <td className="px-2 py-2.5 text-[12px]">{member.branch?.name ?? '—'}</td>
                   <td className="px-2 py-2.5 text-[12px] whitespace-nowrap text-jbj-muted">{formatDate(member.joinedAt)}</td>
                   <td className="px-2 py-2.5">
-                    <div className="flex justify-end gap-1.5">
-                      <Button variant="ghost" size="sm" disabled={busy} onClick={() => reject.mutate(member)}>
-                        Decline
-                      </Button>
-                      <Button variant="primary" size="sm" disabled={busy} onClick={() => approve.mutate(member)}>
-                        {approve.isPending && approve.variables?.id === member.id ? <Spinner /> : <Check className="h-3 w-3" strokeWidth={2} />}
-                        Approve
-                      </Button>
-                    </div>
+                    {confirmDeclineId === member.id ? (
+                      <div className="flex flex-wrap items-center justify-end gap-1.5">
+                        <span className="text-[11.5px] font-semibold text-jbj-terracotta">Decline {member.fullName}? This cannot be undone.</span>
+                        <Button variant="ghost" size="sm" disabled={busy} onClick={() => setConfirmDeclineId(null)}>
+                          Keep
+                        </Button>
+                        <Button
+                          variant="primary"
+                          size="sm"
+                          className="bg-jbj-terracotta text-jbj-ivory hover:bg-[#a8432c]"
+                          disabled={busy}
+                          onClick={() => {
+                            setConfirmDeclineId(null);
+                            reject.mutate(member);
+                          }}
+                        >
+                          {reject.isPending && reject.variables?.id === member.id ? <Spinner /> : null}
+                          Decline
+                        </Button>
+                      </div>
+                    ) : (
+                      <div className="flex justify-end gap-1.5">
+                        <Button variant="ghost" size="sm" disabled={busy} onClick={() => setConfirmDeclineId(member.id)}>
+                          Decline
+                        </Button>
+                        <Button variant="primary" size="sm" disabled={busy} onClick={() => approve.mutate(member)}>
+                          {approve.isPending && approve.variables?.id === member.id ? <Spinner /> : <Check className="h-3 w-3" strokeWidth={2} />}
+                          Approve
+                        </Button>
+                      </div>
+                    )}
                   </td>
                 </tr>
               ))}

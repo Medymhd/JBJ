@@ -138,7 +138,7 @@ export class ProjectsService {
           kind: NotificationKind.PROJECTS,
           title: dto.title,
           body: `${project.title} — ${preview}`,
-          link: `/projects/${project.id}`
+          link: `/projects/${project.id}?update=${update.id}`
         },
         tx
       );

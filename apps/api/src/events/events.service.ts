@@ -88,6 +88,45 @@ export class EventsService {
     private readonly notifications: NotificationsService
   ) {}
 
+  /**
+   * Lazy in-app reminder for tomorrow's published gatherings the member replied
+   * Going or Maybe to. Runs when the calendar or Home loads; one notification
+   * per member, event and day (checked by its deep link and title).
+   */
+  private async sendTomorrowReminders(userId: string): Promise<void> {
+    const startOfToday = new Date(`${nairobiDayKey(new Date())}T00:00:00+03:00`);
+    const tomorrowStart = new Date(startOfToday.getTime() + 86_400_000);
+    const tomorrowEnd = new Date(tomorrowStart.getTime() + 86_400_000);
+    const upcoming = await this.prisma.event.findMany({
+      where: { status: EventStatus.PUBLISHED, startsAt: { gte: tomorrowStart, lt: tomorrowEnd } },
+      select: { id: true, title: true, startsAt: true, allDay: true, venue: true }
+    });
+    if (upcoming.length === 0) return;
+    const rsvps = await this.prisma.eventRsvp.findMany({
+      where: {
+        userId,
+        eventId: { in: upcoming.map((event) => event.id) },
+        status: { in: [RsvpStatus.ATTENDING, RsvpStatus.MAYBE] }
+      },
+      select: { eventId: true, status: true }
+    });
+    for (const rsvp of rsvps) {
+      const event = upcoming.find((item) => item.id === rsvp.eventId);
+      if (!event) continue;
+      const link = `/events?event=${event.id}&date=${nairobiDayKey(event.startsAt)}`;
+      const title = `Tomorrow: ${event.title}`;
+      const existing = await this.prisma.notification.findFirst({ where: { userId, link, title }, select: { id: true } });
+      if (existing) continue;
+      await this.notifications.notify({
+        userIds: [userId],
+        kind: NotificationKind.EVENTS,
+        title,
+        body: `${formatEventWhen(event.startsAt, event.allDay)} · ${event.venue} — you replied ${rsvp.status === RsvpStatus.ATTENDING ? 'Going' : 'Maybe'}.`,
+        link
+      });
+    }
+  }
+
   private async notifyPublished(tx: Prisma.TransactionClient, event: EventRow, actorId: string) {
     const recipients = await tx.user.findMany({
       where: { status: UserStatus.ACTIVE, id: { not: actorId } },
@@ -99,7 +138,7 @@ export class EventsService {
         kind: NotificationKind.EVENTS,
         title: `New family event: ${event.title}`,
         body: `${formatEventWhen(event.startsAt, event.allDay)} · ${event.venue}`,
-        link: '/events'
+        link: `/events?event=${event.id}&date=${nairobiDayKey(event.startsAt)}`
       },
       tx
     );
@@ -121,6 +160,8 @@ export class EventsService {
    * Committee members and super admins also see every pending suggestion.
    */
   async list(viewer: AuthUser): Promise<EventListDto> {
+    // Opening the calendar (or Home) quietly reminds the member about tomorrow's gatherings they replied to.
+    await this.sendTomorrowReminders(viewer.id).catch(() => undefined);
     const moderator = isModerator(viewer.role);
     const events = await this.prisma.event.findMany({
       where: {
@@ -282,7 +323,7 @@ export class EventsService {
             kind: NotificationKind.EVENTS,
             title: `Cancelled: ${event.title}`,
             body: `${formatEventWhen(event.startsAt, event.allDay)} · ${event.venue} has been cancelled.`,
-            link: '/events'
+            link: `/events?event=${eventId}&date=${nairobiDayKey(event.startsAt)}`
           },
           tx
         );

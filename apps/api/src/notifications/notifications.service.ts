@@ -1,7 +1,7 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { NotificationKind, Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
-import type { NotificationDto, NotificationListDto, ReadAllResponseDto } from './dto/notification.dto';
+import type { ListNotificationsQueryDto, NotificationDto, NotificationListDto, ReadAllResponseDto } from './dto/notification.dto';
 
 type NotificationRow = {
   id: string;
@@ -59,16 +59,23 @@ export class NotificationsService {
     return created.count;
   }
 
-  async list(userId: string): Promise<NotificationListDto> {
+  async list(userId: string, query: ListNotificationsQueryDto = {}): Promise<NotificationListDto> {
+    const limit = query.limit ?? 50;
     const [rows, unreadCount] = await Promise.all([
       this.prisma.notification.findMany({
         where: { userId },
-        orderBy: { createdAt: 'desc' },
-        take: 50
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        take: limit + 1,
+        ...(query.cursor ? { cursor: { id: query.cursor }, skip: 1 } : {})
       }),
       this.prisma.notification.count({ where: { userId, readAt: null } })
     ]);
-    return { notifications: rows.map(toDto), unreadCount };
+    let nextCursor: string | null = null;
+    if (rows.length > limit) {
+      rows.pop();
+      nextCursor = rows[rows.length - 1]?.id ?? null;
+    }
+    return { notifications: rows.map(toDto), unreadCount, nextCursor };
   }
 
   async markRead(userId: string, id: string): Promise<NotificationDto> {
@@ -76,6 +83,15 @@ export class NotificationsService {
     if (!existing) throw new NotFoundException('That notification could not be found.');
     if (existing.readAt) return toDto(existing);
     const updated = await this.prisma.notification.update({ where: { id: existing.id }, data: { readAt: new Date() } });
+    return toDto(updated);
+  }
+
+  /** Turns one notification back to unread (used for the Undo after Mark all read). */
+  async markUnread(userId: string, id: string): Promise<NotificationDto> {
+    const existing = await this.prisma.notification.findFirst({ where: { id, userId } });
+    if (!existing) throw new NotFoundException('That notification could not be found.');
+    if (!existing.readAt) return toDto(existing);
+    const updated = await this.prisma.notification.update({ where: { id: existing.id }, data: { readAt: null } });
     return toDto(updated);
   }
 

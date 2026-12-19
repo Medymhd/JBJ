@@ -2074,6 +2074,25 @@ function PostCard({ post, highlightCommentId, notify }: { post: Post; highlightC
 /* Feed                                                                 */
 /* ------------------------------------------------------------------ */
 
+function SearchContext({ search, onClear }: { search: string; onClear?: () => void }) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-jbj-gold/30 bg-jbj-gold/8 px-3.5 py-2.5 text-[12px] text-[#6b5a3f]">
+      <span>
+        Search results for <b className="font-bold text-jbj-charcoal">“{search}”</b>
+      </span>
+      {onClear ? (
+        <button
+          type="button"
+          onClick={onClear}
+          className="inline-flex h-9 cursor-pointer items-center rounded-full px-3 text-[11.5px] font-bold text-jbj-emerald transition hover:bg-jbj-emerald/5"
+        >
+          Clear search
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
 function FeedSkeleton({ count = 3 }: { count?: number }) {
   return (
     <div className="grid gap-3" role="status" aria-label="Loading posts">
@@ -2100,19 +2119,23 @@ function FeedSkeleton({ count = 3 }: { count?: number }) {
 function FeedList({
   filter,
   excludePostId,
-  notify
+  notify,
+  search,
+  onClearSearch
 }: {
   filter: 'all' | 'notices';
   excludePostId?: string;
   notify: Notify;
+  search?: string;
+  onClearSearch?: () => void;
 }) {
   const queryClient = useQueryClient();
   const feed = useInfiniteQuery({
-    queryKey: ['community', 'posts', filter] as const,
+    queryKey: ['community', 'posts', filter, search ?? ''] as const,
     queryFn: async ({ pageParam }): Promise<PostPage> =>
       unwrap(
         await api.GET('/api/community/posts', {
-          params: { query: { filter, limit: 10, cursor: pageParam || undefined } }
+          params: { query: { filter, limit: 10, cursor: pageParam || undefined, ...(search ? { q: search } : {}) } }
         })
       ),
     initialPageParam: undefined as string | undefined,
@@ -2125,10 +2148,14 @@ function FeedList({
   // A quiet check for new posts while the reader stays put. It never reorders what they are reading.
   const hasOptimistic = allPosts.some((post) => post.id.startsWith('temp-'));
   const latest = useQuery({
-    queryKey: ['community', 'latest', filter] as const,
+    queryKey: ['community', 'latest', filter, search ?? ''] as const,
     queryFn: async (): Promise<PostPage> =>
-      unwrap(await api.GET('/api/community/posts', { params: { query: { filter, limit: 1 } } })),
-    enabled: allPosts.length > 0 && !hasOptimistic,
+      unwrap(
+        await api.GET('/api/community/posts', {
+          params: { query: { filter, limit: 1, ...(search ? { q: search } : {}) } }
+        })
+      ),
+    enabled: allPosts.length > 0 && !hasOptimistic && !search,
     refetchInterval: 60_000,
     refetchIntervalInBackground: false,
     staleTime: 30_000,
@@ -2162,18 +2189,28 @@ function FeedList({
     return () => observer.disconnect();
   }, [hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage]);
 
-  if (feed.isPending) return <FeedSkeleton />;
+  if (feed.isPending) {
+    return (
+      <div className="grid gap-3">
+        {search ? <SearchContext search={search} onClear={onClearSearch} /> : null}
+        <FeedSkeleton />
+      </div>
+    );
+  }
 
   if (feed.isError && allPosts.length === 0) {
     return (
-      <Card className="p-4">
-        <FormAlert>{apiErrorMessage(feed.error, 'We could not load the feed. Try again in a moment.')}</FormAlert>
-        <div className="mt-2.5">
-          <Button variant="secondary" size="sm" onClick={() => void feed.refetch()}>
-            Try again
-          </Button>
-        </div>
-      </Card>
+      <div className="grid gap-3">
+        {search ? <SearchContext search={search} onClear={onClearSearch} /> : null}
+        <Card className="p-4">
+          <FormAlert>{apiErrorMessage(feed.error, 'We could not load the feed. Try again in a moment.')}</FormAlert>
+          <div className="mt-2.5">
+            <Button variant="secondary" size="sm" onClick={() => void feed.refetch()}>
+              Try again
+            </Button>
+          </div>
+        </Card>
+      </div>
     );
   }
 
@@ -2181,15 +2218,27 @@ function FeedList({
     // Only the shared post exists and it is already shown above the list.
     if (allPosts.length > 0) return null;
     return (
-      <div className="rounded-[22px] border border-dashed border-jbj-bronze/40 bg-jbj-surface/60 px-6 py-11 text-center">
-        <div className="font-display text-[22px] font-semibold">
-          {filter === 'notices' ? 'No notices yet' : 'The room is quiet'}
+      <div className="grid gap-3">
+        {search ? <SearchContext search={search} onClear={onClearSearch} /> : null}
+        <div className="rounded-[22px] border border-dashed border-jbj-bronze/40 bg-jbj-surface/60 px-6 py-11 text-center">
+          <div className="font-display text-[22px] font-semibold">
+            {search ? `No posts match “${search}”` : filter === 'notices' ? 'No notices yet' : 'The room is quiet'}
+          </div>
+          <p className="mx-auto mt-1 max-w-[340px] text-[12.5px] leading-relaxed text-jbj-muted">
+            {search
+              ? filter === 'notices'
+                ? 'Only committee notices are searched here. Try the Feed tab for every post.'
+                : 'Try a shorter word, or clear the search to see the whole room.'
+              : filter === 'notices'
+                ? 'Committee notices will appear here as soon as they are posted.'
+                : 'Nothing has been shared yet. Start the conversation with a note above.'}
+          </p>
+          {search ? (
+            <Button variant="secondary" size="sm" className="mt-3 h-10 px-4" onClick={onClearSearch}>
+              Clear search
+            </Button>
+          ) : null}
         </div>
-        <p className="mx-auto mt-1 max-w-[340px] text-[12.5px] leading-relaxed text-jbj-muted">
-          {filter === 'notices'
-            ? 'Committee notices will appear here as soon as they are posted.'
-            : 'Nothing has been shared yet. Start the conversation with a note above.'}
-        </p>
       </div>
     );
   }
@@ -2201,6 +2250,7 @@ function FeedList({
 
   return (
     <div className="grid gap-3">
+      {search ? <SearchContext search={search} onClear={onClearSearch} /> : null}
       {hasNew ? (
         <button
           type="button"
@@ -2583,6 +2633,7 @@ export default function Community() {
   const tabParam = searchParams.get('tab');
   const focusedPostId = searchParams.get('post');
   const focusedCommentId = searchParams.get('comment') ?? undefined;
+  const feedSearch = (searchParams.get('q') ?? '').trim().slice(0, 80);
   const [tab, setTab] = useState<Tab>(() => {
     if (focusedPostId) return 'feed';
     if (tabParam === 'notices') return 'notices';
@@ -2633,6 +2684,17 @@ export default function Community() {
     params.delete('post');
     params.delete('comment');
     setSearchParams(params, { replace: true });
+  };
+
+  const clearFeedSearch = () => {
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.delete('q');
+        return next;
+      },
+      { replace: true }
+    );
   };
 
   const tabs: Array<{ id: Tab; label: string }> = [
@@ -2692,14 +2754,20 @@ export default function Community() {
               {focusedPostId ? (
                 <FocusedPost postId={focusedPostId} commentId={focusedCommentId} notify={notify} onBack={clearFocus} />
               ) : null}
-              <FeedList filter="all" excludePostId={focusedPostId ?? undefined} notify={notify} />
+              <FeedList
+                filter="all"
+                excludePostId={focusedPostId ?? undefined}
+                notify={notify}
+                search={feedSearch || undefined}
+                onClearSearch={clearFeedSearch}
+              />
             </>
           ) : null}
 
           {tab === 'notices' ? (
             <>
               {moderator ? <Composer key="composer-notices" fixedNotice notify={notify} /> : null}
-              <FeedList filter="notices" notify={notify} />
+              <FeedList filter="notices" notify={notify} search={feedSearch || undefined} onClearSearch={clearFeedSearch} />
             </>
           ) : null}
 

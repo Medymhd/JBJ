@@ -1,12 +1,15 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  ArrowRight,
   CalendarDays,
   CalendarPlus,
   Check,
   ChevronLeft,
   ChevronRight,
+  Copy,
   Moon,
   Pin,
   Plus,
@@ -403,10 +406,24 @@ function EventDetailDialog({
   reviewError: string | null;
 }) {
   const [confirmCancel, setConfirmCancel] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
 
   useEffect(() => {
     setConfirmCancel(false);
+    setCopiedLink(false);
   }, [event?.id]);
+
+  const copyEventLink = async () => {
+    if (!event) return;
+    const url = `${window.location.origin}/events?event=${event.id}&date=${nairobiDayKey(event.startsAt)}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopiedLink(true);
+      window.setTimeout(() => setCopiedLink(false), 2200);
+    } catch {
+      // Clipboard can be unavailable (permissions or an insecure context); the URL is still in the address bar when opened from a link.
+    }
+  };
 
   const statusPill =
     event && event.status !== 'PUBLISHED' ? (
@@ -434,6 +451,14 @@ function EventDetailDialog({
               {event.status === 'PROPOSED' && event.createdByName ? (
                 <span className="text-[11.5px] text-jbj-muted">Suggested by {event.createdByName}</span>
               ) : null}
+              <button
+                type="button"
+                onClick={() => void copyEventLink()}
+                className="ml-auto inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-full border border-jbj-charcoal/10 bg-jbj-surface px-3.5 text-[11.5px] font-bold text-jbj-emerald transition hover:bg-jbj-soft"
+              >
+                {copiedLink ? <Check className="h-3.5 w-3.5" strokeWidth={2.2} /> : <Copy className="h-3.5 w-3.5" strokeWidth={1.8} />}
+                {copiedLink ? 'Link copied' : 'Copy link'}
+              </button>
             </div>
 
             {event.description ? (
@@ -574,16 +599,169 @@ function EventDetailDialog({
 
 type Notice = { tone: 'success' | 'error'; text: string };
 
+function AgendaRow({ event, onOpen }: { event: FamilyEvent; onOpen: (event: FamilyEvent) => void }) {
+  const tile = eventTile(event.startsAt);
+  const cancelled = event.status === 'CANCELLED';
+  return (
+    <button
+      type="button"
+      onClick={() => onOpen(event)}
+      className="flex w-full cursor-pointer items-center gap-3 rounded-[20px] border border-jbj-charcoal/8 bg-jbj-surface p-3.5 text-left shadow-card transition hover:border-jbj-bronze/35 hover:bg-jbj-soft/50 focus-visible:ring-2 focus-visible:ring-jbj-gold focus-visible:outline-none sm:p-4"
+    >
+      <span
+        className={cn(
+          'flex w-14 shrink-0 flex-col items-center justify-center rounded-[14px] py-1.5',
+          cancelled ? 'bg-jbj-soft text-jbj-muted' : 'bg-jbj-emerald text-jbj-ivory'
+        )}
+      >
+        <span className={cn('text-[9px] font-extrabold tracking-[0.12em] uppercase', cancelled ? 'text-jbj-muted' : 'text-jbj-sand')}>
+          {tile.weekday}
+        </span>
+        <b className="font-display text-[25px] leading-none font-semibold">{tile.day}</b>
+        <span className={cn('text-[9px] font-extrabold tracking-[0.12em] uppercase', cancelled ? 'text-jbj-muted' : 'text-jbj-sand')}>
+          {tile.month}
+        </span>
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="flex flex-wrap items-center gap-1.5">
+          <Pill tone={cancelled ? 'plain' : 'gold'}>{event.tag}</Pill>
+          {event.status === 'PROPOSED' ? <Pill tone="gold">Proposed</Pill> : null}
+          {cancelled ? <Pill tone="terracotta">Cancelled</Pill> : null}
+          {event.myRsvp ? (
+            <Pill tone={event.myRsvp === 'ATTENDING' ? 'green' : event.myRsvp === 'MAYBE' ? 'gold' : 'plain'}>
+              {RSVP_LABELS[event.myRsvp]}
+            </Pill>
+          ) : null}
+        </span>
+        <span
+          className={cn(
+            'mt-1 block font-display text-[22px] leading-tight font-semibold break-words text-jbj-charcoal',
+            cancelled && 'text-jbj-muted line-through'
+          )}
+        >
+          {event.title}
+        </span>
+        <span className="mt-0.5 block text-[12px] leading-relaxed text-jbj-muted">
+          {formatEventWhen(event.startsAt, event.allDay)} · {event.venue}
+        </span>
+        {event.status === 'PUBLISHED' ? (
+          <span className="mt-1 block text-[11.5px] text-jbj-muted">
+            {event.attending} going
+            {event.capacity ? ` · ${event.capacity} places` : ''}
+            {event.myRsvp ? '' : ' · tap to RSVP'}
+          </span>
+        ) : null}
+      </span>
+      <ArrowRight className="hidden h-4 w-4 shrink-0 text-jbj-bronze sm:block" strokeWidth={1.8} />
+    </button>
+  );
+}
+
+function EventAgendaList({
+  events,
+  todayKey,
+  onOpen
+}: {
+  events: FamilyEvent[];
+  todayKey: string;
+  onOpen: (event: FamilyEvent) => void;
+}) {
+  const byStart = (a: FamilyEvent, b: FamilyEvent) => new Date(a.startsAt).getTime() - new Date(b.startsAt).getTime();
+  const upcoming = events
+    .filter((event) => event.status === 'PUBLISHED' && nairobiDayKey(event.startsAt) >= todayKey)
+    .sort(byStart);
+  const proposed = events.filter((event) => event.status === 'PROPOSED').sort(byStart);
+  const earlier = events
+    .filter((event) => event.status === 'CANCELLED' || (event.status === 'PUBLISHED' && nairobiDayKey(event.startsAt) < todayKey))
+    .sort((a, b) => byStart(b, a));
+
+  if (upcoming.length === 0 && proposed.length === 0 && earlier.length === 0) {
+    return (
+      <div className="rounded-[22px] border border-dashed border-jbj-bronze/40 bg-jbj-surface/60 px-6 py-11 text-center">
+        <div className="font-display text-[22px] font-semibold">Nothing on the calendar yet</div>
+        <p className="mx-auto mt-1 max-w-[340px] text-[12.5px] leading-relaxed text-jbj-muted">
+          Suggest a gathering and the committee will review it. Islamic dates still appear in the Calendar view.
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="grid gap-4">
+      <section aria-label="Upcoming gatherings">
+        <div className="mb-2 flex items-baseline justify-between px-1">
+          <h2 className="font-display text-[22px] leading-none font-semibold">Upcoming</h2>
+          <span className="text-[11.5px] text-jbj-muted">{upcoming.length} gathering{upcoming.length === 1 ? '' : 's'}</span>
+        </div>
+        {upcoming.length === 0 ? (
+          <p className="rounded-2xl border border-dashed border-jbj-bronze/35 bg-jbj-surface/60 px-4 py-4 text-[12.5px] leading-relaxed text-jbj-muted">
+            No upcoming gatherings are published yet. Suggest one and the committee will review it.
+          </p>
+        ) : (
+          <div className="grid gap-2.5">
+            {upcoming.map((event) => (
+              <AgendaRow key={event.id} event={event} onOpen={onOpen} />
+            ))}
+          </div>
+        )}
+      </section>
+
+      {proposed.length > 0 ? (
+        <section aria-label="Proposals waiting for the committee">
+          <div className="mb-2 flex items-baseline justify-between px-1">
+            <h2 className="font-display text-[20px] leading-none font-semibold">Waiting for the committee</h2>
+            <span className="text-[11.5px] text-jbj-muted">{proposed.length}</span>
+          </div>
+          <div className="grid gap-2.5">
+            {proposed.map((event) => (
+              <AgendaRow key={event.id} event={event} onOpen={onOpen} />
+            ))}
+          </div>
+        </section>
+      ) : null}
+
+      {earlier.length > 0 ? (
+        <details className="rounded-[20px] border border-jbj-charcoal/8 bg-jbj-surface/70 px-4 py-3">
+          <summary className="cursor-pointer text-[12.5px] font-bold text-jbj-emerald">
+            Past &amp; cancelled ({earlier.length})
+          </summary>
+          <div className="mt-3 grid gap-2.5">
+            {earlier.map((event) => (
+              <AgendaRow key={event.id} event={event} onOpen={onOpen} />
+            ))}
+          </div>
+        </details>
+      ) : null}
+    </div>
+  );
+}
+
 export default function Events() {
   const { user } = useAuth();
   const queryClient = useQueryClient();
+  const [searchParams, setSearchParams] = useSearchParams();
   const todayKey = useMemo(() => nairobiTodayKey(), []);
-  const [view, setView] = useState(nairobiYearMonth);
+  const paramDate = searchParams.get('date');
+  const paramEvent = searchParams.get('event');
+  const isValidDayKey = (value: string | null): value is string =>
+    Boolean(value && /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(`${value}T12:00:00Z`)));
+  // A shared link (/events?event=…&date=YYYY-MM-DD) opens on that day and gathering.
+  const initialDay = isValidDayKey(paramDate) ? paramDate : todayKey;
+  const [view, setView] = useState(() => {
+    const parts = initialDay.split('-').map(Number);
+    return { year: parts[0] ?? new Date().getFullYear(), month: (parts[1] ?? 1) - 1 };
+  });
   const [dir, setDir] = useState<'forward' | 'back'>('forward');
-  const [selectedKey, setSelectedKey] = useState<string | null>(todayKey);
+  const [selectedKey, setSelectedKey] = useState<string | null>(initialDay);
   const [suggestOpen, setSuggestOpen] = useState(false);
   const [prefillDate, setPrefillDate] = useState<string | null>(null);
-  const [detailId, setDetailId] = useState<string | null>(null);
+  const [detailId, setDetailId] = useState<string | null>(paramEvent);
+  const paramView = searchParams.get('view');
+  const [eventView, setEventView] = useState<'calendar' | 'list'>(() => {
+    if (paramView === 'list' || paramView === 'calendar') return paramView;
+    // Just like a phone's calendar: the agenda list is the comfortable default on small screens.
+    return typeof window !== 'undefined' && window.matchMedia('(max-width: 899px)').matches ? 'list' : 'calendar';
+  });
   const [notice, setNotice] = useState<Notice | null>(null);
   const [rsvpError, setRsvpError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -625,23 +803,51 @@ export default function Events() {
   const detailEvent = detailId ? (events.find((e) => e.id === detailId) ?? null) : null;
   const viewKey = `${view.year}-${view.month}`;
 
+  // Keep the meaningful calendar state in the URL so a day or gathering can be shared.
+  const updateUrl = (patch: { date?: string | null; event?: string | null; view?: string | null }) => {
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        for (const [key, value] of Object.entries(patch)) {
+          if (value) next.set(key, value);
+          else next.delete(key);
+        }
+        return next;
+      },
+      { replace: true }
+    );
+  };
+
   const shiftMonth = (delta: number) => {
     setDir(delta > 0 ? 'forward' : 'back');
     setSelectedKey(null);
+    setDetailId(null);
+    updateUrl({ date: null, event: null });
     setView((v) => {
       const d = new Date(v.year, v.month + delta, 1);
       return { year: d.getFullYear(), month: d.getMonth() };
     });
   };
 
-  const jumpToDay = (dayKey: string) => {
+  const jumpToDay = (dayKey: string, eventId: string | null = null) => {
     const parts = dayKey.split('-').map(Number);
     const year = parts[0] ?? view.year;
     const monthIndex = (parts[1] ?? view.month + 1) - 1;
     setDir('forward');
     setSelectedKey(dayKey);
     setView({ year, month: monthIndex });
+    updateUrl({ date: dayKey, event: eventId });
   };
+
+  // Follow a shared ?event=… link even when Events is already open.
+  useEffect(() => {
+    if (!paramEvent || paramEvent === detailId) return;
+    const target = events.find((e) => e.id === paramEvent);
+    if (!target) return;
+    jumpToDay(nairobiDayKey(target.startsAt), target.id);
+    setDetailId(target.id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [paramEvent, events]);
 
   const openSuggest = (date: string | null) => {
     setPrefillDate(date);
@@ -701,7 +907,7 @@ export default function Events() {
   const openEvent = (event: FamilyEvent) => {
     setRsvpError(null);
     setActionError(null);
-    jumpToDay(nairobiDayKey(event.startsAt));
+    jumpToDay(nairobiDayKey(event.startsAt), event.id);
     setDetailId(event.id);
   };
 
@@ -730,9 +936,36 @@ export default function Events() {
         italic="calendar"
         sub="Islamic dates, family gatherings and committee meetings — in one place."
         actions={
-          <Button variant="primary" size="sm" onClick={() => openSuggest(null)}>
-            <Plus className="h-3 w-3" strokeWidth={1.8} /> Suggest event
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <div
+              role="group"
+              aria-label="Calendar view"
+              className="inline-flex items-center gap-0.5 rounded-full border border-jbj-charcoal/10 bg-jbj-surface/70 p-[3px]"
+            >
+              {(['calendar', 'list'] as const).map((mode) => (
+                <button
+                  key={mode}
+                  type="button"
+                  aria-pressed={eventView === mode}
+                  onClick={() => {
+                    setEventView(mode);
+                    updateUrl({ view: mode });
+                  }}
+                  className={cn(
+                    'inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-full px-4 text-[12px] font-bold transition',
+                    eventView === mode
+                      ? 'bg-jbj-surface text-jbj-deep shadow-[0_1px_4px_rgba(37,40,32,0.1)]'
+                      : 'text-jbj-muted hover:text-jbj-charcoal'
+                  )}
+                >
+                  {mode === 'calendar' ? 'Calendar' : 'List'}
+                </button>
+              ))}
+            </div>
+            <Button variant="primary" size="sm" className="min-h-11 px-4" onClick={() => openSuggest(null)}>
+              <Plus className="h-3 w-3" strokeWidth={1.8} /> Suggest event
+            </Button>
+          </div>
         }
       />
 
@@ -778,6 +1011,7 @@ export default function Events() {
         </div>
       ) : null}
 
+      {eventView === 'calendar' ? (
       <div className="grid gap-3.5 min-[900px]:grid-cols-[1.3fr_0.7fr]">
         <Card className="flex flex-col p-4">
           <div className="mb-4 flex items-end justify-between">
@@ -841,7 +1075,10 @@ export default function Events() {
                   key={d.key}
                   type="button"
                   disabled={d.muted}
-                  onClick={() => setSelectedKey(d.key)}
+                  onClick={() => {
+                    setSelectedKey(d.key);
+                    updateUrl({ date: d.key, event: null });
+                  }}
                   aria-pressed={isSelected}
                   aria-current={d.isToday ? 'date' : undefined}
                   aria-label={`${GREG_MONTHS[view.month]} ${d.greg}, ${d.hijriMonth} ${d.hijri}${dayEvents.length ? `, ${dayEvents.length} event${dayEvents.length === 1 ? '' : 's'}` : ''}${dayOccasions.length ? `, ${dayOccasions.map((o) => o.title).join(', ')} (expected)` : ''}`}
@@ -1122,6 +1359,35 @@ export default function Events() {
           </Card>
         </aside>
       </div>
+      ) : eventsQuery.isPending ? (
+        <div className="grid gap-2.5" role="status" aria-label="Loading events">
+          {[0, 1, 2].map((i) => (
+            <div
+              key={i}
+              aria-hidden
+              className="flex animate-pulse items-center gap-3 rounded-[20px] border border-jbj-charcoal/8 bg-jbj-surface p-4 shadow-card"
+            >
+              <div className="h-16 w-14 shrink-0 rounded-[14px] bg-jbj-soft" />
+              <div className="flex-1 space-y-2">
+                <div className="h-3 w-1/4 rounded-full bg-jbj-soft" />
+                <div className="h-4 w-2/3 rounded-full bg-jbj-soft" />
+                <div className="h-2.5 w-1/2 rounded-full bg-jbj-soft" />
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : eventsQuery.isError && !eventsQuery.data ? (
+        <Card className="p-4">
+          <FormAlert>{apiErrorMessage(eventsQuery.error, 'We could not load the family calendar. Try again in a moment.')}</FormAlert>
+          <div className="mt-2.5">
+            <Button variant="secondary" size="sm" className="h-10 px-4" onClick={() => void eventsQuery.refetch()}>
+              Try again
+            </Button>
+          </div>
+        </Card>
+      ) : (
+        <EventAgendaList events={events} todayKey={todayKey} onOpen={openEvent} />
+      )}
 
       <SuggestEventDialog
         open={suggestOpen}
@@ -1137,6 +1403,7 @@ export default function Events() {
           setDetailId(null);
           setActionError(null);
           setRsvpError(null);
+          updateUrl({ event: null });
         }}
         onRsvp={askRsvp}
         rsvpPending={rsvp.isPending}

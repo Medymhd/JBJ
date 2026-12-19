@@ -529,7 +529,7 @@ export class GivingService {
           kind: NotificationKind.GIVING,
           title: 'Gift waiting for confirmation',
           body: `${viewer.fullName} says they have paid ${formatMoney(row.amountMinor, row.currency)} for ${destination} (${METHOD_LABELS[row.method]}, ref ${dto.paymentReference}).`,
-          link: '/give'
+          link: `/give?queue=${row.id}`
         },
         tx
       );
@@ -1414,12 +1414,12 @@ export class GivingService {
 
   private async notifyGiver(
     tx: Prisma.TransactionClient,
-    row: { userId: string; amountMinor: number; currency: string },
+    row: { id: string; userId: string; amountMinor: number; currency: string },
     title: string,
     body: string
   ) {
     await this.notifications.notify(
-      { userIds: [row.userId], kind: NotificationKind.GIVING, title, body, link: '/give' },
+      { userIds: [row.userId], kind: NotificationKind.GIVING, title, body, link: `/give?gift=${row.id}` },
       tx
     );
   }

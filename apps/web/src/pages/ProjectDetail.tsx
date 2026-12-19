@@ -1,10 +1,10 @@
-import { useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, ArrowRight, Check, Lock, MessageSquarePlus, Users } from 'lucide-react';
 import { PROJECT_STATUS_LABELS, ROLE_LABELS, apiErrorMessage, projectUpdateSchema, quickAmountsFor } from '@jbj/shared';
 import { Dialog, DialogContent, Field, FormAlert, Input, Select, Spinner, Textarea } from '@jbj/ui';
-import { Button, Card, CardHead, Eyebrow, Pill, Progress } from '../components/ui';
+import { Button, Card, CardHead, Eyebrow, Pill, Progress, cn } from '../components/ui';
 import { api, unwrap } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { currencySymbol, displayKes, useCurrencies } from '../lib/currencies';
@@ -122,15 +122,18 @@ function UpdateDialog({ projectId, open, onClose }: { projectId: string; open: b
   );
 }
 
-function UpdateItem({ update }: { update: ProjectUpdate }) {
+function UpdateItem({ update, highlighted }: { update: ProjectUpdate; highlighted?: boolean }) {
   const author = update.authorName ?? 'JBJ Committee';
   const role = update.authorRole ? ROLE_LABELS[update.authorRole] : 'Committee';
   return (
-    <div className="flex items-start gap-2.5">
+    <div
+      id={`update-${update.id}`}
+      className={cn('flex items-start gap-2.5 rounded-xl px-2 py-1.5 -mx-2', highlighted && 'community-comment-flash')}
+    >
       <span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-jbj-emerald text-[10px] font-bold text-jbj-ivory" aria-hidden>
         {initialsOf(author)}
       </span>
-      <div className="min-w-0">
+      <div className="min-w-0 flex-1">
         <div className="text-[12.5px] font-bold">{update.title}</div>
         <div className="mt-0.5 text-[11.5px] leading-relaxed text-jbj-muted">
           {update.body}
@@ -161,6 +164,8 @@ function DetailSkeleton() {
 
 export default function ProjectDetail() {
   const { id } = useParams();
+  const [searchParams] = useSearchParams();
+  const highlightUpdateId = searchParams.get('update');
   const { user } = useAuth();
   const queryClient = useQueryClient();
   const projectId = id ?? '';
@@ -173,6 +178,19 @@ export default function ProjectDetail() {
       unwrap(await api.GET('/api/projects/{id}', { params: { path: { id: projectId } } })),
     enabled: projectId !== ''
   });
+
+  // A notification links to the exact update (?update=…): bring it into view once it is on screen.
+  useEffect(() => {
+    if (!highlightUpdateId || !query.data) return;
+    const timer = window.setTimeout(() => {
+      const element = document.getElementById(`update-${highlightUpdateId}`);
+      element?.scrollIntoView({
+        block: 'center',
+        behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'
+      });
+    }, 120);
+    return () => window.clearTimeout(timer);
+  }, [highlightUpdateId, query.data]);
   const currencies = useCurrencies().data;
 
   if (query.isPending) return <DetailSkeleton />;
@@ -304,7 +322,7 @@ export default function ProjectDetail() {
             ) : (
               <div className="grid gap-3">
                 {project.updates.map((u) => (
-                  <UpdateItem key={u.id} update={u} />
+                  <UpdateItem key={u.id} update={u} highlighted={u.id === highlightUpdateId} />
                 ))}
               </div>
             )}

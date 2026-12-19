@@ -4,7 +4,7 @@ import { Eye, EyeOff } from 'lucide-react';
 import { cn } from './cn';
 
 const fieldBase =
-  'h-11 w-full rounded-xl border border-jbj-charcoal/14 bg-jbj-surface px-3.5 text-[14px] text-jbj-charcoal placeholder:text-jbj-muted/60 transition focus:border-jbj-emerald/55 focus:ring-2 focus:ring-jbj-gold/35 focus:outline-none disabled:cursor-not-allowed disabled:opacity-60 aria-[invalid=true]:border-jbj-terracotta/60';
+  'h-11 w-full rounded-xl border border-jbj-charcoal/14 bg-jbj-surface px-3.5 text-[16px] text-jbj-charcoal placeholder:text-jbj-muted/60 transition focus:border-jbj-emerald/55 focus:ring-2 focus:ring-jbj-gold/35 focus:outline-none disabled:cursor-not-allowed disabled:opacity-60 aria-[invalid=true]:border-jbj-terracotta/60';
 
 export function Field({
   label,
@@ -66,7 +66,7 @@ export function PasswordInput({
         onClick={() => setVisible((value) => !value)}
         aria-label={visible ? 'Hide password' : 'Show password'}
         aria-pressed={visible}
-        className="absolute top-1/2 right-1.5 grid h-8 w-8 -translate-y-1/2 cursor-pointer place-items-center rounded-full text-jbj-muted transition hover:bg-jbj-soft hover:text-jbj-emerald focus-visible:ring-2 focus-visible:ring-jbj-gold focus-visible:outline-none"
+        className="absolute top-1/2 right-1 grid h-10 w-10 -translate-y-1/2 cursor-pointer place-items-center rounded-full text-jbj-muted transition hover:bg-jbj-soft hover:text-jbj-emerald focus-visible:ring-2 focus-visible:ring-jbj-gold focus-visible:outline-none"
       >
         {visible ? <EyeOff className="h-4 w-4" strokeWidth={1.7} /> : <Eye className="h-4 w-4" strokeWidth={1.7} />}
       </button>

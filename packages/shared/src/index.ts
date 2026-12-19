@@ -8,4 +8,5 @@ export * from './phone';
 export * from './projects';
 export * from './roles';
 export * from './schemas';
+export * from './zakat';
 export type { components, paths } from './generated/openapi';

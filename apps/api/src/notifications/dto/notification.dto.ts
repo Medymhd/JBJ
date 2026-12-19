@@ -1,5 +1,23 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { NotificationKind } from '@prisma/client';
+import { Type } from 'class-transformer';
+import { IsInt, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
+
+export class ListNotificationsQueryDto {
+  @ApiPropertyOptional({ minimum: 1, maximum: 50, default: 50 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(50)
+  limit?: number;
+
+  @ApiPropertyOptional({ description: 'The `nextCursor` from the previous page (older notifications).' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(50)
+  cursor?: string;
+}
 
 export class NotificationDto {
   @ApiProperty()
@@ -33,6 +51,13 @@ export class NotificationListDto {
 
   @ApiProperty({ description: 'How many of your notifications are still unread.' })
   unreadCount!: number;
+
+  @ApiPropertyOptional({
+    type: String,
+    nullable: true,
+    description: 'Pass as `cursor` to fetch older notifications; null when there are no older ones.'
+  })
+  nextCursor?: string | null;
 }
 
 export class ReadAllResponseDto {

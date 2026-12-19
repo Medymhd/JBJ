@@ -48,7 +48,7 @@ async function main() {
 
   console.log('Clearing the showcase database…');
   await prisma.$executeRawUnsafe(
-    `TRUNCATE TABLE "Branch","Invitation","UserPhoto","User","Session","OtpChallenge","AuditLog","Post","PostAcknowledgement","Poll","PollOption","PollBallot","PollSelection","Comment","Reaction","PostReport","Project","ProjectBudgetItem","ProjectUpdate","Event","EventRsvp","Cause","Contribution","LedgerEntry","Payment","ExchangeRate","WebhookEvent","Conversation","ConversationParticipant","Message","Notification" RESTART IDENTITY CASCADE`
+    `TRUNCATE TABLE "Branch","Invitation","UserPhoto","User","Session","OtpChallenge","AuditLog","Post","PostAcknowledgement","Poll","PollOption","PollBallot","PollSelection","Comment","Reaction","PostReport","ProjectProposalOverrideVote","ProjectProposalVote","ProjectProposalBudgetItem","ProjectProposal","Project","ProjectBudgetItem","ProjectUpdate","Event","EventRsvp","Cause","Contribution","LedgerEntry","Payment","ExchangeRate","WebhookEvent","Conversation","ConversationParticipant","Message","Notification" RESTART IDENTITY CASCADE`
   );
 
   /* ------------------------------- branches ------------------------------- */
@@ -1093,6 +1093,72 @@ async function main() {
       note: 'Repeated link to an outside shop — can the committee take a look?',
       status: 'OPEN',
       createdAt: daysAgo(2, 6)
+    }
+  });
+
+  /* --------------------------- project proposals -------------------------- */
+  // Three proposals at different stages of the governance path: open for the committee's
+  // vote, awaiting the treasurer's budget sign-off, and awaiting publication by the super admin.
+  await prisma.projectProposal.create({
+    data: {
+      proposerId: users.amira.id,
+      title: 'Solar water for the Mtwapa madrasa',
+      category: 'Water',
+      summary: 'A solar pump, raised tank and three water points so the madrasa and neighbouring homes have clean water.',
+      description:
+        'The well is already dug and the pump house is ready. This project fits a solar pump, panels, a raised tank and three water points serving the madrasa, the teachers’ houses and the nearest lane of family homes.',
+      targetMinor: 50_000_000,
+      createdAt: daysAgo(0, 9),
+      budgetItems: {
+        create: [
+          { label: 'Solar pump and panels', amountMinor: 30_000_000, sortOrder: 0 },
+          { label: 'Tank, piping and water points', amountMinor: 15_000_000, sortOrder: 1 }
+        ]
+      }
+    }
+  });
+  await prisma.projectProposal.create({
+    data: {
+      proposerId: users.fatma.id,
+      title: 'Madrasa library shelves',
+      category: 'Education',
+      summary: 'Strong shelves and a reading mat so the children can borrow books and study after class.',
+      description:
+        'The madrasa has collected more than four hundred books but nowhere safe to keep them. This proposal covers timber shelving, a lending register and a reading mat in the classroom at the back.',
+      targetMinor: 12_000_000,
+      status: 'COMMITTEE_APPROVED',
+      committeeDecidedAt: daysAgo(3),
+      createdAt: daysAgo(4),
+      budgetItems: {
+        create: [
+          { label: 'Timber and shelves', amountMinor: 7_500_000, sortOrder: 0 },
+          { label: 'Reading mat and register', amountMinor: 2_500_000, sortOrder: 1 }
+        ]
+      },
+      votes: { create: [{ userId: committeeId, choice: 'APPROVE', createdAt: daysAgo(3) }] }
+    }
+  });
+  await prisma.projectProposal.create({
+    data: {
+      proposerId: users.ibrahim.id,
+      title: 'Clinic waiting-room benches',
+      category: 'Health',
+      summary: 'Six benches for the clinic waiting room so mothers and elders can sit while they wait.',
+      description:
+        'The clinic waiting room has been refurbished but has no seating. Six sturdy wooden benches along the corridor would make a real difference on clinic days.',
+      targetMinor: 9_000_000,
+      status: 'TREASURER_APPROVED',
+      committeeDecidedAt: daysAgo(5),
+      budgetDecidedAt: daysAgo(2),
+      budgetDecidedById: treasurerId,
+      createdAt: daysAgo(6),
+      budgetItems: {
+        create: [
+          { label: 'Six wooden benches', amountMinor: 6_000_000, sortOrder: 0 },
+          { label: 'Delivery and fixing', amountMinor: 1_000_000, sortOrder: 1 }
+        ]
+      },
+      votes: { create: [{ userId: committeeId, choice: 'APPROVE', createdAt: daysAgo(5) }] }
     }
   });
 

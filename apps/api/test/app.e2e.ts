@@ -475,6 +475,10 @@ before(async () => {
   await prisma.contribution.deleteMany();
   await prisma.eventRsvp.deleteMany();
   await prisma.event.deleteMany({ where: { createdById: { not: null } } });
+  await prisma.projectProposalOverrideVote.deleteMany();
+  await prisma.projectProposalVote.deleteMany();
+  await prisma.projectProposalBudgetItem.deleteMany();
+  await prisma.projectProposal.deleteMany();
   await prisma.projectUpdate.deleteMany({ where: { authorId: { not: null } } });
   await prisma.project.deleteMany({ where: { createdById: { not: null } } });
   await prisma.postReport.deleteMany();
@@ -1421,7 +1425,7 @@ test('projects, events, giving, messages and notifications', async (t) => {
       where: { userId: aminaId, kind: 'PROJECTS', title: 'Pump tested' }
     });
     assert.ok(projectNotification);
-    assert.equal(projectNotification.link, '/projects/prj-water');
+    assert.equal(projectNotification.link, `/projects/prj-water?update=${update.body.id}`);
     assert.match(projectNotification.body, /^Clean Water for Mtwapa Households — The solar pump was tested/);
     const updateAudit = await prisma.auditLog.findFirst({ where: { action: 'project.update_posted', targetId: 'prj-water' } });
     assert.equal(updateAudit?.actorId, committeeId);
@@ -1499,7 +1503,13 @@ test('projects, events, giving, messages and notifications', async (t) => {
       where: { userId: aminaId, kind: 'EVENTS', title: 'New family event: Community iftar' }
     });
     assert.ok(eventNotice);
-    assert.equal(eventNotice.link, '/events');
+    const startsOn = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Africa/Nairobi',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit'
+    }).format(new Date(startsAt));
+    assert.equal(eventNotice.link, `/events?event=${eventId}&date=${startsOn}`);
     assert.match(eventNotice.body, /Jamnagar House Masjid$/);
 
     // A second member, for capacity and visibility checks.
@@ -1730,7 +1740,10 @@ test('projects, events, giving, messages and notifications', async (t) => {
     });
     assert.equal(queueNotices.length, 3);
     assert.ok(queueNotices.some((notice) => /Amina Abdalla says they have paid Ksh\s500\.00 for the Family Zakat fund \(M-Pesa, ref TXN123456\)/.test(notice.body)));
-    assert.ok(queueNotices.every((notice) => notice.link === '/give'));
+    assert.deepEqual(
+      new Set(queueNotices.map((notice) => notice.link)),
+      new Set([`/give?queue=${projectGiftId}`, `/give?queue=${sadaqahId}`, `/give?queue=${zakatId}`])
+    );
 
     const queue = await treasurer.get('/api/giving/queue').expect(200);
     assert.equal(queue.body.contributions.length, 3);
@@ -3130,5 +3143,532 @@ test('community feed v2: polls, reactions, acknowledgements, pinning, replies, m
     ]) {
       assert.ok(actions.has(action), `missing audit action ${action}`);
     }
+  });
+});
+
+test('project proposals: suggest, committee vote, treasurer budget, hold override and publish', async (t) => {
+  const as = (agent: Awaited<ReturnType<typeof cookieClient>>) => ({
+    get: (url: string) => agent.get(url),
+    post: (url: string, body: Record<string, unknown> = {}) => agent.post(url).set('Origin', ALLOWED_ORIGIN).send(body)
+  });
+  const amina = as(await cookieClient(aminaId));
+  const adminPost = (url: string, body: Record<string, unknown> = {}) =>
+    admin.post(url).set('Origin', ALLOWED_ORIGIN).send(body);
+  const extraCommittee = await prisma.user.create({
+    data: { phone: '+254799555301', fullName: 'Maryam Committee', role: Role.COMMITTEE, status: UserStatus.ACTIVE, phoneVerifiedAt: new Date() }
+  });
+  const extraTreasurer = await prisma.user.create({
+    data: { phone: '+254799555302', fullName: 'Zainab Treasurer', role: Role.TREASURER, status: UserStatus.ACTIVE, phoneVerifiedAt: new Date() }
+  });
+  const extraMember = await prisma.user.create({
+    data: { phone: '+254799555303', fullName: 'Safiya Supporter', role: Role.MEMBER, status: UserStatus.ACTIVE, phoneVerifiedAt: new Date() }
+  });
+  const treasurer = as(await cookieClient(extraTreasurer.id));
+  const plain = as(await cookieClient(extraMember.id));
+  const committeeUsers = await prisma.user.findMany({
+    where: { role: Role.COMMITTEE, status: UserStatus.ACTIVE },
+    select: { id: true, fullName: true },
+    orderBy: { createdAt: 'asc' }
+  });
+  const committeeClients = await Promise.all(committeeUsers.map(async (user) => ({ user, ...as(await cookieClient(user.id)) })));
+  const committeeSize = committeeUsers.length;
+  const majority = Math.floor(committeeSize / 2) + 1;
+  const overrideRequired = Math.max(1, Math.ceil((committeeSize * 2) / 3));
+  assert.ok(committeeSize >= 3, 'expected at least three active committee members');
+  assert.ok(majority >= 2, 'expected a majority of at least two for these checks');
+
+  const proposalInput = (title: string) => ({
+    title,
+    category: 'Water',
+    summary: 'A solar pump and tank so the madrasa and nearby homes have clean water.',
+    description:
+      'The well is dug and the pump house is ready. This project fits a solar pump, panels, a raised tank and three water points for the madrasa and neighbouring homes.',
+    targetMinor: 50_000_000,
+    budgetItems: [
+      { label: 'Solar pump and panels', amountMinor: 30_000_000 },
+      { label: 'Tank, piping and water points', amountMinor: 15_000_000 }
+    ]
+  });
+  const linkFor = (id: string) => `/projects?tab=proposals&proposal=${id}`;
+
+  await t.test('submitting: validation, privacy of roles and first notifications', async () => {
+    await request(server()).get('/api/project-proposals').expect(401);
+    await plain.post('/api/project-proposals').set('Origin', ALLOWED_ORIGIN).send({}).expect(400);
+    await amina.post('/api/project-proposals', proposalInput('   ')).expect(400);
+    await amina.post('/api/project-proposals', { ...proposalInput('Small title'), title: 'abc' }).expect(400);
+    await amina
+      .post('/api/project-proposals', {
+        ...proposalInput('Too much budget'),
+        budgetItems: [{ label: 'Everything', amountMinor: 60_000_000 }]
+      })
+      .expect(400);
+    await amina.post('/api/project-proposals', { ...proposalInput('No budget lines'), budgetItems: [] }).expect(400);
+    await amina
+      .post('/api/project-proposals', { ...proposalInput('Bad line'), budgetItems: [{ label: 'X', amountMinor: 0 }] })
+      .expect(400);
+    await amina.post('/api/project-proposals', { ...proposalInput('Target zero'), targetMinor: 0 }).expect(400);
+    await amina
+      .post('/api/project-proposals', { ...proposalInput('Sneaky field'), surprise: true })
+      .expect(400);
+
+    const created = await amina.post('/api/project-proposals', proposalInput('Solar water for the Mtwapa madrasa')).expect(201);
+    const body = created.body;
+    assert.equal(body.status, 'SUBMITTED');
+    assert.equal(body.currency, 'KES');
+    assert.equal(body.targetMinor, 50_000_000);
+    assert.equal(body.budgetMinor, 45_000_000);
+    assert.equal(body.mine, true);
+    assert.equal(body.canWithdraw, true);
+    assert.equal(body.canVote, false);
+    assert.equal(body.canHold, false);
+    assert.equal(body.canPublish, false);
+    assert.equal(body.canDecideBudget, false);
+    assert.equal(body.myVote, null);
+    assert.deepEqual(body.budgetItems.map((item: { label: string; amountMinor: number; sortOrder: number }) => [item.label, item.amountMinor, item.sortOrder]), [
+      ['Solar pump and panels', 30_000_000, 0],
+      ['Tank, piping and water points', 15_000_000, 1]
+    ]);
+    assert.deepEqual(
+      { committeeSize: body.votes.committeeSize, required: body.votes.required, approve: body.votes.approve, reject: body.votes.reject, cast: body.votes.cast },
+      { committeeSize, required: majority, approve: 0, reject: 0, cast: [] }
+    );
+    assert.deepEqual(
+      { committeeSize: body.override.committeeSize, required: body.override.required, count: body.override.count },
+      { committeeSize, required: overrideRequired, count: 0 }
+    );
+    const proposalId = body.id as string;
+
+    const submittedAudit = await prisma.auditLog.findFirst({ where: { action: 'project_proposal.submitted', targetId: proposalId } });
+    assert.equal(submittedAudit?.actorId, aminaId);
+    assert.deepEqual(submittedAudit?.metadata, { targetMinor: 50_000_000, budgetMinor: 45_000_000, lines: 2 });
+    assert.ok(!JSON.stringify(submittedAudit?.metadata).includes('Solar water'));
+
+    // Every committee member (except the proposer) is invited to consider it.
+    for (const member of committeeUsers) {
+      const notice = await prisma.notification.findFirst({ where: { userId: member.id, link: linkFor(proposalId) } });
+      if (member.id === aminaId) continue;
+      assert.ok(notice, `committee member ${member.fullName} was not notified`);
+      assert.equal(notice?.title, 'New project proposal: Solar water for the Mtwapa madrasa');
+      assert.equal(notice?.kind, 'PROJECTS');
+    }
+    assert.equal(await prisma.notification.count({ where: { userId: extraTreasurer.id, link: linkFor(proposalId) } }), 0);
+
+    // Only the committee votes.
+    await amina.post(`/api/project-proposals/${proposalId}/votes`, { choice: 'APPROVE' }).expect(403);
+    await plain.post(`/api/project-proposals/${proposalId}/votes`, { choice: 'APPROVE' }).expect(403);
+    await treasurer.post(`/api/project-proposals/${proposalId}/votes`, { choice: 'APPROVE' }).expect(403);
+    await adminPost(`/api/project-proposals/${proposalId}/votes`, { choice: 'APPROVE' }).expect(403);
+    await committeeClients[0]!.post(`/api/project-proposals/${proposalId}/votes`, { choice: 'MAYBE' }).expect(400);
+    // Non-committee cannot perform the later steps either.
+    await committeeClients[0]!.post(`/api/project-proposals/${proposalId}/budget/confirm`).expect(403);
+    await committeeClients[0]!.post(`/api/project-proposals/${proposalId}/hold`, { reason: 'No reason to hold.' }).expect(403);
+    await committeeClients[0]!.post(`/api/project-proposals/${proposalId}/publish`).expect(403);
+    await plain.post(`/api/project-proposals/${proposalId}/withdraw`).expect(403);
+  });
+
+  await t.test('committee vote, hold, override, treasurer and super-admin steps on one proposal', async () => {
+    const created = await amina.post('/api/project-proposals', proposalInput('Solar water for the Mtwapa madrasa')).expect(201);
+    const proposalId = created.body.id as string;
+    const first = committeeClients[0]!;
+
+    // A vote can be changed while no majority has decided.
+    const approve = await first.post(`/api/project-proposals/${proposalId}/votes`, { choice: 'APPROVE' }).expect(200);
+    assert.equal(approve.body.status, 'SUBMITTED');
+    assert.equal(approve.body.votes.approve, 1);
+    assert.equal(approve.body.myVote, 'APPROVE');
+    assert.equal(approve.body.canVote, true);
+    const changed = await first.post(`/api/project-proposals/${proposalId}/votes`, { choice: 'REJECT' }).expect(200);
+    assert.equal(changed.body.votes.approve, 0);
+    assert.equal(changed.body.votes.reject, 1);
+    assert.equal(changed.body.myVote, 'REJECT');
+    const voteAudits = await prisma.auditLog.findMany({
+      where: { action: 'project_proposal.voted', targetId: proposalId, actorId: first.user.id }
+    });
+    assert.ok(
+      voteAudits.some((row) => JSON.stringify(row.metadata) === JSON.stringify({ choice: 'REJECT', changed: true })),
+      'expected a changed REJECT vote in the audit trail'
+    );
+    assert.ok(
+      voteAudits.some((row) => JSON.stringify(row.metadata) === JSON.stringify({ choice: 'APPROVE', changed: false })),
+      'expected the first APPROVE vote in the audit trail'
+    );
+    const back = await first.post(`/api/project-proposals/${proposalId}/votes`, { choice: 'APPROVE' }).expect(200);
+    assert.equal(back.body.votes.approve, 1);
+    assert.equal(back.body.votes.reject, 0);
+
+    // Reaching a majority of all active committee members moves it to the treasurer.
+    let decided = back.body;
+    for (const client of committeeClients.slice(1)) {
+      if (decided.status === 'COMMITTEE_APPROVED') break;
+      decided = (await client.post(`/api/project-proposals/${proposalId}/votes`, { choice: 'APPROVE' }).expect(200)).body;
+    }
+    assert.equal(decided.status, 'COMMITTEE_APPROVED');
+    assert.ok(decided.committeeDecidedAt);
+    assert.ok(decided.votes.approve >= majority);
+    await first.post(`/api/project-proposals/${proposalId}/votes`, { choice: 'REJECT' }).expect(409);
+    const approvedAudit = await prisma.auditLog.findFirst({ where: { action: 'project_proposal.committee_approved', targetId: proposalId } });
+    assert.deepEqual(approvedAudit?.metadata, { approve: decided.votes.approve, reject: decided.votes.reject, committeeSize });
+    const committeeNotice = await prisma.notification.findFirst({
+      where: { userId: aminaId, title: 'Committee approved: Solar water for the Mtwapa madrasa', link: linkFor(proposalId) }
+    });
+    assert.ok(committeeNotice);
+    assert.ok(await prisma.notification.findFirst({ where: { userId: extraTreasurer.id, title: 'Committee approved: Solar water for the Mtwapa madrasa' } }));
+
+    const fromTreasurer = await treasurer.get(`/api/project-proposals/${proposalId}`).expect(200);
+    assert.equal(fromTreasurer.body.canDecideBudget, true);
+    assert.equal(fromTreasurer.body.canHold, false);
+    const fromAdmin = await admin.get(`/api/project-proposals/${proposalId}`).expect(200);
+    assert.equal(fromAdmin.body.canHold, true);
+    assert.equal(fromAdmin.body.canPublish, false);
+    assert.equal(fromAdmin.body.canRelease, false);
+
+    // Super admin hold: reason is required, public and audited; everything pauses.
+    await adminPost(`/api/project-proposals/${proposalId}/hold`, {}).expect(400);
+    await adminPost(`/api/project-proposals/${proposalId}/hold`, { reason: '  no  ' }).expect(400);
+    await treasurer.post(`/api/project-proposals/${proposalId}/hold`, { reason: 'Not yours to hold.' }).expect(403);
+    const held = await adminPost(`/api/project-proposals/${proposalId}/hold`, {
+      reason: '  Waiting for the treasurer’s written cash-flow note.  '
+    }).expect(200);
+    assert.equal(held.body.status, 'HELD');
+    assert.equal(held.body.heldFromStatus, 'COMMITTEE_APPROVED');
+    assert.equal(held.body.holdReason, 'Waiting for the treasurer’s written cash-flow note.');
+    assert.equal(held.body.heldBy.id, adminId);
+    assert.ok(held.body.heldAt);
+    assert.equal(held.body.holdResolution, null);
+    assert.equal(held.body.canRelease, true);
+    assert.equal(held.body.canHold, false);
+    assert.equal(held.body.canPublish, false);
+    const holdAudit = await prisma.auditLog.findFirst({ where: { action: 'project_proposal.held', targetId: proposalId } });
+    assert.equal(holdAudit?.actorId, adminId);
+    assert.deepEqual(holdAudit?.metadata, { fromStatus: 'COMMITTEE_APPROVED' });
+    assert.ok(await prisma.notification.findFirst({ where: { userId: aminaId, title: 'Project proposal put on hold: Solar water for the Mtwapa madrasa' } }));
+    assert.ok(await prisma.notification.findFirst({ where: { userId: extraTreasurer.id, title: 'Project proposal put on hold: Solar water for the Mtwapa madrasa' } }));
+    await treasurer.post(`/api/project-proposals/${proposalId}/budget/confirm`).expect(409);
+    await adminPost(`/api/project-proposals/${proposalId}/publish`).expect(409);
+    await committeeClients[0]!.post(`/api/project-proposals/${proposalId}/votes`, { choice: 'APPROVE' }).expect(409);
+    await plain.post(`/api/project-proposals/${proposalId}/override`).expect(403);
+    await treasurer.post(`/api/project-proposals/${proposalId}/override`).expect(403);
+
+    // Committee override: two-thirds of active committee members restores the proposal.
+    let afterOverride = held.body;
+    let overrideVotes = 0;
+    for (const client of committeeClients) {
+      if (afterOverride.status !== 'HELD') break;
+      const response = await client.post(`/api/project-proposals/${proposalId}/override`).expect(200);
+      afterOverride = response.body;
+      overrideVotes += 1;
+      if (afterOverride.status === 'HELD') {
+        assert.equal(afterOverride.override.count, overrideVotes);
+        assert.equal(afterOverride.myOverride, true);
+      }
+    }
+    assert.ok(overrideVotes >= overrideRequired);
+    assert.equal(afterOverride.status, 'COMMITTEE_APPROVED');
+    assert.equal(afterOverride.holdResolution, 'OVERRIDDEN');
+    assert.ok(afterOverride.holdResolvedAt);
+    assert.equal(afterOverride.holdReason, 'Waiting for the treasurer’s written cash-flow note.');
+    assert.ok(await prisma.auditLog.findFirst({ where: { action: 'project_proposal.hold_overridden', targetId: proposalId } }));
+    assert.ok(await prisma.notification.findFirst({ where: { userId: aminaId, title: 'Hold overridden by committee: Solar water for the Mtwapa madrasa' } }));
+    assert.ok(await prisma.notification.findFirst({ where: { userId: adminId, title: 'Hold overridden by committee: Solar water for the Mtwapa madrasa' } }));
+    // Another override vote after the hold is gone is a conflict, not a new hold.
+    await committeeClients[0]!.post(`/api/project-proposals/${proposalId}/override`).expect(409);
+
+    // Treasurer: reason required to decline; confirming moves it to the super admin.
+    await amina.post(`/api/project-proposals/${proposalId}/budget/confirm`).expect(403);
+    await committeeClients[0]!.post(`/api/project-proposals/${proposalId}/budget/confirm`).expect(403);
+    await treasurer.post(`/api/project-proposals/${proposalId}/budget/confirm`).expect(200);
+    const confirmedAudit = await prisma.auditLog.findFirst({ where: { action: 'project_proposal.budget_confirmed', targetId: proposalId } });
+    assert.equal(confirmedAudit?.actorId, extraTreasurer.id);
+    assert.deepEqual(confirmedAudit?.metadata, { fromStatus: 'COMMITTEE_APPROVED' });
+    assert.ok(await prisma.notification.findFirst({ where: { userId: aminaId, title: 'Budget confirmed: Solar water for the Mtwapa madrasa' } }));
+    const ready = await admin.get(`/api/project-proposals/${proposalId}`).expect(200);
+    assert.equal(ready.body.status, 'TREASURER_APPROVED');
+    assert.equal(ready.body.budgetDecidedBy.id, extraTreasurer.id);
+    assert.ok(ready.body.budgetDecidedAt);
+    assert.equal(ready.body.budgetNote, null);
+    assert.equal(ready.body.canPublish, true);
+    assert.equal(ready.body.canDecideBudget, false);
+    await treasurer.post(`/api/project-proposals/${proposalId}/budget/confirm`).expect(409);
+
+    // Publish: super admin only; creates one live project with the budget lines.
+    await treasurer.post(`/api/project-proposals/${proposalId}/publish`).expect(403);
+    await committeeClients[0]!.post(`/api/project-proposals/${proposalId}/publish`).expect(403);
+    const published = await adminPost(`/api/project-proposals/${proposalId}/publish`).expect(200);
+    assert.equal(published.body.status, 'PUBLISHED');
+    assert.ok(published.body.publishedAt);
+    const projectId = published.body.publishedProjectId as string;
+    assert.ok(projectId);
+    const project = await amina.get(`/api/projects/${projectId}`).expect(200);
+    assert.equal(project.body.title, 'Solar water for the Mtwapa madrasa');
+    assert.equal(project.body.category, 'Water');
+    assert.equal(project.body.status, 'FUNDRAISING');
+    assert.equal(project.body.description, proposalInput('x').description);
+    assert.equal(project.body.purpose, proposalInput('x').summary);
+    assert.deepEqual(project.body.objectives, []);
+    assert.equal(project.body.targetMinor, 50_000_000);
+    assert.equal(project.body.budgetMinor, 45_000_000);
+    assert.equal(project.body.currency, 'KES');
+    assert.equal(project.body.raisedMinor, 0);
+    assert.equal(project.body.contributors, 0);
+    assert.deepEqual(project.body.budgetItems.map((item: { label: string; amountMinor: number }) => [item.label, item.amountMinor]), [
+      ['Solar pump and panels', 30_000_000],
+      ['Tank, piping and water points', 15_000_000]
+    ]);
+    assert.ok((await amina.get('/api/projects').expect(200)).body.projects.some((p: { id: string }) => p.id === projectId));
+    const publishAudit = await prisma.auditLog.findFirst({ where: { action: 'project_proposal.published', targetId: proposalId } });
+    assert.equal(publishAudit?.actorId, adminId);
+    assert.deepEqual(publishAudit?.metadata, { projectId });
+    const newProjectNotice = await prisma.notification.findFirst({
+      where: { userId: aminaId, title: 'New project: Solar water for the Mtwapa madrasa' }
+    });
+    assert.equal(newProjectNotice?.link, `/projects/${projectId}`);
+    assert.ok(await prisma.notification.findFirst({ where: { userId: extraMember.id, title: 'New project: Solar water for the Mtwapa madrasa' } }));
+    assert.equal(await prisma.notification.count({ where: { userId: adminId, title: 'New project: Solar water for the Mtwapa madrasa' } }), 0);
+
+    // Published proposals are final, and nothing hard-deletes a project or its proposal.
+    await adminPost(`/api/project-proposals/${proposalId}/publish`).expect(409);
+    await amina.post(`/api/project-proposals/${proposalId}/withdraw`).expect(409);
+    await adminPost(`/api/project-proposals/${proposalId}/hold`, { reason: 'Too late to hold.' }).expect(409);
+    await request(server()).delete(`/api/project-proposals/${proposalId}`).set('Cookie', await sessionCookieFor(adminId)).expect(404);
+    await request(server()).delete(`/api/projects/${projectId}`).set('Cookie', await sessionCookieFor(adminId)).expect(404);
+    assert.equal(await prisma.project.count({ where: { id: projectId } }), 1);
+  });
+
+  await t.test('rejection, budget decline, withdrawal and releasing a hold', async () => {
+    // 1. Committee rejects a proposal.
+    const toReject = await amina.post('/api/project-proposals', proposalInput('Clinic waiting room benches')).expect(201);
+    const rejectId = toReject.body.id as string;
+    let rejected = toReject.body;
+    for (const client of committeeClients) {
+      if (rejected.status === 'REJECTED') break;
+      rejected = (await client.post(`/api/project-proposals/${rejectId}/votes`, { choice: 'REJECT' }).expect(200)).body;
+    }
+    assert.equal(rejected.status, 'REJECTED');
+    assert.ok(rejected.committeeDecidedAt);
+    assert.ok(rejected.votes.reject >= majority);
+    assert.equal(rejected.canWithdraw, false);
+    await committeeClients[0]!.post(`/api/project-proposals/${rejectId}/votes`, { choice: 'APPROVE' }).expect(409);
+    await amina.post(`/api/project-proposals/${rejectId}/withdraw`).expect(409);
+    assert.ok(await prisma.auditLog.findFirst({ where: { action: 'project_proposal.rejected', targetId: rejectId } }));
+    assert.ok(await prisma.notification.findFirst({ where: { userId: aminaId, title: 'Project proposal not approved: Clinic waiting room benches' } }));
+
+    // 2. Committee approves, treasurer declines the budget with a reason.
+    const toDecline = await amina.post('/api/project-proposals', proposalInput('Madrasa library shelves')).expect(201);
+    const declineId = toDecline.body.id as string;
+    let declined = toDecline.body;
+    for (const client of committeeClients) {
+      if (declined.status === 'COMMITTEE_APPROVED') break;
+      declined = (await client.post(`/api/project-proposals/${declineId}/votes`, { choice: 'APPROVE' }).expect(200)).body;
+    }
+    assert.equal(declined.status, 'COMMITTEE_APPROVED');
+    await treasurer.post(`/api/project-proposals/${declineId}/budget/decline`, {}).expect(400);
+    await amina.post(`/api/project-proposals/${declineId}/budget/decline`, { reason: 'Not the treasurer.' }).expect(403);
+    const budgetDeclined = await treasurer
+      .post(`/api/project-proposals/${declineId}/budget/decline`, { reason: '  Please attach two written quotes first.  ' })
+      .expect(200);
+    assert.equal(budgetDeclined.body.status, 'BUDGET_DECLINED');
+    assert.equal(budgetDeclined.body.budgetNote, 'Please attach two written quotes first.');
+    assert.equal(budgetDeclined.body.budgetDecidedBy.id, extraTreasurer.id);
+    assert.ok(budgetDeclined.body.budgetDecidedAt);
+    assert.equal(budgetDeclined.body.canWithdraw, false);
+    assert.equal(budgetDeclined.body.canDecideBudget, false);
+    assert.equal(budgetDeclined.body.canHold, false);
+    await treasurer.post(`/api/project-proposals/${declineId}/budget/confirm`).expect(409);
+    await treasurer.post(`/api/project-proposals/${declineId}/budget/decline`, { reason: 'Again.' }).expect(409);
+    assert.ok(await prisma.auditLog.findFirst({ where: { action: 'project_proposal.budget_declined', targetId: declineId } }));
+    const declineNotice = await prisma.notification.findFirst({
+      where: { userId: aminaId, title: 'Budget not confirmed: Madrasa library shelves' }
+    });
+    assert.match(declineNotice?.body ?? '', /Please attach two written quotes first\./);
+
+    // 3. Proposer withdraws; nobody else can, and voting closes.
+    const toWithdraw = await amina.post('/api/project-proposals', proposalInput('New ablution benches')).expect(201);
+    const withdrawId = toWithdraw.body.id as string;
+    await committeeClients[0]!.post(`/api/project-proposals/${withdrawId}/withdraw`).expect(403);
+    const withdrawn = await amina.post(`/api/project-proposals/${withdrawId}/withdraw`).expect(200);
+    assert.equal(withdrawn.body.status, 'WITHDRAWN');
+    assert.ok(withdrawn.body.withdrawnAt);
+    assert.equal(withdrawn.body.canWithdraw, false);
+    await committeeClients[0]!.post(`/api/project-proposals/${withdrawId}/votes`, { choice: 'APPROVE' }).expect(409);
+    const withdrawAudit = await prisma.auditLog.findFirst({ where: { action: 'project_proposal.withdrawn', targetId: withdrawId } });
+    assert.deepEqual(withdrawAudit?.metadata, { fromStatus: 'SUBMITTED' });
+    assert.ok(await prisma.notification.findFirst({ where: { userId: committeeUsers[0]!.id, title: 'Project proposal withdrawn: New ablution benches' } }));
+
+    // 4. Super admin holds, then releases with a note; the proposal resumes where it was.
+    const releasedId = (await amina.post('/api/project-proposals', proposalInput('Garden shade for the madrasa')).expect(201)).body.id as string;
+    await adminPost(`/api/project-proposals/${releasedId}/hold`, { reason: 'Checking the land title first.' }).expect(200);
+    await adminPost(`/api/project-proposals/${releasedId}/release`, { note: 'x' }).expect(400);
+    const released = await adminPost(`/api/project-proposals/${releasedId}/release`, {
+      note: '  Land title checked; the committee may vote.  '
+    }).expect(200);
+    assert.equal(released.body.status, 'SUBMITTED');
+    assert.equal(released.body.holdResolution, 'RELEASED');
+    assert.ok(released.body.holdResolvedAt);
+    assert.equal(released.body.heldFromStatus, 'SUBMITTED');
+    assert.equal(released.body.holdReason, 'Checking the land title first.');
+    await adminPost(`/api/project-proposals/${releasedId}/release`, {}).expect(409);
+    const releaseAudit = await prisma.auditLog.findFirst({ where: { action: 'project_proposal.hold_released', targetId: releasedId } });
+    assert.deepEqual(releaseAudit?.metadata, { restoredStatus: 'SUBMITTED' });
+    // Voting works again after the release.
+    const afterReleaseVote = await committeeClients[0]!.post(`/api/project-proposals/${releasedId}/votes`, { choice: 'APPROVE' }).expect(200);
+    assert.equal(afterReleaseVote.body.votes.approve, 1);
+
+    // List returns everything visible to members, newest first, with viewer flags.
+    const listed = await plain.get('/api/project-proposals').expect(200);
+    assert.equal(listed.body.committeeSize, committeeSize);
+    assert.ok(listed.body.proposals.length >= 6);
+    const timestamps = listed.body.proposals.map((p: { createdAt: string }) => new Date(p.createdAt).getTime());
+    assert.deepEqual(timestamps, [...timestamps].sort((a, b) => b - a));
+    const plainItem = listed.body.proposals.find((p: { id: string }) => p.id === releasedId);
+    assert.equal(plainItem.mine, false);
+    assert.equal(plainItem.canVote, false);
+    assert.equal(plainItem.canHold, false);
+    await plain.get('/api/project-proposals/missing-proposal').expect(404);
+    await amina.post(`/api/project-proposals/${releasedId}/votes`, { choice: 'APPROVE' }).expect(403);
+  });
+});
+
+test('notification deep links, inbox paging and tomorrow reminders', async (t) => {
+  const aminaCookie = await sessionCookieFor(aminaId);
+  const amina = (method: 'get' | 'post', url: string, body?: Record<string, unknown>) => {
+    const req = request(server())[method](url).set('Cookie', aminaCookie);
+    return (method === 'get' ? req : req.set('Origin', ALLOWED_ORIGIN)).send(body);
+  };
+  const adminPost = (url: string, body: Record<string, unknown> = {}) =>
+    admin.post(url).set('Origin', ALLOWED_ORIGIN).send(body);
+
+  await t.test('inbox paging with limit and cursor, mark unread, own rows only', async () => {
+    // A fresh member with a clean notification history.
+    const reader = await prisma.user.create({
+      data: { phone: '+254799555401', fullName: 'Inbox Reader', role: Role.MEMBER, status: UserStatus.ACTIVE, phoneVerifiedAt: new Date() }
+    });
+    const readerAgent = await cookieClient(reader.id);
+    const now = Date.now();
+    await prisma.notification.createMany({
+      data: [0, 1, 2, 3, 4].map((index) => ({
+        userId: reader.id,
+        kind: 'COMMUNITY',
+        title: `Inbox item ${index + 1}`,
+        body: `Body ${index + 1}`,
+        link: index === 0 ? '/community?post=example' : null,
+        createdAt: new Date(now - index * 60_000)
+      }))
+    });
+
+    const firstPage = await readerAgent.get('/api/notifications?limit=2').expect(200);
+    assert.equal(firstPage.body.notifications.length, 2);
+    assert.deepEqual(firstPage.body.notifications.map((n: { title: string }) => n.title), ['Inbox item 1', 'Inbox item 2']);
+    assert.equal(firstPage.body.unreadCount, 5);
+    assert.ok(firstPage.body.nextCursor);
+    const secondPage = await readerAgent.get(`/api/notifications?limit=2&cursor=${firstPage.body.nextCursor}`).expect(200);
+    assert.deepEqual(secondPage.body.notifications.map((n: { title: string }) => n.title), ['Inbox item 3', 'Inbox item 4']);
+    const thirdPage = await readerAgent.get(`/api/notifications?limit=2&cursor=${secondPage.body.nextCursor}`).expect(200);
+    assert.deepEqual(thirdPage.body.notifications.map((n: { title: string }) => n.title), ['Inbox item 5']);
+    assert.equal(thirdPage.body.nextCursor, null);
+    await readerAgent.get('/api/notifications?limit=51').expect(400);
+    // A cursor that points at nothing simply has no older rows.
+    const missingCursor = await readerAgent.get('/api/notifications?limit=5&cursor=missing-cursor').expect(200);
+    assert.deepEqual(missingCursor.body.notifications, []);
+    assert.equal(missingCursor.body.nextCursor, null);
+
+    // Mark one read, then unread again with the own-row boundary.
+    const first = firstPage.body.notifications[0];
+    const read = await readerAgent.post(`/api/notifications/${first.id}/read`).set('Origin', ALLOWED_ORIGIN).expect(200);
+    assert.equal(read.body.unread, false);
+    assert.equal((await readerAgent.get('/api/notifications?limit=1').expect(200)).body.unreadCount, 4);
+    const unread = await readerAgent.post(`/api/notifications/${first.id}/unread`).set('Origin', ALLOWED_ORIGIN).expect(200);
+    assert.equal(unread.body.unread, true);
+    assert.equal(unread.body.readAt, null);
+    assert.equal((await readerAgent.get('/api/notifications?limit=1').expect(200)).body.unreadCount, 5);
+    // Mark unread on an already-unread row is a quiet no-op.
+    const again = await readerAgent.post(`/api/notifications/${first.id}/unread`).set('Origin', ALLOWED_ORIGIN).expect(200);
+    assert.equal(again.body.unread, true);
+    // Someone else's notification is a 404 for mark-read and mark-unread alike.
+    await amina('post', `/api/notifications/${first.id}/unread`).expect(404);
+    await amina('post', `/api/notifications/${first.id}/read`).expect(404);
+    await readerAgent.post('/api/notifications/missing-notification/unread').set('Origin', ALLOWED_ORIGIN).expect(404);
+    await request(server()).get('/api/notifications').expect(401);
+  });
+
+  await t.test('giver and treasurer notifications deep-link to the gift; events to the gathering', async () => {
+    // A fresh manual Zakat claim confirmed by a treasurer: both sides get gift-specific links.
+    const gift = await amina('post', '/api/giving/contributions', {
+      fundKind: 'ZAKAT',
+      amountMinor: 50_000,
+      currency: 'KES',
+      method: 'MPESA',
+      frequency: 'ONE_OFF'
+    }).expect(201);
+    const giftId = gift.body.id as string;
+    const treasurerUser = await prisma.user.create({
+      data: { phone: '+254799555403', fullName: 'Link Treasurer', role: Role.TREASURER, status: UserStatus.ACTIVE, phoneVerifiedAt: new Date() }
+    });
+    const treasurerAgent = await cookieClient(treasurerUser.id);
+    await amina('post', `/api/giving/contributions/${giftId}/paid`, { paymentReference: 'TEST123456' }).expect(200);
+    const queueNotice = await prisma.notification.findFirst({
+      where: { userId: treasurerUser.id, kind: 'GIVING', title: 'Gift waiting for confirmation', link: `/give?queue=${giftId}` }
+    });
+    assert.ok(queueNotice, 'treasurer claim should link straight to the queue item');
+    await treasurerAgent.post(`/api/giving/contributions/${giftId}/confirm`).set('Origin', ALLOWED_ORIGIN).send({}).expect(200);
+    const giverNotice = await prisma.notification.findFirst({
+      where: { userId: aminaId, kind: 'GIVING', title: { startsWith: 'Gift confirmed' }, link: `/give?gift=${giftId}` }
+    });
+    assert.ok(giverNotice, 'giver confirmation should link straight to the gift');
+
+    // A published gathering tomorrow: an RSVP member is reminded once, with a deep link; someone unable is not.
+    const tomorrowKey = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Africa/Nairobi',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit'
+    }).format(new Date(Date.now() + 86_400_000));
+    const event = await prisma.event.create({
+      data: {
+        title: 'Tomorrow test gathering',
+        venue: 'Jamnagar House',
+        tag: 'Family gathering',
+        startsAt: new Date(`${tomorrowKey}T18:30:00+03:00`),
+        allDay: false,
+        status: 'PUBLISHED',
+        publishedAt: new Date(),
+        createdById: adminId
+      }
+    });
+    await amina('post', `/api/events/${event.id}/rsvp`, { status: 'ATTENDING' }).expect(200);
+    const unable = await prisma.user.create({
+      data: { phone: '+254799555402', fullName: 'Unable Member', role: Role.MEMBER, status: UserStatus.ACTIVE, phoneVerifiedAt: new Date() }
+    });
+    const unableAgent = await cookieClient(unable.id);
+    await unableAgent.post(`/api/events/${event.id}/rsvp`).set('Origin', ALLOWED_ORIGIN).send({ status: 'UNABLE' }).expect(200);
+
+    await amina('get', '/api/events').expect(200);
+    await amina('get', '/api/events').expect(200);
+    const reminders = await prisma.notification.findMany({
+      where: { userId: aminaId, kind: 'EVENTS', title: `Tomorrow: ${event.title}` }
+    });
+    assert.equal(reminders.length, 1);
+    assert.equal(reminders[0]?.link, `/events?event=${event.id}&date=${tomorrowKey}`);
+    assert.match(reminders[0]?.body ?? '', /Jamnagar House — you replied Going\.$/);
+    assert.equal(await prisma.notification.count({ where: { userId: unable.id, title: `Tomorrow: ${event.title}` } }), 0);
+
+    // Publishing notifications now link straight to the event and its day.
+    const future = new Date(Date.now() + 11 * 86_400_000).toISOString();
+    const created = await adminPost('/api/events', {
+      title: 'Deep link gathering',
+      venue: 'Lamu House',
+      tag: 'Religious',
+      startsAt: future,
+      allDay: false
+    }).expect(201);
+    const futureKey = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Africa/Nairobi',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit'
+    }).format(new Date(future));
+    const eventNotice = await prisma.notification.findFirst({
+      where: { userId: aminaId, kind: 'EVENTS', title: 'New family event: Deep link gathering' }
+    });
+    assert.equal(eventNotice?.link, `/events?event=${created.body.id}&date=${futureKey}`);
   });
 });

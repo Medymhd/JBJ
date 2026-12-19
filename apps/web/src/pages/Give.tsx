@@ -30,10 +30,18 @@ import {
   minContributionMinor,
   paidFormSchema,
   quickAmountsFor,
+  ZAKAT_HAWL_DAYS,
+  ZAKAT_MADHHABS,
+  ZAKAT_MADHHAB_LABELS,
+  ZAKAT_RATE,
+  calculateZakat,
   type ContributionFrequency,
   type ContributionStatus,
   type FundKind,
-  type PaymentMethod
+  type PaymentMethod,
+  type ZakatCashBasis,
+  type ZakatFigures,
+  type ZakatMadhhab
 } from '@jbj/shared';
 import { Dialog, DialogContent, Field, FormAlert, Input, Select, Spinner, Textarea } from '@jbj/ui';
 import { Avatar, Button, Card, CardHead, Chip, Eyebrow, Pill, cn } from '../components/ui';
@@ -57,9 +65,10 @@ import type {
 
 type FundTab = 'zakat' | 'sadaqah' | 'project';
 type PayWith = 'mpesa' | 'card' | 'bank';
-type FieldKey = 'cash' | 'bank' | 'gold' | 'silver' | 'investments' | 'business' | 'owed' | 'liabilities';
 type Notice = { tone: 'success' | 'error'; text: string };
 type AutoChannel = 'STRIPE' | 'DARAJA';
+type ZakatFigureKey = keyof ZakatFigures;
+type ZakatFigureStrings = Record<ZakatFigureKey, string>;
 
 const FUND_BY_TAB: Record<FundTab, FundKind> = {
   zakat: 'ZAKAT',
@@ -67,67 +76,86 @@ const FUND_BY_TAB: Record<FundTab, FundKind> = {
   project: 'PROJECT'
 };
 
-/* Nisab reference prices in KES (the books' currency), kept as a transparent estimate for the concept. */
-const SILVER_PER_GRAM = 200;
-const SILVER_NISAB_GRAMS = 612.36;
-const GOLD_PER_GRAM = 16_500;
-/* Gold nisab: 20 dinars = 7.5 tola = 87.48 g; silver nisab: 200 dirhams = 52.5 tola = 612.36 g. */
-const GOLD_NISAB_GRAMS = 87.48;
-const SILVER_NISAB = SILVER_PER_GRAM * SILVER_NISAB_GRAMS;
-const GOLD_NISAB = GOLD_PER_GRAM * GOLD_NISAB_GRAMS;
-const SILVER_NISAB_KES_MINOR = Math.round(SILVER_NISAB * 100);
-const GOLD_NISAB_KES_MINOR = Math.round(GOLD_NISAB * 100);
-
 /**
- * Starting calculator values and gift amount in a currency: the same defaults
- * as before (KES 700,000 net wealth, 2.5% payable) converted at the published
- * rate, rounded to whole units for the calculator.
+ * The Zakat calculator starts empty on purpose: no sample wealth, no guessed
+ * metal prices, and no pre-filled gift amount. The member enters what they own
+ * and today's gold/silver price per gram; the arithmetic lives in @jbj/shared.
  */
-function defaultsFor(currency: string, rates: Record<string, number> | undefined) {
-  if (currency === GIVING_CURRENCY) {
-    return {
-      values: {
-        cash: '100000',
-        bank: '500000',
-        gold: '',
-        silver: '',
-        investments: '',
-        business: '200000',
-        owed: '',
-        liabilities: '100000'
-      } as Record<FieldKey, string>,
-      amount: '17500'
-    };
-  }
-  const convert = (kesMinor: number) => {
-    const out = convertMinor(kesMinor, GIVING_CURRENCY, currency, rates);
-    return out === null ? '' : String(Math.round(out / 100));
-  };
-  const values: Record<FieldKey, string> = {
-    cash: convert(100000 * 100),
-    bank: convert(500000 * 100),
-    gold: '',
-    silver: '',
-    investments: '',
-    business: convert(200000 * 100),
-    owed: '',
-    liabilities: convert(100000 * 100)
-  };
-  const net =
-    parseAmount(values.cash) + parseAmount(values.bank) + parseAmount(values.business) - parseAmount(values.liabilities);
-  const payable = Math.max(0, net * 0.025);
-  return { values, amount: payable > 0 ? String(Math.round(payable * 100) / 100) : '' };
-}
+const EMPTY_ZAKAT_FIGURES: ZakatFigureStrings = {
+  cash: '',
+  bank: '',
+  goldGrams: '',
+  silverGrams: '',
+  goldJewelryGrams: '',
+  silverJewelryGrams: '',
+  longTermShares: '',
+  tradingShares: '',
+  businessInventory: '',
+  owed: '',
+  debtsDue: ''
+};
 
-const fields: { key: FieldKey; label: string; hint: string }[] = [
-  { key: 'cash', label: 'Cash in hand', hint: 'Notes and coins you hold' },
-  { key: 'bank', label: 'Bank balances', hint: 'Current and savings accounts' },
-  { key: 'gold', label: 'Gold value', hint: 'Market value of gold you own' },
-  { key: 'silver', label: 'Silver value', hint: 'Market value of silver you own' },
-  { key: 'investments', label: 'Investments', hint: 'Shares, funds and crypto at market value' },
-  { key: 'business', label: 'Business assets', hint: 'Stock and trade assets held for sale' },
-  { key: 'owed', label: 'Money owed to you', hint: 'Loans you expect to be repaid' },
-  { key: 'liabilities', label: 'Deductible liabilities', hint: 'Debts and obligations due now' }
+const ZAKAT_INPUTS: {
+  key: ZakatFigureKey;
+  label: string;
+  hint: string;
+  modes?: ZakatMadhhab[];
+  unit: 'money' | 'grams';
+}[] = [
+  { key: 'cash', label: 'Cash in hand', hint: 'Notes and coins you hold', unit: 'money' },
+  { key: 'bank', label: 'Bank balances', hint: 'Current and savings accounts', unit: 'money' },
+  {
+    key: 'goldGrams',
+    label: 'Gold (grams)',
+    hint: 'Total grams you own; valued at today’s gold price above. Hanafi: jewelry is included.',
+    unit: 'grams'
+  },
+  {
+    key: 'silverGrams',
+    label: 'Silver (grams)',
+    hint: 'Total grams you own; valued at today’s silver price above. Hanafi: jewelry is included.',
+    unit: 'grams'
+  },
+  {
+    key: 'longTermShares',
+    label: 'Long-term shares & funds (zakatable value)',
+    hint: 'Shares held for income: enter your share of the company’s zakatable assets (cash, receivables, inventory), not full market value. Ask the imam if unknown.',
+    unit: 'money'
+  },
+  {
+    key: 'tradingShares',
+    label: 'Shares, crypto & stock bought to resell (market value)',
+    hint: 'Held for resale: full market value today',
+    unit: 'money'
+  },
+  {
+    key: 'businessInventory',
+    label: 'Business goods for sale (market value)',
+    hint: 'Stock held for sale; fixed assets such as equipment are not included',
+    unit: 'money'
+  },
+  { key: 'owed', label: 'Money owed to you', hint: 'Amounts you expect to be repaid (receivables)', unit: 'money' },
+  {
+    key: 'debtsDue',
+    label: 'Debts due now (deducted)',
+    hint: 'Hanafi: debts payable now reduce zakatable wealth — not long-term instalments. Nisab is tested at the start and end of the hawl.',
+    modes: ['HANAFI'],
+    unit: 'money'
+  },
+  {
+    key: 'goldJewelryGrams',
+    label: 'Gold jewelry worn regularly (grams, exempt)',
+    hint: 'Shafi‘i: customary jewelry you wear is exempt, so enter those grams to leave them out. Excessive or hoarded jewelry stays included.',
+    modes: ['SHAFII'],
+    unit: 'grams'
+  },
+  {
+    key: 'silverJewelryGrams',
+    label: 'Silver jewelry worn regularly (grams, exempt)',
+    hint: 'Shafi‘i: same rule as gold jewelry — customary worn pieces are exempt within limits.',
+    modes: ['SHAFII'],
+    unit: 'grams'
+  }
 ];
 
 function parseAmount(value: string) {
@@ -135,12 +163,40 @@ function parseAmount(value: string) {
   return Number.isFinite(n) && n > 0 ? n : 0;
 }
 
-function sanitizeAmountInput(raw: string) {
+function sanitizeDecimalInput(raw: string, decimals: number) {
   const cleaned = raw.replace(/[^0-9.]/g, '');
   const [whole, ...rest] = cleaned.split('.');
   if (rest.length === 0) return whole ?? '';
-  const decimals = rest.join('').slice(0, 2);
-  return `${whole ?? ''}.${decimals}`;
+  return `${whole ?? ''}.${rest.join('').slice(0, decimals)}`;
+}
+
+function sanitizeAmountInput(raw: string) {
+  return sanitizeDecimalInput(raw, 2);
+}
+
+function toZakatFigures(values: ZakatFigureStrings): ZakatFigures {
+  return {
+    cash: parseAmount(values.cash),
+    bank: parseAmount(values.bank),
+    goldGrams: parseAmount(values.goldGrams),
+    silverGrams: parseAmount(values.silverGrams),
+    goldJewelryGrams: parseAmount(values.goldJewelryGrams),
+    silverJewelryGrams: parseAmount(values.silverJewelryGrams),
+    longTermShares: parseAmount(values.longTermShares),
+    tradingShares: parseAmount(values.tradingShares),
+    businessInventory: parseAmount(values.businessInventory),
+    owed: parseAmount(values.owed),
+    debtsDue: parseAmount(values.debtsDue)
+  };
+}
+
+/** The hawl is a lunar year (about 354 days) from the day wealth first reached nisab. */
+function hawlCompletionKey(startKey: string): string | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(startKey)) return null;
+  const date = new Date(`${startKey}T12:00:00Z`);
+  if (Number.isNaN(date.getTime())) return null;
+  date.setUTCDate(date.getUTCDate() + ZAKAT_HAWL_DAYS);
+  return date.toISOString().slice(0, 10);
 }
 
 function toMinor(shillings: number) {
@@ -1094,13 +1150,19 @@ export default function Give() {
   })();
   function initialAmount(): string {
     if (hasParamAmount && paramAmount) return sanitizeAmountInput(paramAmount);
-    return '17500';
+    return '';
   }
 
   const [fund, setFund] = useState<FundTab>(initialFund);
-  const [values, setValues] = useState<Record<FieldKey, string>>(() => defaultsFor(GIVING_CURRENCY, undefined).values);
-  const [basis, setBasis] = useState<'silver' | 'gold'>('silver');
+  const [zakatMode, setZakatMode] = useState<ZakatMadhhab>('HANAFI');
+  const [cashBasis, setCashBasis] = useState<ZakatCashBasis>('silver');
+  const [figures, setFigures] = useState<ZakatFigureStrings>({ ...EMPTY_ZAKAT_FIGURES });
+  const [goldPrice, setGoldPrice] = useState('');
+  const [silverPrice, setSilverPrice] = useState('');
+  const [hawlStart, setHawlStart] = useState('');
   const [amount, setAmount] = useState(initialAmount);
+  const paramQueue = params.get('queue');
+  const [queueHighlight, setQueueHighlight] = useState<string | null>(paramQueue);
   // null until the member's currencies load; then the effective preferred currency.
   const [currency, setCurrency] = useState<string | null>(null);
   const [causeId, setCauseId] = useState('');
@@ -1173,16 +1235,31 @@ export default function Give() {
   const queue = useMemo(() => queueQuery.data ?? [], [queueQuery.data]);
   const flagged = useMemo(() => reviewQuery.data?.payments ?? [], [reviewQuery.data]);
 
-  // First load of the member's currencies: start the calculator and amount in their own currency.
+  // A treasurer's "Gift waiting for confirmation" notification points at the queue item (/give?queue=…).
+  useEffect(() => {
+    if (!queueHighlight) return;
+    if (!queue.some((row) => row.id === queueHighlight)) return;
+    const flashId = queueHighlight;
+    const timer = window.setTimeout(() => {
+      const element = document.getElementById(`queue-${flashId}`);
+      element?.scrollIntoView({
+        block: 'center',
+        behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'
+      });
+    }, 150);
+    const clear = window.setTimeout(() => setQueueHighlight((current) => (current === flashId ? null : current)), 3600);
+    return () => {
+      window.clearTimeout(timer);
+      window.clearTimeout(clear);
+    };
+  }, [queueHighlight, queue]);
+
+  // First load of the member's currencies: view the calculator and gift in their own currency.
   const defaultsApplied = useRef(false);
   useEffect(() => {
     if (defaultsApplied.current || !currenciesQuery.data) return;
     defaultsApplied.current = true;
-    const cur = currenciesQuery.data.preferred;
-    setCurrency(cur);
-    const defaults = defaultsFor(cur, currenciesQuery.data.rates);
-    setValues(defaults.values);
-    if (!hasParamAmount && defaults.amount) setAmount(defaults.amount);
+    setCurrency(currenciesQuery.data.preferred);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currenciesQuery.data]);
 
@@ -1197,16 +1274,24 @@ export default function Give() {
       const out = convertMinor(toMinor(parseAmount(raw)), from, to, rates);
       return out === null ? raw : String(Math.round(out / 100));
     };
-    setValues((v) => ({
+    // Per-gram metal prices keep their decimals when the page currency changes.
+    const convertPrice = (raw: string) => {
+      if (!raw.trim()) return '';
+      const out = convertMinor(toMinor(parseAmount(raw)), from, to, rates);
+      return out === null ? raw : String(Number((out / 100).toFixed(4)));
+    };
+    setFigures((v) => ({
+      ...v,
       cash: convertField(v.cash),
       bank: convertField(v.bank),
-      gold: convertField(v.gold),
-      silver: convertField(v.silver),
-      investments: convertField(v.investments),
-      business: convertField(v.business),
+      longTermShares: convertField(v.longTermShares),
+      tradingShares: convertField(v.tradingShares),
+      businessInventory: convertField(v.businessInventory),
       owed: convertField(v.owed),
-      liabilities: convertField(v.liabilities)
+      debtsDue: convertField(v.debtsDue)
     }));
+    setGoldPrice((value) => convertPrice(value));
+    setSilverPrice((value) => convertPrice(value));
     if (amount.trim()) {
       const out = convertMinor(toMinor(parseAmount(amount)), from, to, rates);
       if (out !== null) setAmount(String(Math.round(out) / 100));
@@ -1255,6 +1340,23 @@ export default function Give() {
     next.delete('paid');
     next.delete('cancelled');
     next.delete('session_id');
+    setParams(next, { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // A gift notification links straight to the gift (/give?gift=…): open its sheet once, then tidy the URL.
+  const handledGiftParam = useRef(false);
+  useEffect(() => {
+    if (handledGiftParam.current) return;
+    const gift = params.get('gift');
+    if (!gift || params.get('paid') || params.get('cancelled')) return;
+    handledGiftParam.current = true;
+    setSheetId(gift);
+    setReturnedFromCheckout(false);
+    setSheetAutoStart(false);
+    setPaymentError(null);
+    const next = new URLSearchParams(params);
+    next.delete('gift');
     setParams(next, { replace: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -1319,26 +1421,27 @@ export default function Give() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [detailQuery.data]);
 
-  const zakat = useMemo(() => {
-    const assets =
-      parseAmount(values.cash) +
-      parseAmount(values.bank) +
-      parseAmount(values.gold) +
-      parseAmount(values.silver) +
-      parseAmount(values.investments) +
-      parseAmount(values.business) +
-      parseAmount(values.owed);
-    const liabilities = parseAmount(values.liabilities);
-    const net = Math.max(0, assets - liabilities);
-    const nisabKesMinor = basis === 'silver' ? SILVER_NISAB_KES_MINOR : GOLD_NISAB_KES_MINOR;
-    const nisabMinor = convertMinor(nisabKesMinor, GIVING_CURRENCY, pageCurrency, rates) ?? nisabKesMinor;
-    const nisab = nisabMinor / 100;
-    return { assets, liabilities, net, nisab, payable: net >= nisab ? net * 0.025 : 0, reached: net >= nisab };
-  }, [values, basis, pageCurrency, rates]);
+  const zakat = useMemo(
+    () =>
+      calculateZakat({
+        madhhab: zakatMode,
+        cashBasis,
+        figures: toZakatFigures(figures),
+        prices: { goldPerGram: parseAmount(goldPrice), silverPerGram: parseAmount(silverPrice) }
+      }),
+    [zakatMode, cashBasis, figures, goldPrice, silverPrice]
+  );
+  const hawlEndsKey = hawlCompletionKey(hawlStart);
+  const visibleZakatInputs = ZAKAT_INPUTS.filter((item) => !item.modes || item.modes.includes(zakatMode));
 
   const amountSchema = useMemo(() => giftAmountSchemaFor(pageCurrency), [pageCurrency]);
   const parsedAmount = amountSchema.safeParse(amount);
-  const amountError = parsedAmount.success ? null : (parsedAmount.error.issues[0]?.message ?? 'Enter a valid amount.');
+  const amountError =
+    amount.trim() === ''
+      ? null
+      : parsedAmount.success
+        ? null
+        : (parsedAmount.error.issues[0]?.message ?? 'Enter a valid amount.');
   // The gift amount as entered, in the page currency.
   const amountMinor = parsedAmount.success ? toMinor(Number(parsedAmount.data)) : null;
   const numericAmount = parseAmount(amount);
@@ -1562,7 +1665,11 @@ export default function Give() {
   };
 
   const estimateLabel =
-    fund === 'zakat' ? formatMoney(toMinor(zakat.payable), pageCurrency) : formatMoney(toMinor(numericAmount), pageCurrency);
+    fund === 'zakat'
+      ? zakat.ready
+        ? formatMoney(toMinor(zakat.payable), pageCurrency)
+        : '—'
+      : formatMoney(toMinor(numericAmount), pageCurrency);
   const railRate = pageCurrency !== GIVING_CURRENCY ? rates?.[pageCurrency] : undefined;
   const sheetTitle =
     sheetContribution?.status === 'CONFIRMED'
@@ -1674,7 +1781,14 @@ export default function Give() {
           ) : (
             <div className="grid gap-2.5">
               {queue.map((row) => (
-                <div key={row.id} className="rounded-2xl border border-jbj-charcoal/10 bg-jbj-soft p-3.5">
+                <div
+                  key={row.id}
+                  id={`queue-${row.id}`}
+                  className={cn(
+                    'rounded-2xl border border-jbj-charcoal/10 bg-jbj-soft p-3.5',
+                    queueHighlight === row.id && 'community-comment-flash ring-1 ring-jbj-gold/40'
+                  )}
+                >
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div className="flex min-w-0 items-start gap-2.5">
                       <Avatar initials={initialsOf(row.giver.fullName)} size="sm" />
@@ -1869,43 +1983,243 @@ export default function Give() {
               <CardHead
                 title="Your zakatable wealth"
                 action={
-                  <Pill tone="green">
-                    {basis === 'silver' ? 'Silver' : 'Gold'} nisab · {formatMoneyExact(toMinor(zakat.nisab), pageCurrency)}
+                  <Pill tone={zakat.ready ? 'green' : 'gold'}>
+                    {zakat.ready
+                      ? zakatMode === 'HANAFI'
+                        ? 'Hanafi · lower nisab'
+                        : 'Shafi‘i · separate nisab'
+                      : 'Add metal prices'}
                   </Pill>
                 }
               />
-              <div className="grid gap-x-3 gap-y-2.5 sm:grid-cols-2">
-                {fields.map((f) => (
-                  <label key={f.key} className="block">
-                    <span className="mb-1 block text-[10px] font-extrabold tracking-[0.13em] text-jbj-bronze uppercase">{f.label}</span>
-                    <span className="flex items-center gap-1.5 rounded-[10px] border border-jbj-charcoal/12 bg-jbj-soft px-2.5 py-2 focus-within:ring-2 focus-within:ring-jbj-gold/50">
+
+              <div className="flex flex-wrap items-center gap-2">
+                <div
+                  role="group"
+                  aria-label="Madhhab (school of fiqh)"
+                  className="inline-flex rounded-full border border-jbj-charcoal/10 bg-jbj-soft p-0.5 text-[11.5px] font-bold"
+                >
+                  {ZAKAT_MADHHABS.map((mode) => (
+                    <button
+                      key={mode}
+                      type="button"
+                      aria-pressed={zakatMode === mode}
+                      onClick={() => setZakatMode(mode)}
+                      className={cn(
+                        'h-8 cursor-pointer rounded-full px-3.5 transition',
+                        zakatMode === mode
+                          ? 'bg-jbj-surface text-jbj-emerald shadow-sm'
+                          : 'text-jbj-muted hover:text-jbj-charcoal'
+                      )}
+                    >
+                      {ZAKAT_MADHHAB_LABELS[mode]}
+                    </button>
+                  ))}
+                </div>
+                <span className="min-w-[200px] flex-1 text-[11px] leading-relaxed text-jbj-muted">
+                  The committee has not yet confirmed a madhhab for this calculator. Choose the school you follow; this is an
+                  estimate — ask the imam for your case.
+                </span>
+              </div>
+
+              <p className="mt-2 rounded-xl border border-jbj-gold/30 bg-jbj-gold/8 px-3 py-2 text-[11.5px] leading-relaxed text-[#6b5a3f]">
+                {zakatMode === 'HANAFI'
+                  ? 'Hanafi: gold, silver (including jewelry) and cash or trade wealth are combined; debts due now are deducted; nisab is tested at the start and end of the hawl.'
+                  : 'Shafi‘i: gold, silver and cash or trade wealth are assessed separately; debts are not deducted (the relied-upon view); wealth must stay above nisab through the hawl. Customary jewelry worn regularly is exempt.'}
+              </p>
+
+              <div className="mt-3">
+                <div className="mb-1 text-[10px] font-extrabold tracking-[0.13em] text-jbj-bronze uppercase">
+                  Today’s metal prices ({pageCurrency})
+                </div>
+                <div className="grid gap-x-3 gap-y-2.5 sm:grid-cols-2">
+                  <label className="block">
+                    <span className="mb-1 block text-[12px] font-bold text-jbj-charcoal">Gold price per gram</span>
+                    <span className="flex h-11 items-center gap-1.5 rounded-[10px] border border-jbj-charcoal/12 bg-jbj-soft px-3 focus-within:ring-2 focus-within:ring-jbj-gold/50">
                       <span className="text-[12px] font-bold text-jbj-muted">{currencySymbol(pageCurrency)}</span>
                       <input
-                        value={values[f.key]}
-                        onChange={(e) => setValues((v) => ({ ...v, [f.key]: sanitizeAmountInput(e.target.value) }))}
+                        value={goldPrice}
+                        onChange={(e) => setGoldPrice(sanitizeDecimalInput(e.target.value, 4))}
                         inputMode="decimal"
                         placeholder="0"
-                        aria-label={f.label}
-                        className="w-full bg-transparent text-[13px] font-semibold outline-none placeholder:text-jbj-muted"
+                        aria-label={`Gold price per gram in ${pageCurrency}`}
+                        className="w-full bg-transparent text-base font-semibold outline-none placeholder:text-jbj-muted"
                       />
+                      <span className="text-[11px] font-semibold text-jbj-muted">/ g</span>
                     </span>
-                    <span className="mt-1 block text-[11.5px] text-jbj-muted">{f.hint}</span>
+                  </label>
+                  <label className="block">
+                    <span className="mb-1 block text-[12px] font-bold text-jbj-charcoal">Silver price per gram</span>
+                    <span className="flex h-11 items-center gap-1.5 rounded-[10px] border border-jbj-charcoal/12 bg-jbj-soft px-3 focus-within:ring-2 focus-within:ring-jbj-gold/50">
+                      <span className="text-[12px] font-bold text-jbj-muted">{currencySymbol(pageCurrency)}</span>
+                      <input
+                        value={silverPrice}
+                        onChange={(e) => setSilverPrice(sanitizeDecimalInput(e.target.value, 4))}
+                        inputMode="decimal"
+                        placeholder="0"
+                        aria-label={`Silver price per gram in ${pageCurrency}`}
+                        className="w-full bg-transparent text-base font-semibold outline-none placeholder:text-jbj-muted"
+                      />
+                      <span className="text-[11px] font-semibold text-jbj-muted">/ g</span>
+                    </span>
+                  </label>
+                </div>
+                <p className="mt-1.5 text-[11px] leading-relaxed text-jbj-muted">
+                  The calculator never guesses or fetches prices. Enter today’s price in {pageCurrency} from the treasurer’s
+                  announcement or a local dealer — both prices are needed to work out nisab.
+                </p>
+              </div>
+
+              <div className="mt-3 grid gap-2 rounded-xl border border-jbj-charcoal/10 bg-jbj-surface px-3 py-2.5 sm:grid-cols-[minmax(0,200px)_1fr] sm:items-center">
+                <label className="block">
+                  <span className="mb-1 block text-[11.5px] font-bold text-jbj-charcoal">Wealth reached nisab on (optional)</span>
+                  <input
+                    type="date"
+                    value={hawlStart}
+                    onChange={(e) => setHawlStart(e.target.value)}
+                    aria-label="Date your wealth first reached nisab (hawl start)"
+                    className="h-11 w-full rounded-[10px] border border-jbj-charcoal/12 bg-jbj-soft px-2.5 text-base font-semibold text-jbj-charcoal outline-none focus:ring-2 focus:ring-jbj-gold/50"
+                  />
+                </label>
+                <p className="text-[11.5px] leading-relaxed text-jbj-muted">
+                  {hawlEndsKey ? (
+                    <>
+                      <b className="font-semibold text-jbj-charcoal">Hawl completes around {formatDate(hawlEndsKey)}</b> (one lunar
+                      year, about {ZAKAT_HAWL_DAYS} days).{' '}
+                      {zakatMode === 'HANAFI'
+                        ? 'Zakat is due then if your wealth meets nisab at the start and end of the year.'
+                        : 'Zakat is due then if your wealth stayed at or above nisab throughout the year.'}
+                    </>
+                  ) : (
+                    'Zakat is due after one lunar year (hawl) of holding wealth at or above nisab. Add the date your wealth first reached nisab to see when it completes.'
+                  )}
+                </p>
+              </div>
+
+              <div className="mt-3 grid gap-x-3 gap-y-2.5 sm:grid-cols-2">
+                {visibleZakatInputs.map((item) => (
+                  <label key={item.key} className="block">
+                    <span className="mb-1 block text-[11px] font-bold text-jbj-charcoal">{item.label}</span>
+                    <span className="flex h-11 items-center gap-1.5 rounded-[10px] border border-jbj-charcoal/12 bg-jbj-soft px-3 focus-within:ring-2 focus-within:ring-jbj-gold/50">
+                      {item.unit === 'money' ? (
+                        <span className="text-[12px] font-bold text-jbj-muted">{currencySymbol(pageCurrency)}</span>
+                      ) : null}
+                      <input
+                        value={figures[item.key]}
+                        onChange={(e) =>
+                          setFigures((v) => ({
+                            ...v,
+                            [item.key]: sanitizeDecimalInput(e.target.value, item.unit === 'grams' ? 3 : 2)
+                          }))
+                        }
+                        inputMode="decimal"
+                        placeholder="0"
+                        aria-label={item.label}
+                        className="w-full bg-transparent text-base font-semibold outline-none placeholder:text-jbj-muted"
+                      />
+                      {item.unit === 'grams' ? <span className="text-[11px] font-semibold text-jbj-muted">g</span> : null}
+                    </span>
+                    <span className="mt-1 block text-[11px] leading-relaxed text-jbj-muted">{item.hint}</span>
                   </label>
                 ))}
               </div>
+
+              {zakatMode === 'SHAFII' ? (
+                <div className="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-jbj-charcoal/10 bg-jbj-soft/70 px-3 py-2.5">
+                  <span className="text-[11.5px] font-bold text-jbj-charcoal">Cash &amp; trade follow which nisab?</span>
+                  <div
+                    role="group"
+                    aria-label="Cash nisab basis"
+                    className="inline-flex rounded-full border border-jbj-charcoal/10 bg-jbj-surface p-0.5 text-[11px] font-bold"
+                  >
+                    <button
+                      type="button"
+                      aria-pressed={cashBasis === 'silver'}
+                      onClick={() => setCashBasis('silver')}
+                      className={cn(
+                        'h-8 cursor-pointer rounded-full px-3 transition',
+                        cashBasis === 'silver' ? 'bg-jbj-emerald text-jbj-ivory' : 'text-jbj-muted hover:text-jbj-charcoal'
+                      )}
+                    >
+                      Silver (595 g)
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={cashBasis === 'gold'}
+                      onClick={() => setCashBasis('gold')}
+                      className={cn(
+                        'h-8 cursor-pointer rounded-full px-3 transition',
+                        cashBasis === 'gold' ? 'bg-jbj-emerald text-jbj-ivory' : 'text-jbj-muted hover:text-jbj-charcoal'
+                      )}
+                    >
+                      Gold (85 g)
+                    </button>
+                  </div>
+                  <span className="min-w-[200px] flex-1 text-[11px] leading-relaxed text-jbj-muted">
+                    Contemporary Shafi‘i scholars differ on this. Silver gives the lower threshold and includes more wealth for
+                    the poor.
+                  </span>
+                </div>
+              ) : null}
+
+              {zakat.ready && zakatMode === 'SHAFII' ? (
+                <div className="mt-3 overflow-x-auto rounded-xl border border-jbj-charcoal/10">
+                  <table className="w-full min-w-[440px] text-left text-[11.5px]">
+                    <thead className="bg-jbj-soft text-[10px] font-extrabold tracking-[0.1em] text-jbj-bronze uppercase">
+                      <tr>
+                        <th className="px-3 py-2">Pot (assessed separately)</th>
+                        <th className="px-3 py-2 text-right">Value</th>
+                        <th className="px-3 py-2 text-right">Nisab</th>
+                        <th className="px-3 py-2 text-right">Zakat</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {zakat.pots.map((p) => (
+                        <tr key={p.key} className="border-t border-jbj-charcoal/8">
+                          <td className="px-3 py-2">
+                            <b className="block text-jbj-charcoal">{p.label}</b>
+                            <span className="text-[10.5px] text-jbj-muted">{p.basis}</span>
+                          </td>
+                          <td className="px-3 py-2 text-right tabular-nums">{formatMoney(toMinor(p.subject), pageCurrency)}</td>
+                          <td className="px-3 py-2 text-right tabular-nums text-jbj-muted">
+                            {formatMoney(toMinor(p.nisab), pageCurrency)}
+                          </td>
+                          <td
+                            className={cn(
+                              'px-3 py-2 text-right font-bold tabular-nums',
+                              p.reached ? 'text-jbj-emerald' : 'text-jbj-muted'
+                            )}
+                          >
+                            {p.reached ? formatMoney(toMinor(p.due), pageCurrency) : 'Below nisab'}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : null}
+
+              {!zakat.ready && zakat.problems.length > 0 ? (
+                <p className="mt-2 text-[11px] leading-relaxed text-jbj-muted" role="status">
+                  {zakat.problems.join(' ')}
+                </p>
+              ) : null}
+
               <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-                <span className="text-[11.5px] leading-relaxed text-jbj-muted">
-                  An estimate, not a fatwa: 2.5% of net zakatable wealth above nisab — 612.36 g of silver at KES{' '}
-                  {SILVER_PER_GRAM.toLocaleString('en-KE')}/g or 87.48 g of gold at KES {GOLD_PER_GRAM.toLocaleString('en-KE')}/g
-                  {railRate ? `, shown in ${pageCurrency} at KES ${railRate}/${pageCurrency}` : ''}. Zakat is due on wealth held for one
-                  lunar year (hawl); metal prices are estimates and cases differ — ask a scholar.
+                <span className="max-w-[560px] text-[11px] leading-relaxed text-jbj-muted">
+                  An estimate, not a fatwa: {Math.round(ZAKAT_RATE * 1000) / 10}% of zakatable wealth that reaches nisab. Not
+                  covered here: pension schemes, crops and livestock, or the exact zakatable assets behind a company — ask the
+                  imam. Metal prices are only as current as what you enter today.
                 </span>
                 <Button
                   variant="ghost"
                   size="sm"
-                  onClick={() =>
-                    setValues({ cash: '', bank: '', gold: '', silver: '', investments: '', business: '', owed: '', liabilities: '' })
-                  }
+                  onClick={() => {
+                    setFigures({ ...EMPTY_ZAKAT_FIGURES });
+                    setGoldPrice('');
+                    setSilverPrice('');
+                    setHawlStart('');
+                  }}
                 >
                   Reset calculator
                 </Button>
@@ -2021,58 +2335,50 @@ export default function Give() {
                   <div className="text-[10.5px] font-extrabold tracking-[0.18em] text-jbj-sand uppercase">Your estimate</div>
                   <div className="mt-1 font-display text-[48px] leading-[0.9] font-semibold">{estimateLabel}</div>
                 </div>
-                {fund === 'zakat' && zakat.payable >= minMinor / 100 ? (
+                {fund === 'zakat' && zakat.ready && zakat.payable >= minMinor / 100 ? (
                   <button
                     type="button"
                     onClick={() => setAmount(zakat.payable.toFixed(2))}
-                    className="cursor-pointer rounded-full border border-jbj-sand/40 bg-jbj-ivory/10 px-3 py-1.5 text-[11.5px] font-bold text-jbj-sand transition hover:bg-jbj-ivory/20"
+                    className="cursor-pointer rounded-full border border-jbj-sand/40 bg-jbj-ivory/10 px-3.5 py-2 text-[12px] font-bold text-jbj-sand transition hover:bg-jbj-ivory/20"
                   >
-                    Use {formatMoney(toMinor(zakat.payable), pageCurrency)}
+                    Use this estimate
                   </button>
                 ) : null}
               </div>
-              <p className="mt-1 text-[12.5px] text-jbj-ivory/70">
+              <p className="mt-1.5 max-w-[540px] text-[12.5px] leading-relaxed text-jbj-ivory/75">
                 {fund === 'zakat'
-                  ? zakat.reached
-                    ? `2.5% of ${formatMoney(toMinor(zakat.net), pageCurrency)} net zakatable wealth · nisab reached`
-                    : `Below nisab — ${formatMoney(toMinor(Math.max(0, zakat.nisab - zakat.net)), pageCurrency)} more to reach the threshold`
+                  ? !zakat.ready
+                    ? (zakat.problems[0] ?? 'Add today’s gold and silver prices per gram to calculate nisab.')
+                    : zakatMode === 'HANAFI'
+                      ? zakat.reached
+                        ? `2.5% of ${formatMoney(toMinor(zakat.net), pageCurrency)} net zakatable wealth · nisab ${formatMoney(toMinor(zakat.nisab), pageCurrency)}`
+                        : `Below nisab — ${formatMoney(toMinor(Math.max(0, zakat.nisab - zakat.net)), pageCurrency)} more to reach ${formatMoney(toMinor(zakat.nisab), pageCurrency)}`
+                      : zakat.payable > 0
+                        ? `2.5% of the ${zakat.pots.filter((p) => p.reached).length === 1 ? 'pot' : 'pots'} that reached nisab; each pot is assessed separately.`
+                        : 'Below nisab in every pot — no Zakat is due on these figures.'
                   : `${destination} · ${CONTRIBUTION_FREQUENCY_LABELS[frequency]}`}
               </p>
-              {fund === 'zakat' ? (
+              {fund === 'zakat' && zakat.ready ? (
                 <div className="mt-3 flex flex-wrap gap-x-6 gap-y-1.5">
-                  {[
-                    ['Assets', formatMoney(toMinor(zakat.assets), pageCurrency)],
-                    ['Liabilities', `− ${formatMoney(toMinor(zakat.liabilities), pageCurrency)}`],
-                    ['Net wealth', formatMoney(toMinor(zakat.net), pageCurrency)]
-                  ].map(([k, v]) => (
+                  {(zakatMode === 'HANAFI'
+                    ? [
+                        ['Zakatable assets', formatMoney(toMinor(zakat.assets), pageCurrency)],
+                        ['Debts due now', `− ${formatMoney(toMinor(zakat.liabilities), pageCurrency)}`],
+                        ['Net wealth', formatMoney(toMinor(zakat.net), pageCurrency)]
+                      ]
+                    : [
+                        ['Zakatable assets', formatMoney(toMinor(zakat.assets), pageCurrency)],
+                        ['Debts', 'Not deducted'],
+                        ['Zakat due', formatMoney(toMinor(zakat.payable), pageCurrency)]
+                      ]
+                  ).map(([k, v]) => (
                     <div key={k}>
                       <div className="text-[10px] tracking-[0.12em] text-jbj-ivory/45 uppercase">{k}</div>
                       <b className="text-[14px] text-jbj-sand">{v}</b>
                     </div>
                   ))}
-                  <div className="ml-auto flex gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => setBasis('silver')}
-                      aria-pressed={basis === 'silver'}
-                      className={cn(
-                        'cursor-pointer rounded-full px-2.5 py-1 text-[10.5px] font-extrabold tracking-wide uppercase transition',
-                        basis === 'silver' ? 'bg-jbj-gold text-[#3a2613]' : 'bg-jbj-ivory/10 text-jbj-ivory/70 hover:bg-jbj-ivory/20'
-                      )}
-                    >
-                      Silver nisab
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setBasis('gold')}
-                      aria-pressed={basis === 'gold'}
-                      className={cn(
-                        'cursor-pointer rounded-full px-2.5 py-1 text-[10.5px] font-extrabold tracking-wide uppercase transition',
-                        basis === 'gold' ? 'bg-jbj-gold text-[#3a2613]' : 'bg-jbj-ivory/10 text-jbj-ivory/70 hover:bg-jbj-ivory/20'
-                      )}
-                    >
-                      Gold nisab
-                    </button>
+                  <div className="ml-auto flex items-end pb-0.5">
+                    <span className="text-[10px] tracking-[0.1em] text-jbj-ivory/50 uppercase">{zakat.nisabLabel}</span>
                   </div>
                 </div>
               ) : null}

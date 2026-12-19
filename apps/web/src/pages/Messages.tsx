@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, MessageCircle, PenLine, Search, Send } from 'lucide-react';
+import { ArrowDown, ArrowLeft, MessageCircle, PenLine, Search, Send } from 'lucide-react';
 import { ROLE_LABELS, apiErrorMessage } from '@jbj/shared';
 import { Dialog, DialogContent, FormAlert, Spinner } from '@jbj/ui';
 import { Avatar, Button, IconButton, cn } from '../components/ui';
@@ -54,19 +54,46 @@ function dayHeading(value: string) {
   return new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }).format(date);
 }
 
-function Bubble({ message }: { message: Message }) {
+const DRAFTS_KEY = 'jbj.messages.drafts.v1';
+function readDrafts(): Record<string, string> {
+  try {
+    const raw = window.sessionStorage.getItem(DRAFTS_KEY);
+    const parsed: unknown = raw ? JSON.parse(raw) : {};
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    return Object.fromEntries(Object.entries(parsed).filter(([, value]) => typeof value === 'string' && value !== ''));
+  } catch {
+    return {};
+  }
+}
+function persistDrafts(drafts: Record<string, string>) {
+  try {
+    if (Object.keys(drafts).length === 0) window.sessionStorage.removeItem(DRAFTS_KEY);
+    else window.sessionStorage.setItem(DRAFTS_KEY, JSON.stringify(drafts));
+  } catch {
+    // Drafts are a convenience; private mode must never block messaging.
+  }
+}
+
+function Bubble({ message, grouped }: { message: Message; grouped?: boolean }) {
+  const pending = message.id.startsWith('temp-');
   return (
     <div
+      dir="auto"
+      aria-busy={pending || undefined}
       className={cn(
-        'max-w-[82%] px-2.5 py-2 text-[12.5px] leading-relaxed break-words whitespace-pre-wrap shadow-sm',
+        'max-w-[82%] px-3 py-2 text-[13.5px] leading-relaxed break-words whitespace-pre-wrap shadow-sm',
         message.mine
-          ? 'self-end rounded-xl rounded-br-md bg-jbj-emerald text-jbj-ivory'
-          : 'self-start rounded-xl rounded-bl-md border border-jbj-charcoal/10 bg-jbj-soft text-jbj-charcoal'
+          ? 'self-end bg-jbj-emerald text-jbj-ivory'
+          : 'self-start border border-jbj-charcoal/10 bg-jbj-soft text-jbj-charcoal',
+        !grouped && (message.mine ? 'rounded-2xl rounded-br-md' : 'rounded-2xl rounded-bl-md'),
+        grouped && (message.mine ? 'rounded-2xl rounded-tr-md rounded-br-md' : 'rounded-2xl rounded-tl-md rounded-bl-md'),
+        grouped && '-mt-[3px]',
+        pending && 'opacity-75'
       )}
     >
       {message.body}
-      <span className={cn('mt-1 block text-[10.5px]', message.mine ? 'text-right text-jbj-ivory/60' : 'text-jbj-muted')}>
-        {formatClock(message.createdAt)}
+      <span className={cn('mt-1 block text-[11px]', message.mine ? 'text-right text-jbj-ivory/65' : 'text-jbj-muted')}>
+        {pending ? 'Sending…' : formatClock(message.createdAt)}
       </span>
     </div>
   );
@@ -99,7 +126,7 @@ function PartnerHeader({
   return (
     <div className="flex h-[54px] shrink-0 items-center gap-2 border-b border-jbj-charcoal/10 px-3 sm:px-3.5">
       {onBack ? (
-        <IconButton label="Back to messages" className="h-7 w-7 sm:hidden" onClick={onBack}>
+        <IconButton label="Back to messages" className="sm:hidden" onClick={onBack}>
           <ArrowLeft className="h-3.5 w-3.5" strokeWidth={1.8} />
         </IconButton>
       ) : null}
@@ -130,19 +157,47 @@ export default function Messages() {
   const [params, setParams] = useSearchParams();
   const paramC = params.get('c');
   const [activeId, setActiveId] = useState<string | null>(paramC);
-  const [draft, setDraft] = useState('');
+  const [drafts, setDrafts] = useState<Record<string, string>>(readDrafts);
   const [query, setQuery] = useState('');
   const [sendError, setSendError] = useState<string | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [peopleQuery, setPeopleQuery] = useState('');
   const [pickerError, setPickerError] = useState<string | null>(null);
+  const [atBottom, setAtBottom] = useState(true);
+  const [newDivider, setNewDivider] = useState<{ conversationId: string; messageId: string } | null>(null);
+  const dividerCapturedFor = useRef<string | null>(null);
+  const activeIdRef = useRef<string | null>(activeId);
+  activeIdRef.current = activeId;
   const scrollRef = useRef<HTMLDivElement>(null);
   const draftRef = useRef<HTMLInputElement>(null);
   const debouncedPeople = useDebouncedValue(peopleQuery.trim());
 
+  const updateDraft = (conversationId: string, value: string | ((current: string) => string)) => {
+    setDrafts((old) => {
+      const current = old[conversationId] ?? '';
+      const next = typeof value === 'function' ? value(current) : value;
+      if (next === current) return old;
+      const updated = { ...old };
+      if (next) updated[conversationId] = next;
+      else delete updated[conversationId];
+      return updated;
+    });
+  };
+  const draft = activeId ? (drafts[activeId] ?? '') : '';
+  const setDraft = (value: string | ((current: string) => string)) => {
+    if (activeId) updateDraft(activeId, value);
+  };
+
+  useEffect(() => {
+    persistDrafts(drafts);
+  }, [drafts]);
+
   // A notification link such as /messages?c=<id> opens that conversation directly.
   useEffect(() => {
     setActiveId(paramC);
+    dividerCapturedFor.current = null;
+    setNewDivider(null);
+    setAtBottom(true);
   }, [paramC]);
 
   const conversationsQuery = useQuery({
@@ -153,19 +208,16 @@ export default function Messages() {
 
   const conversations = useMemo(() => conversationsQuery.data ?? [], [conversationsQuery.data]);
 
-  const openConversation = (id: string) => {
+  const switchTo = (id: string | null) => {
     setSendError(null);
-    setDraft('');
+    dividerCapturedFor.current = null;
+    setNewDivider(null);
+    setAtBottom(true);
     setActiveId(id);
-    setParams({ c: id }, { replace: true });
+    setParams(id ? { c: id } : {}, { replace: true });
   };
-
-  const clearActive = () => {
-    setSendError(null);
-    setDraft('');
-    setActiveId(null);
-    setParams({}, { replace: true });
-  };
+  const openConversation = (id: string) => switchTo(id);
+  const clearActive = () => switchTo(null);
 
   // On wider screens open the most recent conversation automatically, like a mail client.
   useEffect(() => {
@@ -208,38 +260,73 @@ export default function Messages() {
   }, [activeId, activeUnread]);
 
   const sendMutation = useMutation({
-    mutationFn: async ({ conversationId, body }: { conversationId: string; body: string }) =>
+    mutationFn: async ({ conversationId, body }: { conversationId: string; body: string; tempId: string }) =>
       unwrap(
         await api.POST('/api/messages/conversations/{id}/messages', {
           params: { path: { id: conversationId } },
           body: { body }
         })
       ),
-    onSuccess: (message) => {
+    // Sends in one conversation run in order; the pending bubble appears at once.
+    scope: { id: 'messages-send' },
+    onMutate: async ({ conversationId, body, tempId }) => {
       setSendError(null);
-      setDraft('');
+      updateDraft(conversationId, '');
+      await queryClient.cancelQueries({ queryKey: detailKey(conversationId) });
+      const temp: Message = {
+        id: tempId,
+        conversationId,
+        body,
+        senderId: user?.id ?? '',
+        mine: true,
+        createdAt: new Date().toISOString()
+      };
+      queryClient.setQueryData<ConversationDetail>(detailKey(conversationId), (old) =>
+        old
+          ? {
+              ...old,
+              messages: [...old.messages, temp],
+              conversation: { ...old.conversation, lastMessage: temp, lastMessageAt: temp.createdAt }
+            }
+          : old
+      );
+      if (activeIdRef.current === conversationId) setAtBottom(true);
+    },
+    onSuccess: (message, vars) => {
       queryClient.setQueryData<ConversationDetail>(detailKey(message.conversationId), (old) =>
         old
           ? {
               ...old,
-              messages: [...old.messages.filter((m) => m.id !== message.id), message],
+              messages: [...old.messages.filter((m) => m.id !== vars.tempId && m.id !== message.id), message],
               conversation: { ...old.conversation, lastMessage: message, lastMessageAt: message.createdAt }
             }
           : old
       );
       void queryClient.invalidateQueries({ queryKey: listKey });
       void queryClient.invalidateQueries({ queryKey: unreadKey });
-      draftRef.current?.focus();
+      if (activeIdRef.current === message.conversationId) draftRef.current?.focus();
     },
-    onError: (error) => {
-      setSendError(apiErrorMessage(error, 'Your message could not be sent. Check your connection and try again.'));
+    onError: (error, vars) => {
+      // Roll the pending bubble back and put the words back in the composer so Send retries.
+      queryClient.setQueryData<ConversationDetail>(detailKey(vars.conversationId), (old) =>
+        old ? { ...old, messages: old.messages.filter((m) => m.id !== vars.tempId) } : old
+      );
+      if (activeIdRef.current === vars.conversationId) {
+        updateDraft(vars.conversationId, (current) => (current ? current : vars.body));
+        setSendError(apiErrorMessage(error, 'Your message could not be sent. Tap send to try again.'));
+      }
+      void queryClient.invalidateQueries({ queryKey: listKey });
     }
   });
 
   const send = () => {
     const body = draft.trim();
-    if (!body || !activeId || sendMutation.isPending) return;
-    sendMutation.mutate({ conversationId: activeId, body });
+    if (!body || !activeId) return;
+    sendMutation.mutate({
+      conversationId: activeId,
+      body,
+      tempId: `temp-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
+    });
   };
 
   const activeSummary = conversations.find((c) => c.id === activeId) ?? null;
@@ -247,10 +334,38 @@ export default function Messages() {
   const messages = detailQuery.data?.messages ?? [];
   const listOpen = activeId === null;
 
+  // Capture where the unread messages begin before markRead clears the count.
+  useEffect(() => {
+    if (!activeId || !detailQuery.data) return;
+    if (dividerCapturedFor.current === activeId) return;
+    const unreadNow = detailQuery.data.conversation.unread;
+    if (unreadNow > 0) {
+      const incoming = detailQuery.data.messages.filter((m) => !m.mine);
+      const firstUnread = incoming[incoming.length - Math.min(unreadNow, incoming.length)];
+      if (firstUnread) setNewDivider({ conversationId: activeId, messageId: firstUnread.id });
+    }
+    dividerCapturedFor.current = activeId;
+  }, [activeId, detailQuery.data]);
+
   useEffect(() => {
     const el = scrollRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, [activeId, messages.length]);
+    if (el && atBottom) el.scrollTop = el.scrollHeight;
+  }, [activeId, messages.length, atBottom]);
+
+  const handleScroll = () => {
+    const el = scrollRef.current;
+    if (!el) return;
+    setAtBottom(el.scrollHeight - el.scrollTop - el.clientHeight < 90);
+  };
+
+  const jumpToLatest = () => {
+    setAtBottom(true);
+    const el = scrollRef.current;
+    el?.scrollTo({
+      top: el.scrollHeight,
+      behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'
+    });
+  };
 
   const visibleConversations = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -452,11 +567,13 @@ export default function Messages() {
                 </div>
               ) : (
                 <>
-                  <div
-                    ref={scrollRef}
-                    className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto overscroll-contain bg-gradient-to-b from-jbj-ivory/35 to-transparent p-3.5"
-                    aria-live="polite"
-                  >
+                  <div className="relative flex min-h-0 flex-1">
+                    <div
+                      ref={scrollRef}
+                      onScroll={handleScroll}
+                      className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto overscroll-contain bg-gradient-to-b from-jbj-ivory/35 to-transparent p-3.5"
+                      aria-live="polite"
+                    >
                     {messages.length === 0 ? (
                       <div className="flex flex-1 flex-col items-center justify-center px-6 py-10 text-center">
                         <span className="grid h-12 w-12 place-items-center rounded-full bg-jbj-emerald/8 text-jbj-emerald">
@@ -472,21 +589,51 @@ export default function Messages() {
                       </div>
                     ) : (
                       messages.map((m, i) => {
-                        const showDay = i === 0 || dayKeyOf(messages[i - 1]!.createdAt) !== dayKeyOf(m.createdAt);
+                        const prev = i > 0 ? messages[i - 1]! : null;
+                        const showDay = !prev || dayKeyOf(prev.createdAt) !== dayKeyOf(m.createdAt);
+                        const sameSender = Boolean(
+                          prev &&
+                            !showDay &&
+                            prev.mine === m.mine &&
+                            new Date(m.createdAt).getTime() - new Date(prev.createdAt).getTime() < 5 * 60_000
+                        );
+                        const showNewDivider =
+                          newDivider !== null && newDivider.conversationId === activeId && newDivider.messageId === m.id;
                         return (
                           <Fragment key={m.id}>
                             {showDay ? (
                               <div className="my-0.5 text-center">
-                                <span className="rounded-full border border-jbj-charcoal/10 bg-jbj-soft px-2 py-0.5 text-[10.5px] text-jbj-muted">
+                                <span className="rounded-full border border-jbj-charcoal/10 bg-jbj-soft px-2.5 py-0.5 text-[11px] text-jbj-muted">
                                   {dayHeading(m.createdAt)}
                                 </span>
                               </div>
                             ) : null}
-                            <Bubble message={m} />
+                            {showNewDivider ? (
+                              <div
+                                role="separator"
+                                aria-label="New messages"
+                                className="my-1 flex items-center gap-2 px-2 text-[10.5px] font-extrabold tracking-[0.12em] text-jbj-terracotta uppercase"
+                              >
+                                <span className="h-px flex-1 bg-jbj-terracotta/25" />
+                                New messages
+                                <span className="h-px flex-1 bg-jbj-terracotta/25" />
+                              </div>
+                            ) : null}
+                            <Bubble message={m} grouped={sameSender} />
                           </Fragment>
                         );
                       })
                     )}
+                    </div>
+                    {!atBottom ? (
+                      <button
+                        type="button"
+                        onClick={jumpToLatest}
+                        className="community-pop absolute right-4 bottom-3 z-10 inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-full border border-jbj-charcoal/10 bg-jbj-surface px-4 text-[11.5px] font-bold text-jbj-emerald shadow-pop transition hover:bg-jbj-soft"
+                      >
+                        <ArrowDown className="h-3.5 w-3.5" strokeWidth={2} /> Latest
+                      </button>
+                    ) : null}
                   </div>
 
                   {sendError ? (
@@ -500,9 +647,9 @@ export default function Messages() {
                       type="button"
                       aria-label="New message"
                       onClick={() => setPickerOpen(true)}
-                      className="grid h-8 w-8 shrink-0 cursor-pointer place-items-center rounded-full text-jbj-emerald transition hover:bg-jbj-soft focus-visible:ring-2 focus-visible:ring-jbj-gold focus-visible:outline-none"
+                      className="grid h-10 w-10 shrink-0 cursor-pointer place-items-center rounded-full text-jbj-emerald transition hover:bg-jbj-soft focus-visible:ring-2 focus-visible:ring-jbj-gold focus-visible:outline-none"
                     >
-                      <PenLine className="h-3.5 w-3.5" strokeWidth={1.7} />
+                      <PenLine className="h-4 w-4" strokeWidth={1.7} />
                     </button>
                     <input
                       ref={draftRef}
@@ -518,18 +665,19 @@ export default function Messages() {
                         }
                       }}
                       maxLength={2000}
+                      dir="auto"
                       placeholder={partner ? `Message ${partner.fullName.split(' ')[0]}…` : 'Write a message…'}
                       aria-label={partner ? `Write a message to ${partner.fullName}` : 'Write a message'}
-                      className="min-w-0 flex-1 rounded-full border border-jbj-charcoal/10 bg-jbj-soft px-3.5 py-2 text-[13px] outline-none placeholder:text-jbj-muted focus:ring-2 focus:ring-jbj-gold/50"
+                      className="h-11 min-w-0 flex-1 rounded-full border border-jbj-charcoal/10 bg-jbj-soft px-4 text-[15px] text-jbj-charcoal outline-none placeholder:text-jbj-muted focus:bg-jbj-surface focus:ring-2 focus:ring-jbj-gold/50"
                     />
                     <button
                       type="button"
                       onClick={send}
-                      disabled={!draft.trim() || sendMutation.isPending}
+                      disabled={!draft.trim()}
                       aria-label="Send message"
-                      className="grid h-8 w-8 shrink-0 cursor-pointer place-items-center rounded-full bg-jbj-emerald text-jbj-ivory transition hover:bg-jbj-deep disabled:cursor-not-allowed disabled:opacity-40"
+                      className="grid h-11 w-11 shrink-0 cursor-pointer place-items-center rounded-full bg-jbj-emerald text-jbj-ivory transition hover:bg-jbj-deep disabled:cursor-not-allowed disabled:opacity-40"
                     >
-                      {sendMutation.isPending ? <Spinner className="h-3.5 w-3.5" /> : <Send className="h-3 w-3" strokeWidth={1.7} />}
+                      <Send className="h-4 w-4" strokeWidth={1.9} />
                     </button>
                   </div>
                 </>

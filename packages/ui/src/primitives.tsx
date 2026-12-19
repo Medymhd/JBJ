@@ -121,7 +121,7 @@ export function Button({ variant = 'secondary', size = 'md', className, ...props
     <button
       className={cn(
         'inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-full font-bold whitespace-nowrap transition focus-visible:ring-2 focus-visible:ring-jbj-gold focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50',
-        size === 'sm' ? 'px-3 py-1.5 text-[12.5px]' : 'px-4 py-2.5 text-[14px]',
+        size === 'sm' ? 'min-h-10 px-3.5 py-2 text-[12.5px]' : 'min-h-11 px-4 py-2.5 text-[14px]',
         variants[variant],
         className
       )}
@@ -135,7 +135,7 @@ export function IconButton({ className, children, label, ...props }: ButtonHTMLA
     <button
       aria-label={label}
       className={cn(
-        'relative grid h-[34px] w-[34px] shrink-0 cursor-pointer place-items-center rounded-full border border-jbj-charcoal/10 bg-jbj-surface text-jbj-emerald transition hover:bg-jbj-soft focus-visible:ring-2 focus-visible:ring-jbj-gold focus-visible:outline-none',
+        'relative grid h-10 w-10 shrink-0 cursor-pointer place-items-center rounded-full border border-jbj-charcoal/10 bg-jbj-surface text-jbj-emerald transition hover:bg-jbj-soft focus-visible:ring-2 focus-visible:ring-jbj-gold focus-visible:outline-none',
         className
       )}
       {...props}

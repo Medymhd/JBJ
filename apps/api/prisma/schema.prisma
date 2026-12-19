@@ -136,6 +136,11 @@ model User {
   reportsFiled    PostReport[] @relation("ReportsFiled")
   reportsReviewed PostReport[] @relation("ReportsReviewed")
   projectsCreated Project[]    @relation("ProjectsCreated")
+  projectProposals ProjectProposal[] @relation("ProjectProposalsMade")
+  proposalBudgetDecisions ProjectProposal[] @relation("ProposalBudgetDecisions")
+  proposalHolds   ProjectProposal[] @relation("ProposalHolds")
+  proposalVotes   ProjectProposalVote[] @relation("ProposalVotes")
+  proposalOverrideVotes ProjectProposalOverrideVote[] @relation("ProposalOverrideVotes")
   projectUpdates  ProjectUpdate[]
   contributions   Contribution[] @relation("ContributionsMade")
   confirmedGifts  Contribution[] @relation("ContributionsConfirmed")
@@ -370,6 +375,32 @@ enum ProjectStatus {
   COMPLETED
 }
 
+/* Project proposals: members suggest, the committee votes by simple majority of
+   all active committee members, the treasurer confirms or declines the budget,
+   and a super admin publishes (or places a hold with a public reason that a
+   two-thirds committee supermajority can override). Published projects are
+   never hard-deleted; only the published Project row holds money. */
+enum ProposalStatus {
+  SUBMITTED
+  COMMITTEE_APPROVED
+  BUDGET_DECLINED
+  TREASURER_APPROVED
+  PUBLISHED
+  REJECTED
+  WITHDRAWN
+  HELD
+}
+
+enum ProposalVoteChoice {
+  APPROVE
+  REJECT
+}
+
+enum ProposalHoldResolution {
+  RELEASED
+  OVERRIDDEN
+}
+
 // Money is stored in minor units (cents) so arithmetic is integer arithmetic.
 // The family accounts in Kenyan shillings, the currency M-Pesa moves and the
 // budgets are written in; the ledger still carries a currency on every entry.
@@ -393,6 +424,7 @@ model Project {
   updates      ProjectUpdate[]
   contributions Contribution[]
   ledgerEntries LedgerEntry[]
+  proposal     ProjectProposal? @relation("ProposalPublishedProject")
   createdAt    DateTime         @default(now())
   updatedAt    DateTime         @updatedAt
 
@@ -422,6 +454,78 @@ model ProjectUpdate {
   createdAt   DateTime @default(now())
 
   @@index([projectId, createdAt])
+}
+
+model ProjectProposal {
+  id                 String                 @id @default(cuid())
+  proposerId         String
+  proposer           User                   @relation("ProjectProposalsMade", fields: [proposerId], references: [id], onDelete: Cascade)
+  title              String
+  category           String
+  summary            String
+  description        String
+  targetMinor        Int
+  currency           String                 @default("KES")
+  status             ProposalStatus         @default(SUBMITTED)
+  committeeDecidedAt DateTime?
+  budgetDecidedAt    DateTime?
+  budgetDecidedById  String?
+  budgetDecidedBy    User?                  @relation("ProposalBudgetDecisions", fields: [budgetDecidedById], references: [id], onDelete: SetNull)
+  budgetNote         String?
+  heldFromStatus     ProposalStatus?
+  heldAt             DateTime?
+  heldById           String?
+  heldBy             User?                  @relation("ProposalHolds", fields: [heldById], references: [id], onDelete: SetNull)
+  holdReason         String?
+  holdResolvedAt     DateTime?
+  holdResolution     ProposalHoldResolution?
+  withdrawnAt        DateTime?
+  publishedAt        DateTime?
+  publishedProjectId String?                @unique
+  publishedProject   Project?               @relation("ProposalPublishedProject", fields: [publishedProjectId], references: [id], onDelete: SetNull)
+  createdAt          DateTime               @default(now())
+  updatedAt          DateTime               @updatedAt
+  budgetItems        ProjectProposalBudgetItem[]
+  votes              ProjectProposalVote[]
+  overrideVotes      ProjectProposalOverrideVote[]
+
+  @@index([status, createdAt])
+  @@index([proposerId])
+}
+
+model ProjectProposalBudgetItem {
+  id          String          @id @default(cuid())
+  proposalId  String
+  proposal    ProjectProposal @relation(fields: [proposalId], references: [id], onDelete: Cascade)
+  label       String
+  amountMinor Int
+  sortOrder   Int             @default(0)
+
+  @@index([proposalId, sortOrder])
+}
+
+model ProjectProposalVote {
+  proposalId String
+  proposal   ProjectProposal     @relation(fields: [proposalId], references: [id], onDelete: Cascade)
+  userId     String
+  user       User                @relation("ProposalVotes", fields: [userId], references: [id], onDelete: Cascade)
+  choice     ProposalVoteChoice
+  createdAt  DateTime            @default(now())
+  updatedAt  DateTime            @updatedAt
+
+  @@id([proposalId, userId])
+  @@index([userId])
+}
+
+model ProjectProposalOverrideVote {
+  proposalId String
+  proposal   ProjectProposal @relation(fields: [proposalId], references: [id], onDelete: Cascade)
+  userId     String
+  user       User            @relation("ProposalOverrideVotes", fields: [userId], references: [id], onDelete: Cascade)
+  createdAt  DateTime        @default(now())
+
+  @@id([proposalId, userId])
+  @@index([userId])
 }
 
 /* ----------------------------------- Events ---------------------------------- */

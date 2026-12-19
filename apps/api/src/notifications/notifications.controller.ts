@@ -1,4 +1,4 @@
-import { Controller, Get, HttpCode, HttpStatus, Param, Post } from '@nestjs/common';
+import { Controller, Get, HttpCode, HttpStatus, Param, Post, Query } from '@nestjs/common';
 import {
   ApiCookieAuth,
   ApiNotFoundResponse,
@@ -9,7 +9,7 @@ import {
 } from '@nestjs/swagger';
 import type { AuthUser } from '../common/auth-user';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
-import { NotificationDto, NotificationListDto, ReadAllResponseDto } from './dto/notification.dto';
+import { ListNotificationsQueryDto, NotificationDto, NotificationListDto, ReadAllResponseDto } from './dto/notification.dto';
 import { NotificationsService } from './notifications.service';
 
 @ApiTags('notifications')
@@ -20,10 +20,10 @@ export class NotificationsController {
   constructor(private readonly notifications: NotificationsService) {}
 
   @Get()
-  @ApiOperation({ summary: 'Your in-app notifications, newest first, with the unread count' })
+  @ApiOperation({ summary: 'Your in-app notifications, newest first, with the unread count; `limit` and `cursor` for older pages' })
   @ApiOkResponse({ type: NotificationListDto })
-  list(@CurrentUser() viewer: AuthUser) {
-    return this.notifications.list(viewer.id);
+  list(@CurrentUser() viewer: AuthUser, @Query() query: ListNotificationsQueryDto) {
+    return this.notifications.list(viewer.id, query);
   }
 
   @Post('read-all')
@@ -41,5 +41,14 @@ export class NotificationsController {
   @ApiNotFoundResponse({ description: 'Notification not found' })
   markRead(@CurrentUser() viewer: AuthUser, @Param('id') id: string) {
     return this.notifications.markRead(viewer.id, id);
+  }
+
+  @Post(':id/unread')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Mark one of your notifications as unread again' })
+  @ApiOkResponse({ type: NotificationDto })
+  @ApiNotFoundResponse({ description: 'Notification not found' })
+  markUnread(@CurrentUser() viewer: AuthUser, @Param('id') id: string) {
+    return this.notifications.markUnread(viewer.id, id);
   }
 }

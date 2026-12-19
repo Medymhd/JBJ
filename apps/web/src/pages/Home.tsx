@@ -1,19 +1,19 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
-import { ArrowRight, BookOpen, CalendarDays, Folder, Heart, ScrollText, Sparkles, Users } from 'lucide-react';
-import { apiErrorMessage } from '@jbj/shared';
-import { Spinner } from '@jbj/ui';
-import { Button, Card, CardHead, Eyebrow, Pill, Progress } from '../components/ui';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { ArrowRight, BarChart3, BookOpen, CalendarDays, Check, Folder, Heart, Megaphone, ScrollText, Sparkles, Users } from 'lucide-react';
+import { RSVP_STATUSES, apiErrorMessage, type RsvpStatus } from '@jbj/shared';
+import { FormAlert, Spinner } from '@jbj/ui';
+import { Button, Card, CardHead, Eyebrow, Pill, Progress, cn } from '../components/ui';
 import { api, unwrap } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { displayKes, useCurrencies } from '../lib/currencies';
-import { eventTile, firstName, formatDate, formatEventTime, nairobiTodayKey } from '../lib/format';
+import { eventTile, firstName, formatDate, formatEventTime, nairobiDayKey, nairobiTodayKey } from '../lib/format';
 import { toHijriKey } from '../lib/hijri';
 import { formatDayShort, greetingForDay, parseDayKey, seasonalReminders, upcomingOccasions } from '../lib/islamic';
 import { useCountUp } from '../lib/motion';
 import { formatCountdown, nextPrayer, nairobiMinutes, prayerTimesFor, qiblaLabel, PRAYER_METHOD } from '../lib/prayer';
-import type { Daily, FamilyEvent, ProjectDetail, ProjectSummary } from '../lib/types';
+import type { Daily, FamilyEvent, PostPage, ProjectDetail, ProjectSummary } from '../lib/types';
 
 const DAILY_CACHE_KEY = 'jbj.daily.v1';
 
@@ -151,7 +151,12 @@ function DailyBody({ daily }: { daily: Daily }) {
 
 export default function Home() {
   const { user } = useAuth();
+  const queryClient = useQueryClient();
   const [now, setNow] = useState(() => new Date());
+  const [rsvpError, setRsvpError] = useState<string | null>(null);
+  const [pulseError, setPulseError] = useState<string | null>(null);
+  const [prayerAnnouncement, setPrayerAnnouncement] = useState('');
+  const lastPrayerKey = useRef<string | null>(null);
   useEffect(() => {
     const timer = window.setInterval(() => setNow(new Date()), 30_000);
     return () => window.clearInterval(timer);
@@ -229,6 +234,73 @@ export default function Home() {
     .filter((e) => e.status === 'PUBLISHED' && new Date(e.startsAt).getTime() >= nowMs - 86_400_000)
     .sort((a, b) => new Date(a.startsAt).getTime() - new Date(b.startsAt).getTime());
   const nextEvent = upcomingEvents[0];
+
+  // Family pulse: the next notice to acknowledge and the poll closing soonest, from the live feed.
+  const homeFeedKey = ['community', 'posts', 'home', user?.id ?? 'guest'] as const;
+  const feedQuery = useQuery({
+    queryKey: homeFeedKey,
+    queryFn: async (): Promise<PostPage> =>
+      unwrap(await api.GET('/api/community/posts', { params: { query: { filter: 'all', limit: 20 } } })),
+    enabled: Boolean(user),
+    staleTime: 30_000
+  });
+  const feedPosts = useMemo(() => feedQuery.data?.posts ?? [], [feedQuery.data]);
+  const noticeToRead = feedPosts.find((post) => post.kind === 'ANNOUNCEMENT' && post.canAcknowledge && !post.acknowledged) ?? null;
+  const noticesToRead = feedPosts.filter((post) => post.kind === 'ANNOUNCEMENT' && post.canAcknowledge && !post.acknowledged).length;
+  const openPolls = useMemo(
+    () =>
+      feedPosts.filter(
+        (post) => post.kind === 'POLL' && post.poll && !post.poll.closed && new Date(post.poll.closesAt).getTime() > now.getTime()
+      ),
+    [feedPosts, now]
+  );
+  const nextPoll =
+    [...openPolls].sort((a, b) => new Date(a.poll!.closesAt).getTime() - new Date(b.poll!.closesAt).getTime())[0] ?? null;
+
+  const acknowledge = useMutation({
+    mutationFn: async (postId: string) =>
+      unwrap(await api.POST('/api/community/posts/{id}/acknowledgement', { params: { path: { id: postId } } })),
+    onMutate: () => setPulseError(null),
+    onSuccess: (result, postId) => {
+      queryClient.setQueryData<PostPage>(homeFeedKey, (old) =>
+        old
+          ? {
+              ...old,
+              posts: old.posts.map((post) =>
+                post.id === postId ? { ...post, acknowledged: result.acknowledged, acknowledgementCount: result.count } : post
+              )
+            }
+          : old
+      );
+      void queryClient.invalidateQueries({ queryKey: ['community'] });
+    },
+    onError: (error) => setPulseError(apiErrorMessage(error, 'That acknowledgement could not be saved. Try again.'))
+  });
+
+  const rsvp = useMutation({
+    mutationFn: async (input: { id: string; status: RsvpStatus }) =>
+      unwrap(await api.POST('/api/events/{id}/rsvp', { params: { path: { id: input.id } }, body: { status: input.status } })),
+    onSuccess: (updated) => {
+      setRsvpError(null);
+      queryClient.setQueryData<FamilyEvent[]>(['events'], (old) =>
+        old ? old.map((event) => (event.id === updated.id ? updated : event)) : old
+      );
+    },
+    onError: (error) => {
+      setRsvpError(apiErrorMessage(error, 'Your RSVP could not be saved. Try again.'));
+      void queryClient.invalidateQueries({ queryKey: ['events'] });
+    }
+  });
+
+  const nextEventKey = `${todayKey}:${next?.key ?? ''}:${next?.tomorrow ? 'tomorrow' : 'today'}`;
+  useEffect(() => {
+    if (!next) return;
+    if (lastPrayerKey.current !== null && lastPrayerKey.current !== nextEventKey) {
+      setPrayerAnnouncement(`It is now time for ${next.name} at ${next.time}.`);
+    }
+    lastPrayerKey.current = nextEventKey;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [nextEventKey]);
 
   const spotlightPct = spotlight && spotlight.targetMinor > 0 ? Math.round((spotlight.raisedMinor / spotlight.targetMinor) * 100) : 0;
   const pct = useCountUp(spotlightPct, { duration: 900, delay: 240 });
@@ -324,6 +396,9 @@ export default function Home() {
         </section>
 
         <aside className="flex flex-col rounded-[22px] border border-jbj-charcoal/12 bg-jbj-surface p-4 shadow-card">
+          <span className="sr-only" role="status" aria-live="polite">
+            {prayerAnnouncement}
+          </span>
           <div className="flex items-start justify-between">
             <div>
               <div className="text-[12.5px] font-bold text-jbj-emerald">Mombasa, Kenya</div>
@@ -366,6 +441,71 @@ export default function Home() {
           </div>
         </aside>
       </div>
+
+      {noticeToRead || nextPoll ? (
+        <section aria-label="Family pulse" className="grid gap-3 sm:grid-cols-2">
+          {noticeToRead ? (
+            <Card className="flex flex-col border-jbj-emerald/20 p-4">
+              <div className="flex items-center gap-2 text-[10.5px] font-extrabold tracking-[0.13em] text-jbj-emerald uppercase">
+                <Megaphone className="h-3.5 w-3.5" strokeWidth={1.8} /> Notice to read
+                {noticesToRead > 1 ? <span className="font-semibold text-jbj-muted normal-case">· {noticesToRead} waiting</span> : null}
+              </div>
+              <p className="mt-1.5 line-clamp-3 max-w-[62ch] font-display text-[20px] leading-[1.18] font-semibold text-jbj-charcoal">
+                {noticeToRead.body}
+              </p>
+              <div className="mt-auto flex flex-wrap items-center gap-1.5 pt-2.5">
+                <Button
+                  type="button"
+                  variant="primary"
+                  size="sm"
+                  className="min-h-11 px-4"
+                  disabled={acknowledge.isPending}
+                  onClick={() => acknowledge.mutate(noticeToRead.id)}
+                >
+                  {acknowledge.isPending ? <Spinner /> : <Check className="h-3.5 w-3.5" strokeWidth={2} />} I’ve read this
+                </Button>
+                <Link
+                  to={`/community?post=${noticeToRead.id}`}
+                  className="inline-flex min-h-11 items-center gap-1 rounded-full px-3 text-[12px] font-bold text-jbj-emerald transition hover:bg-jbj-emerald/5"
+                >
+                  Open notice <ArrowRight className="h-3 w-3" strokeWidth={1.9} />
+                </Link>
+                <span className="text-[11px] text-jbj-muted">
+                  {noticeToRead.acknowledgementCount} acknowledged
+                </span>
+              </div>
+            </Card>
+          ) : null}
+
+          {nextPoll && nextPoll.poll ? (
+            <Card className="flex flex-col border-jbj-gold/30 bg-jbj-soft p-4">
+              <div className="flex items-center gap-2 text-[10.5px] font-extrabold tracking-[0.13em] text-jbj-bronze uppercase">
+                <BarChart3 className="h-3.5 w-3.5" strokeWidth={1.8} /> {openPolls.length > 1 ? `Poll closing soon · ${openPolls.length} open` : 'Poll closing soon'}
+              </div>
+              <p className="mt-1.5 line-clamp-3 max-w-[62ch] font-display text-[20px] leading-[1.18] font-semibold text-jbj-charcoal">
+                {nextPoll.body}
+              </p>
+              <div className="mt-auto flex flex-wrap items-center gap-2 pt-2.5">
+                <Link
+                  to={`/community?post=${nextPoll.id}`}
+                  className="inline-flex min-h-11 items-center gap-1.5 rounded-full bg-jbj-emerald px-4 text-[12px] font-bold text-jbj-ivory transition hover:bg-jbj-deep"
+                >
+                  {nextPoll.poll.voted ? 'See results' : 'Vote now'} <ArrowRight className="h-3 w-3" strokeWidth={1.9} />
+                </Link>
+                <span className="text-[11.5px] text-jbj-muted">
+                  {nextPoll.poll.voted ? 'You voted' : 'Secret ballot'} · closes {formatDate(nextPoll.poll.closesAt)}
+                </span>
+              </div>
+            </Card>
+          ) : null}
+
+          {pulseError ? (
+            <div className="sm:col-span-2">
+              <FormAlert>{pulseError}</FormAlert>
+            </div>
+          ) : null}
+        </section>
+      ) : null}
 
       <div className="grid gap-3 sm:grid-cols-3">
         {stats.map((s) => (
@@ -449,7 +589,10 @@ export default function Home() {
             <CardHead title="Coming up" action={<Link to="/events" className="flex items-center gap-1 text-[12.5px] font-bold text-jbj-emerald">Calendar <span aria-hidden>›</span></Link>} />
             {nextEvent ? (
               <>
-                <div className="flex items-start gap-3">
+                <Link
+                  to={`/events?event=${nextEvent.id}&date=${nairobiDayKey(nextEvent.startsAt)}`}
+                  className="flex items-start gap-3 rounded-xl transition hover:bg-jbj-soft/60"
+                >
                   <div className="flex h-[54px] w-12 shrink-0 flex-col items-center justify-center rounded-xl bg-jbj-emerald text-jbj-ivory">
                     <span className="text-[10px] tracking-[0.14em] text-jbj-sand">{eventTile(nextEvent.startsAt).month}</span>
                     <b className="font-display text-[24px] leading-none">{eventTile(nextEvent.startsAt).day}</b>
@@ -463,19 +606,57 @@ export default function Home() {
                       {nextEvent.venue} · {formatEventTime(nextEvent.startsAt, nextEvent.allDay)}
                     </div>
                   </div>
-                </div>
+                </Link>
                 <div className="my-2.5 h-px bg-jbj-charcoal/10" />
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-[11.5px] text-jbj-muted">
                     {nextEvent.attending} going
                     {nextEvent.capacity ? ` · ${nextEvent.capacity} places` : ''}
                   </span>
-                  <Link to="/events">
-                    <Button variant="secondary" size="sm">
-                      {nextEvent.myRsvp ? 'View RSVP' : 'RSVP'}
-                    </Button>
+                  <Link
+                    to={`/events?event=${nextEvent.id}&date=${nairobiDayKey(nextEvent.startsAt)}`}
+                    className="inline-flex min-h-9 items-center gap-1 rounded-full px-2 text-[11.5px] font-bold text-jbj-emerald transition hover:bg-jbj-emerald/5"
+                  >
+                    Details <ArrowRight className="h-3 w-3" strokeWidth={1.9} />
                   </Link>
                 </div>
+                <div role="group" aria-label="RSVP for the next gathering" className="mt-2 grid grid-cols-3 gap-1.5">
+                  {RSVP_STATUSES.map((status) => {
+                    const selected = nextEvent.myRsvp === status;
+                    const count = status === 'ATTENDING' ? nextEvent.attending : status === 'MAYBE' ? nextEvent.maybe : nextEvent.unable;
+                    return (
+                      <button
+                        key={status}
+                        type="button"
+                        aria-pressed={selected}
+                        disabled={rsvp.isPending}
+                        onClick={() => {
+                          if (nextEvent.myRsvp !== status) rsvp.mutate({ id: nextEvent.id, status });
+                        }}
+                        className={cn(
+                          'inline-flex min-h-11 cursor-pointer items-center justify-center gap-1.5 rounded-full border px-2 text-[12px] font-bold transition disabled:cursor-wait disabled:opacity-60',
+                          selected
+                            ? 'border-jbj-emerald bg-jbj-emerald text-jbj-ivory'
+                            : 'border-jbj-charcoal/12 bg-jbj-surface text-jbj-charcoal hover:border-jbj-bronze/40 hover:bg-jbj-soft'
+                        )}
+                      >
+                        {rsvp.isPending && rsvp.variables?.id === nextEvent.id && rsvp.variables.status === status ? (
+                          <Spinner />
+                        ) : (
+                          <span className={cn('text-[10.5px] font-extrabold tabular-nums', selected ? 'text-jbj-ivory/70' : 'text-jbj-muted')}>
+                            {count}
+                          </span>
+                        )}
+                        {status === 'ATTENDING' ? 'Going' : status === 'MAYBE' ? 'Maybe' : 'Can’t'}
+                      </button>
+                    );
+                  })}
+                </div>
+                {rsvpError ? (
+                  <p className="mt-2 text-[11.5px] leading-relaxed font-semibold text-jbj-terracotta" role="alert">
+                    {rsvpError}
+                  </p>
+                ) : null}
               </>
             ) : (
               <p className="text-[12.5px] leading-relaxed text-jbj-muted">
