@@ -288,3 +288,35 @@ export class GivingQueueDto {
   @ApiProperty({ type: [TreasurerContributionDto], description: 'Oldest claim first.' })
   contributions!: TreasurerContributionDto[];
 }
+
+export class ReviewContributionDto {
+  @ApiProperty() id!: string;
+  @ApiProperty() reference!: string;
+  @ApiProperty({ enum: FundKind }) fundKind!: FundKind;
+  @ApiPropertyOptional({ type: ContributionCauseDto, nullable: true }) cause!: ContributionCauseDto | null;
+  @ApiPropertyOptional({ type: ContributionProjectDto, nullable: true }) project!: ContributionProjectDto | null;
+  @ApiProperty({ description: 'Amount of the gift in cents of `currency`.' }) amountMinor!: number;
+  @ApiProperty({ example: 'KES' }) currency!: string;
+  @ApiProperty({ enum: ContributionStatus }) status!: ContributionStatus;
+  @ApiProperty({ type: TreasurerGiverDto }) giver!: TreasurerGiverDto;
+}
+
+/** A payment the automatic channels could not confirm on their own: the treasurer has to look at it. */
+export class ReviewPaymentDto {
+  @ApiProperty() id!: string;
+  @ApiProperty({ enum: PaymentChannel }) channel!: PaymentChannel;
+  @ApiProperty({ enum: PaymentStatus }) status!: PaymentStatus;
+  @ApiProperty({ description: 'Amount the provider reported, in cents of `currency`.' }) amountMinor!: number;
+  @ApiProperty({ example: 'GBP' }) currency!: string;
+  @ApiPropertyOptional({ type: String, nullable: true, description: 'Provider reference (receipt, PaymentIntent id) when known.' })
+  providerRef!: string | null;
+  @ApiPropertyOptional({ type: String, nullable: true, example: 'duplicate_payment' }) failureCode!: string | null;
+  @ApiPropertyOptional({ type: String, nullable: true }) failureReason!: string | null;
+  @ApiProperty() createdAt!: Date;
+  @ApiProperty({ type: ReviewContributionDto }) contribution!: ReviewContributionDto;
+}
+
+export class GivingReviewDto {
+  @ApiProperty({ type: [ReviewPaymentDto], description: 'Payments flagged NEEDS_REVIEW, newest first (up to 50).' })
+  payments!: ReviewPaymentDto[];
+}

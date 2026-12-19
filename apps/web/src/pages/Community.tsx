@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
   useInfiniteQuery,
   useMutation,
@@ -829,7 +829,9 @@ function ReportsPanel() {
 export default function Community() {
   const { user } = useAuth();
   const moderator = canManageMembers(user?.role);
-  const [tab, setTab] = useState<'feed' | 'notices' | 'reports'>('feed');
+  // Global search links notices here with ?tab=notices.
+  const [searchParams] = useSearchParams();
+  const [tab, setTab] = useState<'feed' | 'notices' | 'reports'>(searchParams.get('tab') === 'notices' ? 'notices' : 'feed');
   const reports = useQuery({ ...reportsQuery, enabled: moderator });
   const openReports = reports.data?.length ?? 0;
 
@@ -906,11 +908,11 @@ export default function Community() {
           </Card>
 
           <Card className="border-jbj-gold/25 bg-jbj-soft p-4">
-            <div className="text-[10.5px] font-extrabold tracking-[0.18em] text-jbj-bronze uppercase">Daily reminder</div>
+            <div className="text-[10.5px] font-extrabold tracking-[0.18em] text-jbj-bronze uppercase">From the Sunnah</div>
             <p className="mt-1.5 font-display text-[20px] leading-[1.1] font-medium">
-              “The best of you are those who are best to their families.”
+              “The best of you is the best to his family, and I am the best of you to my family.”
             </p>
-            <div className="mt-1.5 text-[11.5px] text-jbj-muted">Jami‘ at-Tirmidhi 3895 · hasan sahih</div>
+            <div className="mt-1.5 text-[11.5px] text-jbj-muted">Jami‘ at-Tirmidhi 3895 · hasan gharib sahih (at-Tirmidhi)</div>
           </Card>
 
           <Card className="p-4">

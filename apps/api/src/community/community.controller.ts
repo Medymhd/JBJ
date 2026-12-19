@@ -42,7 +42,7 @@ export class CommunityController {
   constructor(private readonly community: CommunityService) {}
 
   @Get('posts')
-  @ApiOperation({ summary: 'The community feed, newest first; supports `filter=notices`, `cursor` and `limit`' })
+  @ApiOperation({ summary: 'The community feed, newest first; supports `q` (text search), `filter=notices`, `cursor` and `limit`' })
   @ApiOkResponse({ type: PostPageDto })
   listPosts(@CurrentUser() viewer: AuthUser, @Query() query: ListPostsQueryDto) {
     return this.community.listPosts(viewer, query);

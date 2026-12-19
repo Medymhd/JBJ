@@ -26,6 +26,7 @@ import {
   DeclineContributionDto,
   GivingChannelsDto,
   GivingQueueDto,
+  GivingReviewDto,
   MarkPaidDto,
   PaymentInstructionsDto,
   StartedPaymentDto,
@@ -137,6 +138,16 @@ export class GivingController {
   @ApiOkResponse({ type: GivingQueueDto })
   queue() {
     return this.giving.queue();
+  }
+
+  @Get('review')
+  @Roles(Role.TREASURER)
+  @ApiOperation({
+    summary: 'Payments the automatic channels flagged for review (amount mismatch, duplicate, unattributable), newest first (treasurer only)'
+  })
+  @ApiOkResponse({ type: GivingReviewDto })
+  review() {
+    return this.giving.review();
   }
 
   @Post('contributions/:id/confirm')

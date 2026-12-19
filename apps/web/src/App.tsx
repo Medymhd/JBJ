@@ -15,6 +15,7 @@ const Events = lazy(() => import('./pages/Events'));
 const Give = lazy(() => import('./pages/Give'));
 const Messages = lazy(() => import('./pages/Messages'));
 const Notifications = lazy(() => import('./pages/Notifications'));
+const Search = lazy(() => import('./pages/Search'));
 const Admin = lazy(() => import('./pages/Admin'));
 const Profile = lazy(() => import('./pages/Profile'));
 const Join = lazy(() => import('./pages/Join'));
@@ -41,6 +42,7 @@ export default function App() {
               <Route path="events" element={<Events />} />
               <Route path="messages" element={<Messages />} />
               <Route path="notifications" element={<Notifications />} />
+              <Route path="search" element={<Search />} />
               <Route path="give" element={<Give />} />
               <Route path="admin" element={<Admin />} />
               <Route path="profile" element={<Profile />} />

@@ -166,8 +166,31 @@ function Sidebar({ badges }: { badges: ConnectBadges }) {
 
 function Topbar({ badges }: { badges: ConnectBadges }) {
   const navigate = useNavigate();
+  const location = useLocation();
   const { user, signOut } = useAuth();
   const [leaving, setLeaving] = useState(false);
+  const [term, setTerm] = useState('');
+  const searchRef = useRef<HTMLInputElement>(null);
+
+  // The field mirrors the query while on the search page and clears when you leave it.
+  useEffect(() => {
+    if (location.pathname === '/search') setTerm(new URLSearchParams(location.search).get('q') ?? '');
+    else setTerm('');
+  }, [location.pathname, location.search]);
+
+  // ⌘K / Ctrl+K jumps to search from anywhere in the app.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        searchRef.current?.focus();
+        searchRef.current?.select();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
   if (!user) return null;
 
   const handleSignOut = async () => {
@@ -194,6 +217,20 @@ function Topbar({ badges }: { badges: ConnectBadges }) {
         <label className="hidden h-[34px] max-w-[330px] flex-1 items-center gap-2 rounded-full border border-jbj-charcoal/10 bg-jbj-surface px-3.5 text-jbj-muted sm:flex">
           <Search className="h-[13px] w-[13px] shrink-0 text-jbj-bronze" strokeWidth={1.7} />
           <input
+            ref={searchRef}
+            value={term}
+            onChange={(e) => setTerm(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                const q = term.trim();
+                navigate(q ? `/search?q=${encodeURIComponent(q)}` : '/search');
+                e.currentTarget.blur();
+              } else if (e.key === 'Escape') {
+                setTerm('');
+                e.currentTarget.blur();
+              }
+            }}
             className="w-full bg-transparent text-[14px] outline-none placeholder:text-jbj-muted"
             placeholder="Search people, projects, notices…"
             aria-label="Search people, projects, notices"

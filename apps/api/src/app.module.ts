@@ -7,6 +7,7 @@ import { AdminModule } from './admin/admin.module';
 import { AuditModule } from './audit/audit.module';
 import { AuthModule } from './auth/auth.module';
 import { CommunityModule } from './community/community.module';
+import { DailyModule } from './daily/daily.module';
 import { RolesGuard } from './auth/roles.guard';
 import { SessionGuard } from './auth/session.guard';
 import { OriginGuard } from './common/guards/origin.guard';
@@ -57,7 +58,8 @@ import { SmsModule } from './sms/sms.module';
     ProjectsModule,
     EventsModule,
     GivingModule,
-    MessagesModule
+    MessagesModule,
+    DailyModule
   ],
   providers: [
     { provide: APP_GUARD, useClass: ThrottlerGuard },

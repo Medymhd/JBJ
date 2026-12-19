@@ -407,7 +407,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The community feed, newest first; supports `filter=notices`, `cursor` and `limit` */
+        /** The community feed, newest first; supports `q` (text search), `filter=notices`, `cursor` and `limit` */
         get: operations["CommunityController_listPosts"];
         put?: never;
         /** Share a note, or a notice from the committee or a super admin */
@@ -912,6 +912,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/giving/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Payments the automatic channels flagged for review (amount mismatch, duplicate, unattributable), newest first (treasurer only) */
+        get: operations["GivingController_review"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/giving/contributions/{id}/confirm": {
         parameters: {
             query?: never;
@@ -1024,6 +1041,23 @@ export interface paths {
         };
         /** How many direct messages from others you have not read yet */
         get: operations["MessagesController_unread"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/daily": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Verse and hadith of the day from local copies of the Qur’an (Uthmani + Saheeh International) and Sahih al-Bukhari / Sahih Muslim (Arabic + English); same for everyone on the same East Africa Time date */
+        get: operations["DailyController_today"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1887,6 +1921,44 @@ export interface components {
             /** @description Oldest claim first. */
             contributions: components["schemas"]["TreasurerContributionDto"][];
         };
+        ReviewContributionDto: {
+            id: string;
+            reference: string;
+            /** @enum {string} */
+            fundKind: "ZAKAT" | "SADAQAH" | "PROJECT";
+            cause?: components["schemas"]["ContributionCauseDto"] | null;
+            project?: components["schemas"]["ContributionProjectDto"] | null;
+            /** @description Amount of the gift in cents of `currency`. */
+            amountMinor: number;
+            /** @example KES */
+            currency: string;
+            /** @enum {string} */
+            status: "AWAITING_PAYMENT" | "AWAITING_CONFIRMATION" | "CONFIRMED" | "DECLINED";
+            giver: components["schemas"]["TreasurerGiverDto"];
+        };
+        ReviewPaymentDto: {
+            id: string;
+            /** @enum {string} */
+            channel: "MANUAL" | "DARAJA" | "STRIPE";
+            /** @enum {string} */
+            status: "PENDING" | "SUCCEEDED" | "FAILED" | "EXPIRED" | "NEEDS_REVIEW";
+            /** @description Amount the provider reported, in cents of `currency`. */
+            amountMinor: number;
+            /** @example GBP */
+            currency: string;
+            /** @description Provider reference (receipt, PaymentIntent id) when known. */
+            providerRef?: string | null;
+            /** @example duplicate_payment */
+            failureCode?: string | null;
+            failureReason?: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            contribution: components["schemas"]["ReviewContributionDto"];
+        };
+        GivingReviewDto: {
+            /** @description Payments flagged NEEDS_REVIEW, newest first (up to 50). */
+            payments: components["schemas"]["ReviewPaymentDto"][];
+        };
         DeclineContributionDto: {
             /** @example No payment with that code was received. */
             reason?: string;
@@ -1942,6 +2014,80 @@ export interface components {
         UnreadDto: {
             /** @description Unread direct messages across all your conversations. */
             unread: number;
+        };
+        DailyVerseDto: {
+            /**
+             * @description Surah number, 1–114.
+             * @example 2
+             */
+            surah: number;
+            /**
+             * @description Ayah number within the surah.
+             * @example 153
+             */
+            ayah: number;
+            /**
+             * @description Surah name in Latin script.
+             * @example Al-Baqarah
+             */
+            surahName: string;
+            /**
+             * @description Surah name in Arabic.
+             * @example البقرة
+             */
+            surahNameArabic: string;
+            /**
+             * @description English meaning of the surah name.
+             * @example The Cow
+             */
+            surahMeaning: string;
+            /**
+             * @description Surah:ayah reference.
+             * @example 2:153
+             */
+            reference: string;
+            /** @description The complete ayah in the Uthmani script (Hafs). */
+            arabic: string;
+            /** @description The English translation of this ayah (a meaning, not the Qur’an itself). */
+            english: string;
+            /** @example Saheeh International */
+            translation: string;
+            /** @example Quran.com */
+            source: string;
+        };
+        DailyHadithDto: {
+            /**
+             * @example Sahih al-Bukhari
+             * @enum {string}
+             */
+            collection: "Sahih al-Bukhari" | "Sahih Muslim";
+            /**
+             * @description Hadith number in the collection’s standard numbering.
+             * @example 1
+             */
+            number: number;
+            /**
+             * @description Book of the collection, when known.
+             * @example Revelation
+             */
+            book?: string | null;
+            /** @example Sahih al-Bukhari 1 */
+            reference: string;
+            /** @description The complete narration in Arabic as published, including its chain of transmission. */
+            arabic: string;
+            /** @description The English translation of the narration. */
+            english: string;
+            /** @example sunnah.com */
+            source: string;
+        };
+        DailyDto: {
+            /**
+             * @description The day in East Africa Time (Africa/Nairobi).
+             * @example 2026-12-19
+             */
+            date: string;
+            verse: components["schemas"]["DailyVerseDto"];
+            hadith: components["schemas"]["DailyHadithDto"];
         };
     };
     responses: never;
@@ -2870,6 +3016,8 @@ export interface operations {
             query?: {
                 /** @description `notices` returns committee announcements only. */
                 filter?: "all" | "notices";
+                /** @description Only posts whose text contains these words (case-insensitive). Combines with `filter=notices` for searching notices. */
+                q?: string;
                 /** @description The `nextCursor` from the previous page. */
                 cursor?: string;
                 limit?: number;
@@ -4202,6 +4350,39 @@ export interface operations {
             };
         };
     };
+    GivingController_review: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GivingReviewDto"];
+                };
+            };
+            /** @description No valid session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Signed in, but this action is not allowed for this member */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     GivingController_confirm: {
         parameters: {
             query?: never;
@@ -4558,6 +4739,32 @@ export interface operations {
             };
             /** @description Signed in, but this action is not allowed for this member */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    DailyController_today: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DailyDto"];
+                };
+            };
+            /** @description No valid session */
+            401: {
                 headers: {
                     [name: string]: unknown;
                 };

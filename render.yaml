@@ -1,4 +1,4 @@
-# Render Blueprint for the JBJ concept demo.
+# Render Blueprint for the JBJ web service: jbj-live (https://jbj-live.onrender.com).
 #
 # One Node web service runs the API and serves the built web app from the same
 # origin (SERVE_WEB=true). The PostgreSQL database is Neon's free plan in
@@ -8,8 +8,20 @@
 # service's onrender.com URL, gives the PWA its HTTPS origin, and needs no
 # Redis for a single node.
 #
-# This is the concept host only. The production architecture stays
-# Cloudflare + Caddy on an OVH VPS (Docker Compose).
+# The service was first published as `jbj-concept` (https://jbj-concept.onrender.com).
+# It is no longer a concept, so the blueprint now targets `jbj-live`. To move the
+# existing service: rename it in Render Dashboard -> Settings -> Name to `jbj-live`
+# (its URL becomes https://jbj-live.onrender.com and DATABASE_URL/AUTH_SECRET are
+# kept), then sync this blueprint. Re-point Stripe and Daraja webhooks, and reissue
+# any invitation links shared under the old host.
+#
+# CONCEPT_AUTH_CODES stays "true" for now because a live host still has no real
+# SMS provider: with it off, invited members could not receive their one-time
+# code in production. Turn it off (and add the SMS provider) before any real
+# member data exists.
+#
+# The long-term production architecture stays Cloudflare + Caddy on an OVH VPS
+# (Docker Compose).
 #
 # Deploy: Render Dashboard -> New -> Blueprint -> pick this repository -> Apply.
 # After the first deploy, seed the first super admin from the Render Shell:
@@ -18,9 +30,10 @@
 
 services:
   - type: web
-    # The service name is the onrender.com subdomain: jbj-concept -> https://jbj-concept.onrender.com.
-    # Plain `jbj` was tried; that onrender.com name is already held elsewhere, so it stays as is.
-    name: jbj-concept
+    # The service name is the onrender.com subdomain: jbj-live -> https://jbj-live.onrender.com.
+    # Plain `jbj` was tried and is held elsewhere; `jbj-live` and `jbj-prod` were both free
+    # when checked, and `jbj-live` is the one that reads naturally to members.
+    name: jbj-live
     runtime: node
     plan: free
     region: frankfurt
@@ -53,20 +66,21 @@ services:
         value: production
       - key: SERVE_WEB
         value: "true"
-      # Neon (jbj-concept project, Frankfurt) direct connection string. Set it
-      # once in Render's dashboard: sync: false keeps the value out of git and
-      # stops blueprint syncs from overwriting it.
+      # Neon (jbj-live project, Frankfurt; originally created as jbj-concept)
+      # direct connection string. Set it once in Render's dashboard: sync: false
+      # keeps the value out of git and stops blueprint syncs from overwriting it.
       - key: DATABASE_URL
         sync: false
       - key: AUTH_SECRET
         generateValue: true
-      # CONCEPT DEMO ONLY: one-time codes are shown on the join and sign-in
-      # screens so reviewers can walk the whole flow without an SMS provider.
-      # Set this to "false" (or remove it) before any real member data exists.
+      # DEMO-ONLY until a real SMS provider is wired in: one-time codes are shown
+      # on the join and sign-in screens so members can complete the flow without
+      # SMS. Turning this off in production without an SMS provider blocks new
+      # joins. Set it to "false" (or remove it) before real member data exists.
       - key: CONCEPT_AUTH_CODES
         value: "true"
       # WEB_ORIGIN is left unset: on Render the API uses RENDER_EXTERNAL_URL
-      # (https://jbj-concept.onrender.com) automatically. Uncomment and set it
+      # (https://jbj-live.onrender.com) automatically. Uncomment and set it
       # when a custom domain is attached, comma-separating any extra origins.
       # - key: WEB_ORIGIN
       #   value: https://jbj.example.org

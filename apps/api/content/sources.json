@@ -1,0 +1,68 @@
+{
+  "builtAt": "2026-12-19T09:17:02.541Z",
+  "note": "Read-only local copies. Regenerate with apps/api/scripts/build-content.cjs. Texts are unedited; only footnote markers were removed from the English translation.",
+  "quran": {
+    "verses": 6236,
+    "surahs": 114,
+    "arabic": "Uthmani script (Hafs), via Quran.com",
+    "translation": "Saheeh International, via Quran.com"
+  },
+  "hadith": [
+    {
+      "id": "bukhari",
+      "name": "Sahih al-Bukhari",
+      "hadiths": 7580,
+      "source": "sunnah.com via fawazahmed0/hadith-api"
+    },
+    {
+      "id": "muslim",
+      "name": "Sahih Muslim",
+      "hadiths": 7360,
+      "source": "sunnah.com via fawazahmed0/hadith-api"
+    }
+  ],
+  "sources": [
+    {
+      "file": "quran-uthmani.json",
+      "url": "https://api.quran.com/api/v4/quran/verses/uthmani",
+      "what": "Qur'an — Uthmani script (Hafs), 6,236 verses",
+      "sha256": "3754c592dd15d7047d5b4339737ad3171c5c1d431a8c3e4c1eee7781c135d58c"
+    },
+    {
+      "file": "quran-en-20.json",
+      "url": "https://api.quran.com/api/v4/quran/translations/20",
+      "what": "Qur'an — Saheeh International English translation",
+      "sha256": "5b9a94b31978b3255698572dfe071c4a5f0c25bac070ecfedfd2eacd38ac4984"
+    },
+    {
+      "file": "quran-chapters-en.json",
+      "url": "https://api.quran.com/api/v4/chapters?language=en",
+      "what": "Qur'an — 114 surah names",
+      "sha256": "ff6ef5aadcc7710271179c0f9c1519c89ae613b11c8ba3265873c6c4fc6aed0b"
+    },
+    {
+      "file": "eng-bukhari.json",
+      "url": "https://cdn.jsdelivr.net/gh/fawazahmed0/hadith-api@1/editions/eng-bukhari.json",
+      "what": "Sahih al-Bukhari — English (sunnah.com numbering)",
+      "sha256": "b3a10b8d50949e86cec82b0d323ce0eae3e2f713fa2f3daa5361638feb795988"
+    },
+    {
+      "file": "ara-bukhari.json",
+      "url": "https://cdn.jsdelivr.net/gh/fawazahmed0/hadith-api@1/editions/ara-bukhari.json",
+      "what": "Sahih al-Bukhari — Arabic",
+      "sha256": "e34a3402889ca378871da3c5984b7875c680920e93f1c8738ac7afe502179562"
+    },
+    {
+      "file": "eng-muslim.json",
+      "url": "https://cdn.jsdelivr.net/gh/fawazahmed0/hadith-api@1/editions/eng-muslim.json",
+      "what": "Sahih Muslim — English (sunnah.com numbering)",
+      "sha256": "2ef51a2a1980fb91e395fbf1580cc9c9413297f54bb8cad271e1499417299488"
+    },
+    {
+      "file": "ara-muslim.json",
+      "url": "https://cdn.jsdelivr.net/gh/fawazahmed0/hadith-api@1/editions/ara-muslim.json",
+      "what": "Sahih Muslim — Arabic",
+      "sha256": "194073b24090c5368e4d14a3f55c9e0ef144c7437bd7e5aa83aa4d2bc54a8ea0"
+    }
+  ]
+}

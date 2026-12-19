@@ -18,6 +18,16 @@ export class ListPostsQueryDto {
   @IsIn(['all', 'notices'])
   filter?: 'all' | 'notices';
 
+  @ApiPropertyOptional({
+    maxLength: 80,
+    description: 'Only posts whose text contains these words (case-insensitive). Combines with `filter=notices` for searching notices.'
+  })
+  @IsOptional()
+  @Transform(trim)
+  @IsString()
+  @MaxLength(80, { message: 'Keep the search under 80 characters.' })
+  q?: string;
+
   @ApiPropertyOptional({ description: 'The `nextCursor` from the previous page.' })
   @IsOptional()
   @IsString()

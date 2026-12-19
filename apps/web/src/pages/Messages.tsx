@@ -414,7 +414,7 @@ export default function Messages() {
             )}
           </div>
           <p className="hidden px-3.5 pt-2 pb-3 text-[10.5px] leading-relaxed text-jbj-muted sm:block">
-            Messages are private to the two people in the conversation. The committee can only review a message if it is reported.
+            Messages are private to the two people in the conversation. No one else can read them.
           </p>
         </aside>
 

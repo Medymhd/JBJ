@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useQuery, keepPreviousData } from '@tanstack/react-query';
 import { BadgeCheck, Search, Users } from 'lucide-react';
 import { ROLE_LABELS, apiErrorMessage, canManageMembers } from '@jbj/shared';
@@ -114,7 +115,13 @@ function MemberDialog({ member, isSelf, onClose }: { member: DirectoryMember | n
 
 export default function Directory() {
   const { user } = useAuth();
-  const [query, setQuery] = useState('');
+  // Arriving from global search with ?q=Name opens the directory already filtered to that name.
+  const [searchParams] = useSearchParams();
+  const urlQuery = searchParams.get('q') ?? '';
+  const [query, setQuery] = useState(urlQuery);
+  useEffect(() => {
+    if (urlQuery) setQuery(urlQuery);
+  }, [urlQuery]);
   const debouncedQuery = useDebouncedValue(query);
   const [branchId, setBranchId] = useState('');
   const [selected, setSelected] = useState<DirectoryMember | null>(null);

@@ -121,7 +121,8 @@ export class CommunityService {
     const rows = await this.prisma.post.findMany({
       where: {
         removedAt: null,
-        ...(query.filter === 'notices' ? { kind: PostKind.ANNOUNCEMENT } : {})
+        ...(query.filter === 'notices' ? { kind: PostKind.ANNOUNCEMENT } : {}),
+        ...(query.q ? { body: { contains: query.q, mode: 'insensitive' as const } } : {})
       },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       take: limit + 1,

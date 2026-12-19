@@ -47,6 +47,7 @@ import type {
   ContributionDetail,
   Currencies,
   GivingChannels,
+  GivingReview,
   PaymentInstructions,
   PaymentSummary,
   ProjectSummary,
@@ -70,7 +71,8 @@ const FUND_BY_TAB: Record<FundTab, FundKind> = {
 const SILVER_PER_GRAM = 200;
 const SILVER_NISAB_GRAMS = 612.36;
 const GOLD_PER_GRAM = 16_500;
-const GOLD_NISAB_GRAMS = 85;
+/* Gold nisab: 20 dinars = 7.5 tola = 87.48 g; silver nisab: 200 dirhams = 52.5 tola = 612.36 g. */
+const GOLD_NISAB_GRAMS = 87.48;
 const SILVER_NISAB = SILVER_PER_GRAM * SILVER_NISAB_GRAMS;
 const GOLD_NISAB = GOLD_PER_GRAM * GOLD_NISAB_GRAMS;
 const SILVER_NISAB_KES_MINOR = Math.round(SILVER_NISAB * 100);
@@ -1145,6 +1147,12 @@ export default function Give() {
     enabled: isTreasurer,
     refetchInterval: isTreasurer ? 20_000 : false
   });
+  const reviewQuery = useQuery({
+    queryKey: ['giving', 'review'] as const,
+    queryFn: async (): Promise<GivingReview> => unwrap(await api.GET('/api/giving/review')),
+    enabled: isTreasurer,
+    refetchInterval: isTreasurer ? 20_000 : false
+  });
 
   const currenciesQuery = useCurrencies();
   const currencies = currenciesQuery.data;
@@ -1163,6 +1171,7 @@ export default function Give() {
   );
   const myContributions = useMemo(() => mineQuery.data ?? [], [mineQuery.data]);
   const queue = useMemo(() => queueQuery.data ?? [], [queueQuery.data]);
+  const flagged = useMemo(() => reviewQuery.data?.payments ?? [], [reviewQuery.data]);
 
   // First load of the member's currencies: start the calculator and amount in their own currency.
   const defaultsApplied = useRef(false);
@@ -1791,6 +1800,66 @@ export default function Give() {
         </Card>
       ) : null}
 
+      {isTreasurer && (flagged.length > 0 || (reviewQuery.isError && !reviewQuery.data)) ? (
+        <Card className="mb-3.5 border-jbj-terracotta/25 p-4">
+          <CardHead
+            title="Needs attention"
+            action={<span className="text-[11.5px] font-bold text-jbj-terracotta">{flagged.length} flagged</span>}
+          />
+          {reviewQuery.isError && !reviewQuery.data ? (
+            <>
+              <FormAlert>{apiErrorMessage(reviewQuery.error, 'We could not load the flagged payments. Try again in a moment.')}</FormAlert>
+              <Button variant="secondary" size="sm" className="mt-3" onClick={() => void reviewQuery.refetch()}>
+                Try again
+              </Button>
+            </>
+          ) : (
+            <div className="grid gap-2.5">
+              {flagged.map((p) => (
+                <div key={p.id} className="rounded-2xl border border-jbj-charcoal/10 bg-jbj-soft p-3.5">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="flex min-w-0 items-start gap-2.5">
+                      <Avatar initials={initialsOf(p.contribution.giver.fullName)} size="sm" />
+                      <div className="min-w-0">
+                        <b className="block truncate text-[13.5px]">{p.contribution.giver.fullName}</b>
+                        <span className="block truncate text-[11.5px] text-jbj-muted">
+                          {p.contribution.giver.phone}
+                          {p.contribution.giver.branch ? ` · ${p.contribution.giver.branch}` : ''} ·{' '}
+                          {p.channel === 'STRIPE' ? 'Card' : 'M-Pesa'} · {formatDateTime(p.createdAt)}
+                        </span>
+                      </div>
+                    </div>
+                    <div className="text-right">
+                      <b className="font-display text-[21px] leading-none text-jbj-terracotta tabular-nums">
+                        {formatMoneyExact(p.amountMinor, p.currency)}
+                      </b>
+                      <span className="mt-1 block text-[11px] text-jbj-muted">
+                        {FUND_KIND_LABELS[p.contribution.fundKind]} · {contributionDestination(p.contribution)} · gift {p.contribution.reference}
+                      </span>
+                    </div>
+                  </div>
+                  <p className="mt-2 rounded-xl border border-jbj-terracotta/20 bg-jbj-surface px-2.5 py-2 text-[11.5px] leading-relaxed text-[#7a4533]">
+                    {p.failureReason ?? 'This payment needs a person to look at it.'}
+                  </p>
+                  {p.providerRef ? (
+                    <div className="mt-1.5 text-[11px] text-jbj-muted">
+                      Provider reference <b className="text-jbj-charcoal tabular-nums">{p.providerRef}</b> · gift expected{' '}
+                      {formatMoneyExact(p.contribution.amountMinor, p.contribution.currency)} · gift status{' '}
+                      {p.contribution.status === 'AWAITING_PAYMENT' ? 'awaiting payment' : p.contribution.status === 'CONFIRMED' ? 'already confirmed' : p.contribution.status.toLowerCase()}
+                    </div>
+                  ) : null}
+                </div>
+              ))}
+            </div>
+          )}
+          <p className="mt-3 flex items-start gap-1.5 text-[11px] leading-relaxed text-jbj-muted">
+            <ShieldCheck className="mt-px h-3 w-3 shrink-0 text-jbj-emerald" strokeWidth={1.7} />
+            Nothing here has touched the ledger. Check the payment in Stripe or the M-Pesa statement, then refund or allocate it with the
+            member — these payments wait for a person.
+          </p>
+        </Card>
+      ) : null}
+
       {isTreasurer ? <RatesPanel /> : null}
 
       <div className="grid items-start gap-3.5 min-[900px]:grid-cols-[1.45fr_0.75fr]">
@@ -1825,10 +1894,11 @@ export default function Give() {
                 ))}
               </div>
               <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-                <span className="text-[11.5px] text-jbj-muted">
-                  Estimate: 2.5% of net wealth above nisab. Nisab: 612.36 g of silver at KES {SILVER_PER_GRAM.toLocaleString('en-KE')}/g
-                  or 85 g of gold at KES {GOLD_PER_GRAM.toLocaleString('en-KE')}/g
-                  {railRate ? `, shown in ${pageCurrency} at KES ${railRate}/${pageCurrency}.` : '.'}
+                <span className="text-[11.5px] leading-relaxed text-jbj-muted">
+                  An estimate, not a fatwa: 2.5% of net zakatable wealth above nisab — 612.36 g of silver at KES{' '}
+                  {SILVER_PER_GRAM.toLocaleString('en-KE')}/g or 87.48 g of gold at KES {GOLD_PER_GRAM.toLocaleString('en-KE')}/g
+                  {railRate ? `, shown in ${pageCurrency} at KES ${railRate}/${pageCurrency}` : ''}. Zakat is due on wealth held for one
+                  lunar year (hawl); metal prices are estimates and cases differ — ask a scholar.
                 </span>
                 <Button
                   variant="ghost"
@@ -2282,7 +2352,7 @@ export default function Give() {
             <CardHead title="How it is used" />
             <p className="text-[12px] leading-relaxed text-[#3d3f37]">
               {fund === 'zakat'
-                ? 'Zakat is distributed only to the eight categories named in the Qur’an. It is never used for project costs or administration.'
+                ? 'Zakat is distributed only to the eight categories named in the Qur’an (Sūrah At-Tawbah 9:60). It is never used for project costs or administration.'
                 : 'Every gift is recorded against its destination with a receipt. Only you and the treasurer can see the detail.'}
             </p>
             <div className="mt-2.5 grid gap-1.5 text-[11.5px] text-jbj-muted">
@@ -2307,8 +2377,8 @@ export default function Give() {
 
           <Card className="border-jbj-gold/25 bg-jbj-soft p-4">
             <Eyebrow>A quiet habit</Eyebrow>
-            <p className="font-display text-[19px] leading-[1.15] font-medium">“Charity does not decrease wealth.”</p>
-            <div className="mt-1.5 text-[11.5px] text-jbj-muted">Sahih Muslim 2588</div>
+            <p className="font-display text-[19px] leading-[1.15] font-medium">“Charity does not decrease wealth…”</p>
+            <div className="mt-1.5 text-[11.5px] text-jbj-muted">The Prophet ﷺ · Sahih Muslim 2588</div>
           </Card>
         </aside>
       </div>

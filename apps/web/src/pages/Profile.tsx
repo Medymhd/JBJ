@@ -494,13 +494,18 @@ export default function Profile() {
           <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-jbj-emerald/8 text-jbj-emerald">
             <Gift className="h-4 w-4" strokeWidth={1.7} />
           </span>
-          <div>
-            <div className="font-display text-[19px] leading-none font-semibold">Your giving record will live here</div>
+          <div className="min-w-0 flex-1">
+            <div className="font-display text-[19px] leading-none font-semibold">Your giving record is on Give</div>
             <p className="mt-1.5 text-[12.5px] leading-relaxed text-jbj-muted">
-              Once the giving ledger is switched on, your contributions, Zakat and receipts will be listed here — visible only
-              to you and the treasurer.
+              Every contribution, Zakat gift and receipt is listed there — visible only to you and the treasurer.
             </p>
           </div>
+          <Link
+            to="/give"
+            className="shrink-0 self-center rounded-full border border-jbj-charcoal/12 bg-jbj-soft px-3 py-1.5 text-[11.5px] font-bold text-jbj-emerald transition hover:border-jbj-bronze/40"
+          >
+            Open Give
+          </Link>
         </div>
       </Card>
       <p className="mt-2 text-center text-[11px] text-jbj-muted">Your giving is private. Only you and the treasurer can see the detail.</p>

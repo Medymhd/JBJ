@@ -1159,6 +1159,18 @@ test('invite-only membership lifecycle', async (t) => {
     const noticesOnly = await mGet('/api/community/posts?filter=notices').expect(200);
     assert.deepEqual(noticesOnly.body.posts.map((post: { id: string }) => post.id), [notice.body.id]);
 
+    // Text search: case-insensitive over the post body; combines with the notices filter.
+    const searchMeeting = await mGet('/api/community/posts?q=MEETING&filter=notices').expect(200);
+    assert.deepEqual(searchMeeting.body.posts.map((post: { id: string }) => post.id), [notice.body.id]);
+    const searchDrive = await mGet('/api/community/posts?q=food%20drive').expect(200);
+    assert.deepEqual(searchDrive.body.posts.map((post: { id: string }) => post.id), [adminNote.body.id, note.body.id]);
+    const searchNone = await mGet('/api/community/posts?q=zzzz-no-match').expect(200);
+    assert.deepEqual(searchNone.body.posts, []);
+    assert.equal(searchNone.body.nextCursor, null);
+    const searchNoticesOnly = await mGet('/api/community/posts?q=food&filter=notices').expect(200);
+    assert.deepEqual(searchNoticesOnly.body.posts, []);
+    await mGet(`/api/community/posts?q=${'x'.repeat(81)}`).expect(400);
+
     // Comments: anyone signed in can comment; the returned flags are per viewer.
     const aminaComment = await mPost(`/api/community/posts/${notice.body.id}/comments`, { body: 'JazakAllah khair, I will be there.' }).expect(201);
     assert.equal(aminaComment.body.mine, true);
@@ -2520,5 +2532,86 @@ test('projects, events, giving, messages and notifications', async (t) => {
     assert.equal(usdEntry.amountMinor, Math.round(3000 * 148));
     assert.equal(Number(usdEntry.fxRate), 148);
     assert.equal(usdEntry.fxRateSource, 'treasurer_rate');
+  });
+
+  await t.test('daily: verse and hadith of the day come from the local canon, same for everyone', async () => {
+    await request(server()).get('/api/daily').expect(401);
+    const first = await aminaGet('/api/daily').expect(200);
+    const day = first.body as {
+      date: string;
+      verse: { surah: number; ayah: number; surahName: string; surahNameArabic: string; reference: string; arabic: string; english: string; translation: string; source: string };
+      hadith: { collection: string; number: number; book: string | null; reference: string; arabic: string; english: string; source: string };
+    };
+
+    // The day is the East Africa Time calendar date, and the same call is stable within it.
+    const shifted = new Date(Date.now() + 3 * 3600_000);
+    const expectedDate = `${shifted.getUTCFullYear()}-${String(shifted.getUTCMonth() + 1).padStart(2, '0')}-${String(shifted.getUTCDate()).padStart(2, '0')}`;
+    assert.equal(day.date, expectedDate);
+    const second = await aminaGet('/api/daily').expect(200);
+    assert.deepEqual(second.body, first.body);
+
+    // The choice is the day number into the local canon: nothing generated, nothing fetched.
+    const { readFileSync } = await import('node:fs');
+    const { join } = await import('node:path');
+    const quran = JSON.parse(readFileSync(join(process.cwd(), 'content', 'quran.json'), 'utf8')) as {
+      verses: [number, number, string, string][];
+      chapters: [number, string, string, string][];
+      translation: string;
+    };
+    const hadithFile = JSON.parse(readFileSync(join(process.cwd(), 'content', 'hadith.json'), 'utf8')) as {
+      source: string;
+      collections: { id: string; name: string; books: Record<string, string>; hadiths: [number, number, string, string][] }[];
+    };
+    const flatHadiths = hadithFile.collections.flatMap((c) => c.hadiths.map((h) => ({ ...h, collection: c.name, books: c.books })));
+    assert.equal(quran.verses.length, 6236, 'the local Qur’an copy holds all 6,236 ayat');
+    assert.equal(quran.chapters.length, 114);
+    assert.ok(flatHadiths.length > 14_000, 'both Sahih collections are present in full');
+
+    const dayNumber = Math.floor(Date.UTC(shifted.getUTCFullYear(), shifted.getUTCMonth(), shifted.getUTCDate()) / 86_400_000);
+    const [surah, ayah, arabic, english] = quran.verses[dayNumber % quran.verses.length]!;
+    assert.equal(day.verse.surah, surah);
+    assert.equal(day.verse.ayah, ayah);
+    assert.equal(day.verse.reference, `${surah}:${ayah}`);
+    assert.equal(day.verse.surahName, quran.chapters[surah - 1]![1]);
+    assert.equal(day.verse.arabic, arabic);
+    assert.equal(day.verse.english, english);
+    assert.equal(day.verse.translation, 'Saheeh International');
+    assert.equal(day.verse.source, 'Quran.com');
+    assert.match(day.verse.arabic, /[\u0600-\u06FF]/);
+    assert.ok(!/[<>]|&quot;|&amp;/.test(day.verse.english), 'translation is plain text, without footnote markup');
+
+    const expectedHadith = flatHadiths[dayNumber % flatHadiths.length]!;
+    assert.equal(day.hadith.number, expectedHadith[0]);
+    assert.equal(day.hadith.arabic, expectedHadith[2]);
+    assert.equal(day.hadith.english, expectedHadith[3]);
+    assert.ok(['Sahih al-Bukhari', 'Sahih Muslim'].includes(day.hadith.collection));
+    assert.equal(day.hadith.reference, `${day.hadith.collection} ${day.hadith.number}`);
+    assert.equal(day.hadith.source, 'sunnah.com');
+    assert.match(day.hadith.arabic, /[\u0600-\u06FF]/);
+    assert.ok(day.hadith.english.length > 20);
+  });
+
+  await t.test('review: the treasurer sees payments flagged for review, nobody else does', async () => {
+    const review = await treasurer.get('/api/giving/review').expect(200);
+    const flagged = review.body.payments as {
+      id: string;
+      channel: string;
+      failureCode: string | null;
+      failureReason: string | null;
+      providerRef: string | null;
+      contribution: { reference: string; giver: { fullName: string; phone: string }; fundKind: string };
+    }[];
+    assert.ok(flagged.length >= 4, 'the mismatch and duplicate payments from earlier tests are listed');
+    assert.ok(flagged.every((p) => Boolean(p.failureReason) && Boolean(p.failureCode)));
+    assert.ok(flagged.some((p) => p.failureCode === 'duplicate_payment' && p.channel === 'STRIPE'));
+    assert.ok(flagged.some((p) => p.failureCode === 'duplicate_payment' && p.channel === 'DARAJA'));
+    assert.ok(flagged.some((p) => p.failureCode === 'mismatch' && p.channel === 'STRIPE'));
+    assert.ok(flagged.some((p) => p.failureCode === 'mismatch' && p.channel === 'DARAJA'));
+    assert.ok(flagged.some((p) => p.contribution.giver.fullName === 'Amina Abdalla' && p.contribution.giver.phone === MEMBER_PHONE));
+    // Only the treasurer: the same boundary as the queue, so Zakat stays private to giver and treasurer.
+    await aminaGet('/api/giving/review').expect(403);
+    await committeeAgent.get('/api/giving/review').expect(403);
+    await admin.get('/api/giving/review').expect(403);
+    await request(server()).get('/api/giving/review').expect(401);
   });
 });

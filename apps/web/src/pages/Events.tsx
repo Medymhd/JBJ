@@ -7,8 +7,10 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  Moon,
   Pin,
   Plus,
+  Sparkles,
   Users
 } from 'lucide-react';
 import {
@@ -30,7 +32,8 @@ import {
   nairobiDayKey,
   nairobiTodayKey
 } from '../lib/format';
-import { HIJRI_MONTHS, toHijri } from '../lib/hijri';
+import { HIJRI_MONTHS, HIJRI_NOTE, toHijri } from '../lib/hijri';
+import { greetingForDay, occasionsForDay, occasionsOnHijri, seasonalReminders } from '../lib/islamic';
 import type { FamilyEvent } from '../lib/types';
 
 const GREG_MONTHS = [
@@ -67,6 +70,7 @@ interface CalCell {
   greg: number;
   hijri: number;
   hijriMonth: string;
+  hijriMonthNumber: number;
   hijriYear: number;
   muted: boolean;
   isToday: boolean;
@@ -92,6 +96,7 @@ function buildMonth(year: number, month: number, todayKey: string) {
       greg: d,
       hijri: h.day,
       hijriMonth: h.monthName,
+      hijriMonthNumber: h.month,
       hijriYear: h.year,
       muted: m !== month,
       isToday: key === todayKey
@@ -605,6 +610,9 @@ export default function Events() {
   const month = useMemo(() => buildMonth(view.year, view.month, todayKey), [view, todayKey]);
   const selectedCell = selectedKey ? month.cells.find((c) => c.key === selectedKey && !c.muted) : undefined;
   const selectedEvents = selectedCell ? (eventsByDay.get(selectedCell.key) ?? []) : [];
+  const selectedOccasions = useMemo(() => (selectedKey ? occasionsForDay(selectedKey) : []), [selectedKey]);
+  const todayGreeting = useMemo(() => greetingForDay(todayKey), [todayKey]);
+  const reminders = useMemo(() => seasonalReminders(todayKey), [todayKey]);
 
   const nextEvent = useMemo(() => {
     return (
@@ -744,6 +752,32 @@ export default function Events() {
         </div>
       ) : null}
 
+      {todayGreeting ? (
+        <div className="mb-3 flex items-center gap-3 rounded-2xl border border-jbj-gold/35 bg-gradient-to-r from-jbj-gold/18 via-jbj-gold/8 to-transparent px-4 py-3">
+          <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-jbj-gold/25 text-[#8a5318]">
+            <Sparkles className="h-4 w-4" strokeWidth={1.7} />
+          </span>
+          <div className="min-w-0">
+            <b className="block font-display text-[22px] leading-none font-semibold text-jbj-charcoal">{todayGreeting.headline}</b>
+            <span className="mt-1 block text-[11.5px] text-jbj-muted">{todayGreeting.line}</span>
+          </div>
+        </div>
+      ) : null}
+
+      {reminders.length > 0 ? (
+        <div className={cn('mb-3 grid gap-2', reminders.length > 1 && 'sm:grid-cols-2')}>
+          {reminders.map((r) => (
+            <div key={r.id} className="flex items-start gap-2.5 rounded-2xl border border-jbj-emerald/20 bg-jbj-surface px-4 py-2.5 shadow-card">
+              <Moon className="mt-0.5 h-4 w-4 shrink-0 text-jbj-emerald" strokeWidth={1.7} />
+              <div className="min-w-0">
+                <b className="block text-[12.5px] text-jbj-charcoal">{r.title}</b>
+                <span className="mt-0.5 block text-[11.5px] leading-relaxed text-jbj-muted">{r.detail}</span>
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : null}
+
       <div className="grid gap-3.5 min-[900px]:grid-cols-[1.3fr_0.7fr]">
         <Card className="flex flex-col p-4">
           <div className="mb-4 flex items-end justify-between">
@@ -801,6 +835,7 @@ export default function Events() {
               const isFriday = d.date.getDay() === 5;
               const dayEvents = eventsByDay.get(d.key) ?? [];
               const hasPublished = dayEvents.some((e) => e.status === 'PUBLISHED');
+              const dayOccasions = occasionsOnHijri({ month: d.hijriMonthNumber, day: d.hijri });
               return (
                 <button
                   key={d.key}
@@ -809,7 +844,7 @@ export default function Events() {
                   onClick={() => setSelectedKey(d.key)}
                   aria-pressed={isSelected}
                   aria-current={d.isToday ? 'date' : undefined}
-                  aria-label={`${GREG_MONTHS[view.month]} ${d.greg}, ${d.hijriMonth} ${d.hijri}${dayEvents.length ? `, ${dayEvents.length} event${dayEvents.length === 1 ? '' : 's'}` : ''}`}
+                  aria-label={`${GREG_MONTHS[view.month]} ${d.greg}, ${d.hijriMonth} ${d.hijri}${dayEvents.length ? `, ${dayEvents.length} event${dayEvents.length === 1 ? '' : 's'}` : ''}${dayOccasions.length ? `, ${dayOccasions.map((o) => o.title).join(', ')} (expected)` : ''}`}
                   className={cn(
                     'relative mx-auto flex h-full max-h-[62px] min-h-[46px] w-full max-w-[54px] cursor-pointer flex-col items-center justify-center self-center rounded-[11px] text-[10px] leading-none transition',
                     isSelected
@@ -830,14 +865,20 @@ export default function Events() {
                   <span className={cn('mt-1.5 tabular-nums', isSelected ? 'text-jbj-ivory/55' : 'text-jbj-muted/75')}>
                     {d.hijri}
                   </span>
-                  {dayEvents.length > 0 ? (
-                    <span
-                      aria-hidden
-                      className={cn(
-                        'mt-1 h-[4px] w-[4px] rounded-full',
-                        isSelected ? 'bg-jbj-gold' : hasPublished ? 'bg-jbj-gold' : 'bg-jbj-bronze/50'
-                      )}
-                    />
+                  {dayEvents.length > 0 || dayOccasions.length > 0 ? (
+                    <span aria-hidden className="mt-1 flex h-[4px] items-center gap-[3px]">
+                      {dayEvents.length > 0 ? (
+                        <span
+                          className={cn(
+                            'h-[4px] w-[4px] rounded-full',
+                            isSelected ? 'bg-jbj-gold' : hasPublished ? 'bg-jbj-gold' : 'bg-jbj-bronze/50'
+                          )}
+                        />
+                      ) : null}
+                      {dayOccasions.length > 0 ? (
+                        <span className={cn('h-[4px] w-[4px] rounded-full', isSelected ? 'bg-jbj-sand' : 'bg-jbj-emerald/70')} />
+                      ) : null}
+                    </span>
                   ) : null}
                 </button>
               );
@@ -857,6 +898,26 @@ export default function Events() {
                       {selectedCell.hijri} {selectedCell.hijriMonth} {selectedCell.hijriYear} AH
                     </span>
                   </div>
+                  {selectedOccasions.length > 0 ? (
+                    <div className="mt-2 grid gap-1.5">
+                      {selectedOccasions.map((o) => (
+                        <div
+                          key={o.id}
+                          className={cn(
+                            'rounded-xl border px-3 py-2',
+                            o.kind === 'jumuah' ? 'border-jbj-charcoal/10 bg-jbj-soft' : 'border-jbj-emerald/25 bg-jbj-emerald/5'
+                          )}
+                        >
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <b className="text-[12.5px] text-jbj-charcoal">{o.title}</b>
+                            {o.kind === 'eid' ? <Pill tone="gold">Eid</Pill> : null}
+                            {o.expected ? <span className="text-[10.5px] font-semibold text-jbj-bronze">expected</span> : null}
+                          </div>
+                          <p className="mt-0.5 text-[11.5px] leading-relaxed text-jbj-muted">{o.description}</p>
+                        </div>
+                      ))}
+                    </div>
+                  ) : null}
                   <p className="mt-1.5 text-[12px] text-jbj-muted">{statusLine}</p>
                   {selectedEvents.length > 0 ? (
                     <div className="mt-2 grid gap-1.5">
@@ -910,6 +971,10 @@ export default function Events() {
               )
             ) : null}
           </div>
+          <p className="mt-3 border-t border-jbj-charcoal/8 pt-2.5 text-[10.5px] leading-relaxed text-jbj-muted">
+            {HIJRI_NOTE}. Islamic occasions are shown as expected dates; the committee publishes family events. A gold dot marks a family
+            event and a green dot an Islamic occasion.
+          </p>
         </Card>
 
         <aside className="grid content-start gap-3">

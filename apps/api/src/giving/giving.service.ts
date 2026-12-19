@@ -40,6 +40,7 @@ import type {
   DeclineContributionDto,
   GivingChannelsDto,
   GivingQueueDto,
+  GivingReviewDto,
   MarkPaidDto,
   PaymentInstructionsDto,
   PaymentSummaryDto,
@@ -1358,6 +1359,50 @@ export class GivingService {
       include: treasurerInclude
     });
     return { contributions: rows.map(toTreasurerDto) };
+  }
+
+  /**
+   * Treasurer only: payments the automatic channels could not confirm — a
+   * mismatched amount, a second payment for an already-confirmed gift, an
+   * unidentifiable payment. Nothing here has touched the ledger; each needs a
+   * human decision (refund, allocate, or check the statement).
+   */
+  async review(): Promise<GivingReviewDto> {
+    const rows = await this.prisma.payment.findMany({
+      where: { status: PaymentStatus.NEEDS_REVIEW },
+      orderBy: { createdAt: 'desc' },
+      take: 50,
+      include: { contribution: { include: treasurerInclude } }
+    });
+    return {
+      payments: rows.map((row) => ({
+        id: row.id,
+        channel: row.channel,
+        status: row.status,
+        amountMinor: row.amountMinor,
+        currency: row.currency,
+        providerRef: row.providerRef,
+        failureCode: row.failureCode,
+        failureReason: row.failureReason,
+        createdAt: row.createdAt,
+        contribution: {
+          id: row.contribution.id,
+          reference: row.contribution.reference,
+          fundKind: row.contribution.fundKind,
+          cause: row.contribution.cause,
+          project: row.contribution.project,
+          amountMinor: row.contribution.amountMinor,
+          currency: row.contribution.currency,
+          status: row.contribution.status,
+          giver: {
+            id: row.contribution.user.id,
+            fullName: row.contribution.user.fullName,
+            phone: row.contribution.user.phone,
+            branch: row.contribution.user.branch?.name ?? null
+          }
+        }
+      }))
+    };
   }
 
   private async notifyGiver(

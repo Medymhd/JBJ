@@ -1087,6 +1087,16 @@
             }
           },
           {
+            "name": "q",
+            "required": false,
+            "in": "query",
+            "description": "Only posts whose text contains these words (case-insensitive). Combines with `filter=notices` for searching notices.",
+            "schema": {
+              "maxLength": 80,
+              "type": "string"
+            }
+          },
+          {
             "name": "cursor",
             "required": false,
             "in": "query",
@@ -1130,7 +1140,7 @@
             "cookie": []
           }
         ],
-        "summary": "The community feed, newest first; supports `filter=notices`, `cursor` and `limit`",
+        "summary": "The community feed, newest first; supports `q` (text search), `filter=notices`, `cursor` and `limit`",
         "tags": [
           "community"
         ]
@@ -2513,6 +2523,39 @@
         ]
       }
     },
+    "/api/giving/review": {
+      "get": {
+        "operationId": "GivingController_review",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GivingReviewDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid session"
+          },
+          "403": {
+            "description": "Signed in, but this action is not allowed for this member"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "Payments the automatic channels flagged for review (amount mismatch, duplicate, unattributable), newest first (treasurer only)",
+        "tags": [
+          "giving"
+        ]
+      }
+    },
     "/api/giving/contributions/{id}/confirm": {
       "post": {
         "operationId": "GivingController_confirm",
@@ -2880,6 +2923,36 @@
         "summary": "How many direct messages from others you have not read yet",
         "tags": [
           "messages"
+        ]
+      }
+    },
+    "/api/daily": {
+      "get": {
+        "operationId": "DailyController_today",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DailyDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid session"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "Verse and hadith of the day from local copies of the Qur’an (Uthmani + Saheeh International) and Sahih al-Bukhari / Sahih Muslim (Arabic + English); same for everyone on the same East Africa Time date",
+        "tags": [
+          "daily"
         ]
       }
     }
@@ -5424,6 +5497,151 @@
           "contributions"
         ]
       },
+      "ReviewContributionDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "reference": {
+            "type": "string"
+          },
+          "fundKind": {
+            "type": "string",
+            "enum": [
+              "ZAKAT",
+              "SADAQAH",
+              "PROJECT"
+            ]
+          },
+          "cause": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ContributionCauseDto"
+              }
+            ]
+          },
+          "project": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ContributionProjectDto"
+              }
+            ]
+          },
+          "amountMinor": {
+            "type": "number",
+            "description": "Amount of the gift in cents of `currency`."
+          },
+          "currency": {
+            "type": "string",
+            "example": "KES"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "AWAITING_PAYMENT",
+              "AWAITING_CONFIRMATION",
+              "CONFIRMED",
+              "DECLINED"
+            ]
+          },
+          "giver": {
+            "$ref": "#/components/schemas/TreasurerGiverDto"
+          }
+        },
+        "required": [
+          "id",
+          "reference",
+          "fundKind",
+          "amountMinor",
+          "currency",
+          "status",
+          "giver"
+        ]
+      },
+      "ReviewPaymentDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "channel": {
+            "type": "string",
+            "enum": [
+              "MANUAL",
+              "DARAJA",
+              "STRIPE"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "PENDING",
+              "SUCCEEDED",
+              "FAILED",
+              "EXPIRED",
+              "NEEDS_REVIEW"
+            ]
+          },
+          "amountMinor": {
+            "type": "number",
+            "description": "Amount the provider reported, in cents of `currency`."
+          },
+          "currency": {
+            "type": "string",
+            "example": "GBP"
+          },
+          "providerRef": {
+            "type": "string",
+            "nullable": true,
+            "description": "Provider reference (receipt, PaymentIntent id) when known."
+          },
+          "failureCode": {
+            "type": "string",
+            "nullable": true,
+            "example": "duplicate_payment"
+          },
+          "failureReason": {
+            "type": "string",
+            "nullable": true
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "contribution": {
+            "$ref": "#/components/schemas/ReviewContributionDto"
+          }
+        },
+        "required": [
+          "id",
+          "channel",
+          "status",
+          "amountMinor",
+          "currency",
+          "createdAt",
+          "contribution"
+        ]
+      },
+      "GivingReviewDto": {
+        "type": "object",
+        "properties": {
+          "payments": {
+            "description": "Payments flagged NEEDS_REVIEW, newest first (up to 50).",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReviewPaymentDto"
+            }
+          }
+        },
+        "required": [
+          "payments"
+        ]
+      },
       "DeclineContributionDto": {
         "type": "object",
         "properties": {
@@ -5618,6 +5836,138 @@
         },
         "required": [
           "unread"
+        ]
+      },
+      "DailyVerseDto": {
+        "type": "object",
+        "properties": {
+          "surah": {
+            "type": "number",
+            "example": 2,
+            "description": "Surah number, 1–114."
+          },
+          "ayah": {
+            "type": "number",
+            "example": 153,
+            "description": "Ayah number within the surah."
+          },
+          "surahName": {
+            "type": "string",
+            "example": "Al-Baqarah",
+            "description": "Surah name in Latin script."
+          },
+          "surahNameArabic": {
+            "type": "string",
+            "example": "البقرة",
+            "description": "Surah name in Arabic."
+          },
+          "surahMeaning": {
+            "type": "string",
+            "example": "The Cow",
+            "description": "English meaning of the surah name."
+          },
+          "reference": {
+            "type": "string",
+            "example": "2:153",
+            "description": "Surah:ayah reference."
+          },
+          "arabic": {
+            "type": "string",
+            "description": "The complete ayah in the Uthmani script (Hafs)."
+          },
+          "english": {
+            "type": "string",
+            "description": "The English translation of this ayah (a meaning, not the Qur’an itself)."
+          },
+          "translation": {
+            "type": "string",
+            "example": "Saheeh International"
+          },
+          "source": {
+            "type": "string",
+            "example": "Quran.com"
+          }
+        },
+        "required": [
+          "surah",
+          "ayah",
+          "surahName",
+          "surahNameArabic",
+          "surahMeaning",
+          "reference",
+          "arabic",
+          "english",
+          "translation",
+          "source"
+        ]
+      },
+      "DailyHadithDto": {
+        "type": "object",
+        "properties": {
+          "collection": {
+            "type": "string",
+            "example": "Sahih al-Bukhari",
+            "enum": [
+              "Sahih al-Bukhari",
+              "Sahih Muslim"
+            ]
+          },
+          "number": {
+            "type": "number",
+            "example": 1,
+            "description": "Hadith number in the collection’s standard numbering."
+          },
+          "book": {
+            "type": "string",
+            "nullable": true,
+            "example": "Revelation",
+            "description": "Book of the collection, when known."
+          },
+          "reference": {
+            "type": "string",
+            "example": "Sahih al-Bukhari 1"
+          },
+          "arabic": {
+            "type": "string",
+            "description": "The complete narration in Arabic as published, including its chain of transmission."
+          },
+          "english": {
+            "type": "string",
+            "description": "The English translation of the narration."
+          },
+          "source": {
+            "type": "string",
+            "example": "sunnah.com"
+          }
+        },
+        "required": [
+          "collection",
+          "number",
+          "reference",
+          "arabic",
+          "english",
+          "source"
+        ]
+      },
+      "DailyDto": {
+        "type": "object",
+        "properties": {
+          "date": {
+            "type": "string",
+            "example": "2026-12-19",
+            "description": "The day in East Africa Time (Africa/Nairobi)."
+          },
+          "verse": {
+            "$ref": "#/components/schemas/DailyVerseDto"
+          },
+          "hadith": {
+            "$ref": "#/components/schemas/DailyHadithDto"
+          }
+        },
+        "required": [
+          "date",
+          "verse",
+          "hadith"
         ]
       }
     }
