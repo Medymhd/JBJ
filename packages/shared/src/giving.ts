@@ -73,9 +73,12 @@ export const GIVING_CURRENCY_SYMBOL = 'KSh';
 /**
  * Currencies a member may choose, in the order the selector lists them.
  * Every one of them has two decimal places, like KES, so amounts are cents in
- * every currency. Whether a currency is actually offered is decided by the
- * server: it must have a treasurer-published rate and, when Stripe is
- * configured, be a presentment currency Stripe supports for the account.
+ * every currency. Only the currencies the community actually uses are listed;
+ * each foreign currency is covered by the Central Bank of Kenya daily
+ * indicative rates. Whether a currency is actually offered is decided by the
+ * server: it must have an effective rate (feed, override or legacy treasurer
+ * publication) and, when Stripe is configured, be a presentment currency
+ * Stripe supports for the account.
  */
 export const CURRENCY_CHOICES = [
   'KES',
@@ -84,15 +87,12 @@ export const CURRENCY_CHOICES = [
   'EUR',
   'AED',
   'SAR',
-  'QAR',
   'CAD',
   'AUD',
   'ZAR',
   'INR',
-  'PKR',
   'TZS',
-  'UGX',
-  'NGN'
+  'UGX'
 ] as const;
 
 export const CURRENCY_LABELS: Record<string, string> = {
@@ -102,15 +102,12 @@ export const CURRENCY_LABELS: Record<string, string> = {
   EUR: 'Euro',
   AED: 'UAE dirham',
   SAR: 'Saudi riyal',
-  QAR: 'Qatari riyal',
   CAD: 'Canadian dollar',
   AUD: 'Australian dollar',
   ZAR: 'South African rand',
   INR: 'Indian rupee',
-  PKR: 'Pakistani rupee',
   TZS: 'Tanzanian shilling',
-  UGX: 'Ugandan shilling',
-  NGN: 'Nigerian naira'
+  UGX: 'Ugandan shilling'
 };
 
 /** Quick-pick gift amounts in whole units of each currency. */
@@ -121,15 +118,12 @@ export const QUICK_AMOUNTS: Record<string, readonly number[]> = {
   EUR: [10, 25, 50, 100],
   AED: [50, 100, 250, 500],
   SAR: [50, 100, 250, 500],
-  QAR: [50, 100, 250, 500],
   CAD: [15, 35, 70, 140],
   AUD: [15, 40, 75, 150],
   ZAR: [200, 500, 1000, 2000],
   INR: [500, 1000, 2500, 5000],
-  PKR: [2000, 5000, 10000, 25000],
   TZS: [25000, 50000, 100000, 200000],
-  UGX: [50000, 100000, 200000, 500000],
-  NGN: [5000, 10000, 25000, 50000]
+  UGX: [50000, 100000, 200000, 500000]
 };
 
 export function quickAmountsFor(currency: string): readonly number[] {

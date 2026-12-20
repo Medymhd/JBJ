@@ -197,7 +197,6 @@ export default function Directory() {
   }, [urlQuery]);
 
   const canInvite = canManageMembers(user?.role);
-  const canAssignRoles = user?.role === 'SUPER_ADMIN';
 
   const branches = useQuery(branchesQuery);
   const branchId = urlBranch && branches.data && !branches.data.some((branch) => branch.id === urlBranch) ? '' : urlBranch;
@@ -252,8 +251,8 @@ export default function Directory() {
     canInvite && branches.data ? (
       <InviteMemberDialog
         branches={branches.data}
-        canAssignRoles={canAssignRoles}
-        triggerLabel="Invite a member"
+        actorRole={user?.role ?? 'MEMBER'}
+        triggerLabel="Invite someone"
         onCreated={setInvited}
       />
     ) : null;
@@ -409,7 +408,7 @@ export default function Directory() {
         {canInvite && branches.data ? (
           <InviteMemberDialog
             branches={branches.data}
-            canAssignRoles={canAssignRoles}
+            actorRole={user?.role ?? 'MEMBER'}
             triggerLabel="Send an invitation"
             variant="secondary"
             onCreated={setInvited}

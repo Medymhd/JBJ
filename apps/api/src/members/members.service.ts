@@ -5,6 +5,7 @@ import { AuditService } from '../audit/audit.service';
 import { hashPassword } from '../auth/password';
 import { extractSessionToken, sha256 } from '../auth/session.util';
 import { requestMeta, type AuthUser } from '../common/auth-user';
+import { MarketPricesService } from '../market/market-prices.service';
 import { PrismaService } from '../prisma/prisma.service';
 import type { DirectoryPageDto, ListDirectoryQueryDto } from './dto/directory.dto';
 import type { PasswordChangedDto } from './dto/password.dto';
@@ -42,7 +43,8 @@ function sniffImageMime(bytes: Buffer): string | null {
 export class MembersService {
   constructor(
     private readonly prisma: PrismaService,
-    private readonly audit: AuditService
+    private readonly audit: AuditService,
+    private readonly marketPrices: MarketPricesService
   ) {}
 
   private async ownProfile(userId: string) {
@@ -191,11 +193,8 @@ export class MembersService {
     }
     if (dto.preferredCurrency !== undefined) {
       if (dto.preferredCurrency !== 'KES') {
-        const rate = await this.prisma.exchangeRate.findUnique({
-          where: { currency: dto.preferredCurrency },
-          select: { currency: true }
-        });
-        if (!rate) throw new BadRequestException('That currency is not available yet. Ask the treasurer to publish a rate for it.');
+        const available = await this.marketPrices.isFxAvailable(dto.preferredCurrency);
+        if (!available) throw new BadRequestException('That currency is not available yet. Choose one the Jammat offers.');
       }
       data.preferredCurrency = dto.preferredCurrency;
       changed.push('preferredCurrency');

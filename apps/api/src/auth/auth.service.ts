@@ -98,6 +98,7 @@ export class AuthService {
       fullName: invite.fullName,
       phoneMasked: maskPhone(invite.phone),
       branch: invite.branch?.name ?? null,
+      role: invite.role,
       status: invite.status,
       expired: invite.expiresAt.getTime() <= Date.now(),
       expiresAt: invite.expiresAt

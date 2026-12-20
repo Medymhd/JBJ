@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, HttpStatus, Param, Post, Put, Req } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, HttpStatus, Param, Post, Req } from '@nestjs/common';
 import {
   ApiBadRequestResponse,
   ApiConflictResponse,
@@ -30,8 +30,7 @@ import {
   MarkPaidDto,
   PaymentInstructionsDto,
   StartedPaymentDto,
-  StartPaymentDto,
-  UpdateRatesDto
+  StartPaymentDto
 } from './dto/giving.dto';
 import { GivingService } from './giving.service';
 
@@ -67,22 +66,11 @@ export class GivingController {
   @Get('currencies')
   @ApiOperation({
     summary:
-      'The books’ currency (KES), this member’s effective currency, the currencies they may choose and the treasurer’s published KES rates'
+      'The books’ currency (KES), this member’s effective currency, the currencies they may choose and the effective KES rates (daily CBK snapshot unless the treasurer overrode it)'
   })
   @ApiOkResponse({ type: CurrenciesDto })
   currencies(@CurrentUser() viewer: AuthUser) {
     return this.giving.currencies(viewer);
-  }
-
-  @Put('rates')
-  @Roles(Role.TREASURER)
-  @ApiOperation({
-    summary: 'Publish the complete set of KES rates (KES per one unit of each currency); currencies left out are withdrawn (treasurer only)'
-  })
-  @ApiOkResponse({ type: CurrenciesDto })
-  @ApiForbiddenResponse({ description: 'Only the treasurer publishes exchange rates' })
-  updateRates(@CurrentUser() actor: AuthUser, @Body() dto: UpdateRatesDto, @Req() req: Request) {
-    return this.giving.updateRates(actor, dto, req);
   }
 
   @Get('contributions/mine')

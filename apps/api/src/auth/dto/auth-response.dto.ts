@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { InvitationStatus } from '@prisma/client';
+import { InvitationStatus, Role } from '@prisma/client';
 import { ProfileDto } from '../../members/dto/profile.dto';
 
 export class InviteInfoDto {
@@ -11,6 +11,9 @@ export class InviteInfoDto {
 
   @ApiPropertyOptional({ type: String, nullable: true, example: 'Mombasa' })
   branch!: string | null;
+
+  @ApiProperty({ enum: Role, description: 'The role this invitation offers; it is applied when the committee approves the member.' })
+  role!: Role;
 
   @ApiProperty({ enum: InvitationStatus })
   status!: InvitationStatus;

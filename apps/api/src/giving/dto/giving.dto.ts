@@ -8,7 +8,7 @@ import {
   PaymentStatus
 } from '@prisma/client';
 import { Transform } from 'class-transformer';
-import { IsEnum, IsIn, IsInt, IsObject, IsOptional, IsString, Length, Matches, Max, MaxLength, Min } from 'class-validator';
+import { IsEnum, IsIn, IsInt, IsOptional, IsString, Length, Matches, Max, MaxLength, Min } from 'class-validator';
 import {
   CONTRIBUTION_NOTE_MAX,
   DECLINE_REASON_MAX,
@@ -210,18 +210,6 @@ export class CurrenciesDto {
     example: { GBP: 188.6, USD: 145 },
     description: 'Published rates: KES per one unit of each non-KES supported currency.'
   })
-  rates!: Record<string, number>;
-}
-
-export class UpdateRatesDto {
-  @ApiProperty({
-    type: 'object',
-    additionalProperties: { type: 'number' },
-    example: { GBP: 188.6, USD: 145 },
-    description:
-      'The complete set of published rates as KES per one unit of each currency (two-decimal currencies only, never KES). Currencies left out are withdrawn.'
-  })
-  @IsObject({ message: 'Send the rates as an object of currency codes to KES values.' })
   rates!: Record<string, number>;
 }
 

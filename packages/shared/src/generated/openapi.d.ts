@@ -201,7 +201,7 @@ export interface paths {
         /** List invitations, newest first */
         get: operations["AdminController_listInvitations"];
         put?: never;
-        /** Create an invitation; the link token is returned once */
+        /** Create an invitation with a role; the link token is returned once */
         post: operations["AdminController_createInvitation"];
         delete?: never;
         options?: never;
@@ -233,7 +233,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Members waiting for committee approval, oldest first */
+        /** Members waiting for committee approval, oldest first, with whether you may decide each */
         get: operations["AdminController_listPendingApprovals"];
         put?: never;
         post?: never;
@@ -252,7 +252,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Approve a pending member so they can sign in */
+        /** Approve a pending member so they can sign in. Committee and treasurer invitations need a different approver from the inviter; super-admin invitations need a super admin (another one when one exists). */
         post: operations["AdminController_approveMember"];
         delete?: never;
         options?: never;
@@ -269,8 +269,25 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Decline a pending member */
+        /** Decline a pending member (same second-approver rule as approval) */
         post: operations["AdminController_rejectMember"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/members": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Active members with their roles, for the Members & roles desk */
+        get: operations["AdminController_listMembers"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -290,8 +307,94 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** Change a member’s role (super admin only) */
+        /** Change an active member’s role with a written reason (super admin only). Demoting another super admin needs confirmation — another super admin’s when a third exists, otherwise your explicit confirmSuperAdmin flag. */
         patch: operations["AdminController_changeRole"];
+        trace?: never;
+    };
+    "/api/admin/role-change-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Recent super-admin demotion requests awaiting a second super admin’s confirmation */
+        get: operations["AdminController_listRoleChangeRequests"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/role-change-requests/{id}/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Confirm a pending super-admin demotion as another active super admin */
+        post: operations["AdminController_confirmRoleChange"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/role-change-requests/{id}/decline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Decline a pending super-admin demotion as another active super admin */
+        post: operations["AdminController_declineRoleChange"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/role-motions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Committee role motions with live vote counts and what you may do */
+        get: operations["AdminController_listRoleMotions"];
+        put?: never;
+        /** Open a committee motion to appoint an active member to committee (simple majority) or demote a committee member (two-thirds excluding the subject); three-day window (committee members only) */
+        post: operations["AdminController_createRoleMotion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/role-motions/{id}/votes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Cast or change a vote on an open motion. The role changes automatically when the threshold is reached; a demotion subject cannot vote on their own demotion. */
+        post: operations["AdminController_voteRoleMotion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/admin/audit": {
@@ -409,6 +512,75 @@ export interface paths {
         };
         /** Profile photo of an active member (or your own) */
         get: operations["MembersController_avatar"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/market-prices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Latest daily gold/silver prices in KES per gram and offered FX rates in KES per unit, with source, date and override details */
+        get: operations["MarketPricesController_current"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/market-prices/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Fetch the FX and metal feeds now; existing snapshots stay in history (treasurer only) */
+        post: operations["MarketPricesController_refresh"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/market-prices/overrides/{asset}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Set an indicative price for GOLD, SILVER or a currency code; it takes precedence until cleared (treasurer only) */
+        put: operations["MarketPricesController_setOverride"];
+        post?: never;
+        /** Clear a treasurer-set indicative price so automatic prices apply again (treasurer only) */
+        delete: operations["MarketPricesController_clearOverride"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/market-prices/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Recent feed snapshots, newest first (treasurer only) */
+        get: operations["MarketPricesController_history"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1108,26 +1280,9 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The books’ currency (KES), this member’s effective currency, the currencies they may choose and the treasurer’s published KES rates */
+        /** The books’ currency (KES), this member’s effective currency, the currencies they may choose and the effective KES rates (daily CBK snapshot unless the treasurer overrode it) */
         get: operations["GivingController_currencies"];
         put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/giving/rates": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /** Publish the complete set of KES rates (KES per one unit of each currency); currencies left out are withdrawn (treasurer only) */
-        put: operations["GivingController_updateRates"];
         post?: never;
         delete?: never;
         options?: never;
@@ -1423,6 +1578,11 @@ export interface components {
             phoneMasked: string;
             /** @example Mombasa */
             branch?: string | null;
+            /**
+             * @description The role this invitation offers; it is applied when the committee approves the member.
+             * @enum {string}
+             */
+            role: "MEMBER" | "COMMITTEE" | "TREASURER" | "SUPER_ADMIN";
             /** @enum {string} */
             status: "PENDING" | "ACCEPTED" | "REVOKED";
             expired: boolean;
@@ -1568,7 +1728,7 @@ export interface components {
             /** @example Amina Abdalla */
             fullName: string;
             /**
-             * @description Only a super admin can invite above MEMBER.
+             * @description Committee and super admins may invite MEMBER, COMMITTEE or TREASURER; only a super admin may invite SUPER_ADMIN. Elevated roles need a different approver.
              * @default MEMBER
              * @enum {string}
              */
@@ -1605,9 +1765,160 @@ export interface components {
             /** @example http://127.0.0.1:5173/join?invite=... */
             inviteUrl: string;
         };
+        PendingApprovalDto: {
+            id: string;
+            /** @example Amina Abdalla */
+            fullName: string;
+            /** @example AA */
+            initials: string;
+            /**
+             * @description Same-origin URL of the profile photo, versioned so a new upload is fetched immediately
+             * @example /api/members/ckx123/avatar?v=1797600000000
+             */
+            avatarUrl?: string | null;
+            /** @example +254712345678 */
+            phone: string;
+            /** @example amina@example.com */
+            email?: string | null;
+            /** @enum {string} */
+            role: "MEMBER" | "COMMITTEE" | "TREASURER" | "SUPER_ADMIN";
+            /** @enum {string} */
+            status: "PENDING_APPROVAL" | "ACTIVE" | "SUSPENDED" | "REJECTED";
+            branch?: components["schemas"]["BranchDto"] | null;
+            household?: string | null;
+            bio?: string | null;
+            /** @example Mombasa */
+            location?: string | null;
+            /**
+             * @description The currency this member thinks and pays in. KES is the books’ currency; card gifts are charged in this currency.
+             * @example KES
+             */
+            preferredCurrency: string;
+            phoneVerified: boolean;
+            /** Format: date-time */
+            joinedAt: string;
+            /** Format: date-time */
+            lastLoginAt?: string | null;
+            /** @description Who sent the invitation; null on legacy rows. */
+            invitedById?: string | null;
+            /** @description True when you are allowed to approve or decline this request. */
+            canDecide: boolean;
+            /** @description Why you cannot decide this request (for example, you sent an elevated invitation). */
+            decisionHint?: string | null;
+        };
+        AdminMemberListDto: {
+            /** @description Active members, newest first. */
+            members: components["schemas"]["ProfileDto"][];
+            /**
+             * @description Active committee members right now.
+             * @example 3
+             */
+            activeCommittee: number;
+            /**
+             * @description Active super admins right now.
+             * @example 2
+             */
+            activeSuperAdmins: number;
+        };
         ChangeRoleDto: {
             /** @enum {string} */
             role: "MEMBER" | "COMMITTEE" | "TREASURER" | "SUPER_ADMIN";
+            /** @example Taking over as treasurer after the AGM. */
+            reason: string;
+            /** @description Required when demoting another super admin while only the acting super admin would remain. With three or more active super admins the change waits for another super admin to confirm instead. */
+            confirmSuperAdmin?: boolean;
+        };
+        RolePersonDto: {
+            id: string;
+            fullName: string;
+            initials: string;
+            /** @enum {string} */
+            role: "MEMBER" | "COMMITTEE" | "TREASURER" | "SUPER_ADMIN";
+        };
+        RoleChangeRequestDto: {
+            id: string;
+            target: components["schemas"]["RolePersonDto"];
+            requestedBy: components["schemas"]["RolePersonDto"];
+            /** @enum {string} */
+            fromRole: "MEMBER" | "COMMITTEE" | "TREASURER" | "SUPER_ADMIN";
+            /** @enum {string} */
+            toRole: "MEMBER" | "COMMITTEE" | "TREASURER" | "SUPER_ADMIN";
+            reason: string;
+            /** @enum {string} */
+            status: "PENDING" | "APPLIED" | "DECLINED" | "CANCELLED";
+            confirmedBy?: components["schemas"]["RolePersonDto"] | null;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            decidedAt?: string | null;
+            /** @description True when you are an active super admin who may confirm or decline this request. */
+            canDecide: boolean;
+        };
+        RoleChangeResultDto: {
+            /** @description True when the role changed now; false when another super admin must confirm first. */
+            applied: boolean;
+            profile?: components["schemas"]["ProfileDto"] | null;
+            request?: components["schemas"]["RoleChangeRequestDto"] | null;
+            /** @example Role updated. */
+            message: string;
+        };
+        RoleMotionVoteDto: {
+            user: components["schemas"]["RolePersonDto"];
+            /** @enum {string} */
+            choice: "APPROVE" | "REJECT";
+            /** Format: date-time */
+            createdAt: string;
+        };
+        RoleMotionDto: {
+            id: string;
+            /** @enum {string} */
+            type: "APPOINT_COMMITTEE" | "DEMOTE_COMMITTEE";
+            target: components["schemas"]["RolePersonDto"];
+            openedBy: components["schemas"]["RolePersonDto"];
+            reason: string;
+            /** @enum {string} */
+            status: "OPEN" | "APPLIED" | "REJECTED" | "EXPIRED";
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            expiresAt: string;
+            /** Format: date-time */
+            decidedAt?: string | null;
+            /** @description Active committee members who may vote on this motion (the subject is excluded on a demotion). */
+            eligibleVoters: number;
+            /** @description Approvals needed to apply the motion. */
+            required: number;
+            approve: number;
+            reject: number;
+            votes: components["schemas"]["RoleMotionVoteDto"][];
+            /** @enum {string|null} */
+            myVote?: "APPROVE" | "REJECT" | null;
+            /** @description True when you are an eligible committee member and the motion is still open. */
+            canVote: boolean;
+        };
+        RoleMotionListDto: {
+            motions: components["schemas"]["RoleMotionDto"][];
+            /** @description Active committee members right now. */
+            activeCommittee: number;
+            /** @description True when you are a committee member (only committee members open motions). */
+            canOpen: boolean;
+            /**
+             * @description Days a motion stays open.
+             * @example 3
+             */
+            motionDays: number;
+        };
+        CreateRoleMotionDto: {
+            /** @enum {string} */
+            type: "APPOINT_COMMITTEE" | "DEMOTE_COMMITTEE";
+            /** @description The active member the motion is about. */
+            userId: string;
+            /** @description Why the committee should vote on this. */
+            reason: string;
+        };
+        VoteRoleMotionDto: {
+            /** @enum {string} */
+            choice: "APPROVE" | "REJECT";
         };
         AuditEntryDto: {
             id: string;
@@ -1697,6 +2008,90 @@ export interface components {
             total: number;
             /** @description True when more members match than were returned; narrow the search. */
             truncated: boolean;
+        };
+        MarketPriceQuoteDto: {
+            /** @example GOLD */
+            asset: string;
+            /** @example Gold */
+            label: string;
+            /** @enum {string} */
+            kind: "METAL" | "FX";
+            /**
+             * @description KES per gram for metals, KES per one unit for currencies. Null when no price exists yet.
+             * @example 15345.8
+             */
+            value?: number | null;
+            /** @enum {string} */
+            unit: "KES_PER_GRAM" | "KES_PER_UNIT";
+            /** @enum {string} */
+            source: "FEED" | "TREASURER" | "LEGACY" | "NONE";
+            available: boolean;
+            isOverride: boolean;
+            /** @example gold-api.com */
+            provider?: string | null;
+            note?: string | null;
+            /**
+             * Format: date-time
+             * @description The provider’s own date/time for the quote.
+             */
+            sourceDate?: string | null;
+            /**
+             * Format: date-time
+             * @description When JBJ stored (or set) the price.
+             */
+            fetchedAt?: string | null;
+            /** @description True when a feed/legacy price is older than its freshness window. */
+            stale: boolean;
+            /**
+             * @description Hours after which a feed price is labelled last known.
+             * @example 36
+             */
+            staleAfterHours: number;
+            /** @description The previous feed snapshot, for a sanity check. */
+            previousValue?: number | null;
+            /** @description Percent change from the previous feed snapshot. */
+            changePct?: number | null;
+        };
+        MarketPricesDto: {
+            /** @example KES */
+            base: string;
+            gold: components["schemas"]["MarketPriceQuoteDto"];
+            silver: components["schemas"]["MarketPriceQuoteDto"];
+            /** @description Every offered foreign currency, in selector order. */
+            fx: components["schemas"]["MarketPriceQuoteDto"][];
+            /**
+             * Format: date-time
+             * @description When this view was assembled.
+             */
+            computedAt: string;
+        };
+        MarketRefreshResultDto: {
+            prices: components["schemas"]["MarketPricesDto"];
+            /** @description Anything that failed or looks unusual; empty when all feeds were clean. */
+            warnings: string[];
+        };
+        SetMarketPriceOverrideDto: {
+            /**
+             * @description KES per gram for GOLD/SILVER, or KES per one unit for a currency code (USD, GBP, …). At most six decimal places.
+             * @example 15345.8
+             */
+            value: number;
+            /** @description Why the treasurer is overriding the automatic price. */
+            note?: string;
+        };
+        MarketPriceSnapshotDto: {
+            id: string;
+            /** @example GOLD */
+            asset: string;
+            /** @enum {string} */
+            kind: "METAL" | "FX";
+            value: number;
+            /** @example gold-api.com */
+            provider: string;
+            /** Format: date-time */
+            sourceDate: string;
+            /** Format: date-time */
+            fetchedAt: string;
         };
         PostAuthorDto: {
             id: string;
@@ -2341,18 +2736,6 @@ export interface components {
             supported: string[];
             /**
              * @description Published rates: KES per one unit of each non-KES supported currency.
-             * @example {
-             *       "GBP": 188.6,
-             *       "USD": 145
-             *     }
-             */
-            rates: {
-                [key: string]: number;
-            };
-        };
-        UpdateRatesDto: {
-            /**
-             * @description The complete set of published rates as KES per one unit of each currency (two-decimal currencies only, never KES). Currencies left out are withdrawn.
              * @example {
              *       "GBP": 188.6,
              *       "USD": 145
@@ -3140,7 +3523,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Signed in, but this role is not allowed to do that */
+            /** @description Only a super admin can invite a super admin */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -3226,7 +3609,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ProfileDto"][];
+                    "application/json": components["schemas"]["PendingApprovalDto"][];
                 };
             };
             /** @description No valid session */
@@ -3271,7 +3654,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Signed in, but this role is not allowed to do that */
+            /** @description You cannot decide this invitation; a different approver is required */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -3320,7 +3703,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Signed in, but this role is not allowed to do that */
+            /** @description You cannot decide this invitation; a different approver is required */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -3336,6 +3719,46 @@ export interface operations {
             };
             /** @description Member is not waiting for approval */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AdminController_listMembers: {
+        parameters: {
+            query?: {
+                /** @description Search by name, phone or email. */
+                q?: string;
+                role?: "MEMBER" | "COMMITTEE" | "TREASURER" | "SUPER_ADMIN";
+                /** @description Branch id from GET /api/admin/branches. */
+                branchId?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminMemberListDto"];
+                };
+            };
+            /** @description No valid session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Signed in, but this role is not allowed to do that */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -3363,15 +3786,62 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ProfileDto"];
+                    "application/json": components["schemas"]["RoleChangeResultDto"];
                 };
             };
-            /** @description Invalid role or attempted self-change */
+            /** @description Invalid role, missing reason, attempted self-change or missing super-admin confirmation */
             400: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description No valid session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Only a super admin can change roles */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Member not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Only active members can be changed, a request is already pending, or the last super admin would be removed */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AdminController_listRoleChangeRequests: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoleChangeRequestDto"][];
+                };
             };
             /** @description No valid session */
             401: {
@@ -3387,14 +3857,237 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Member not found */
+        };
+    };
+    AdminController_confirmRoleChange: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoleChangeResultDto"];
+                };
+            };
+            /** @description No valid session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description You cannot confirm this request */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Request not found */
             404: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
             };
-            /** @description Would leave no active super admin */
+            /** @description Request is no longer pending or the member changed */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AdminController_declineRoleChange: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoleChangeResultDto"];
+                };
+            };
+            /** @description No valid session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description You cannot decline this request */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Request not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Request is no longer pending */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AdminController_listRoleMotions: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoleMotionListDto"];
+                };
+            };
+            /** @description No valid session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Signed in, but this role is not allowed to do that */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AdminController_createRoleMotion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateRoleMotionDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoleMotionDto"];
+                };
+            };
+            /** @description Member not eligible for that motion */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No valid session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Only committee members open motions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An open motion about this member already exists */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AdminController_voteRoleMotion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VoteRoleMotionDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoleMotionDto"];
+                };
+            };
+            /** @description No valid session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Only eligible committee members may vote */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Motion not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Motion is closed, expired or no longer applicable */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -3682,6 +4375,197 @@ export interface operations {
             };
             /** @description No profile photo was found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    MarketPricesController_current: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MarketPricesDto"];
+                };
+            };
+            /** @description No valid session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Signed in, but this role is not allowed to do that */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    MarketPricesController_refresh: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MarketRefreshResultDto"];
+                };
+            };
+            /** @description No valid session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Signed in, but this role is not allowed to do that */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    MarketPricesController_setOverride: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                asset: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetMarketPriceOverrideDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MarketPricesDto"];
+                };
+            };
+            /** @description Unknown asset or invalid price */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No valid session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Signed in, but this role is not allowed to do that */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    MarketPricesController_clearOverride: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                asset: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MarketPricesDto"];
+                };
+            };
+            /** @description No valid session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Signed in, but this role is not allowed to do that */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No override set for that asset */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    MarketPricesController_history: {
+        parameters: {
+            query?: {
+                /** @description GOLD, SILVER or an ISO currency code. */
+                asset?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MarketPriceSnapshotDto"][];
+                };
+            };
+            /** @description No valid session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Signed in, but this role is not allowed to do that */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -5741,43 +6625,6 @@ export interface operations {
                 content?: never;
             };
             /** @description Signed in, but this action is not allowed for this member */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    GivingController_updateRates: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["UpdateRatesDto"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CurrenciesDto"];
-                };
-            };
-            /** @description No valid session */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Only the treasurer publishes exchange rates */
             403: {
                 headers: {
                     [name: string]: unknown;

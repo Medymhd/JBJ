@@ -32,6 +32,7 @@ let aminaId: string;
 let committeeId: string;
 let committeeAgent: Agent;
 let halimaId: string;
+let noorId = '';
 let aminaInvite: Record<string, unknown>;
 
 function server() {
@@ -95,7 +96,8 @@ async function cookieClient(userId: string) {
     get: (url: string) => request(server()).get(url).set('Cookie', cookie),
     post: (url: string) => request(server()).post(url).set('Cookie', cookie),
     put: (url: string) => request(server()).put(url).set('Cookie', cookie),
-    patch: (url: string) => request(server()).patch(url).set('Cookie', cookie)
+    patch: (url: string) => request(server()).patch(url).set('Cookie', cookie),
+    delete: (url: string) => request(server()).delete(url).set('Cookie', cookie)
   };
 }
 
@@ -422,8 +424,84 @@ function stkCallback(input: {
   };
 }
 
+/**
+ * A tiny stand-in for the daily market feeds: Frankfurter's CBK rates (quoted
+ * per KES) and gold-api.com spot XAU/XAG. Tests never touch the real network.
+ */
+async function startFakeMarket() {
+  const kesPerUnit: Record<string, number> = {
+    AED: 40.5,
+    AUD: 90,
+    CAD: 105,
+    EUR: 158.25,
+    GBP: 188.6,
+    INR: 1.75,
+    SAR: 39.5,
+    TZS: 0.05,
+    UGX: 0.03,
+    USD: 145,
+    ZAR: 7.5
+  };
+  const flags = { failFx: false, failGold: false, failSilver: false, xau: 3657.75, xag: 42.906502 };
+  let requests = 0;
+  let fxDate = '2026-12-20';
+  const server = http.createServer((req, res) => {
+    const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    const json = (status: number, payload: unknown) => {
+      res.writeHead(status, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(payload));
+    };
+    if (req.method === 'GET' && url.pathname === '/v2/rates') {
+      requests += 1;
+      if (flags.failFx) return json(503, { error: 'feed down' });
+      if (url.searchParams.get('base') !== 'KES' || url.searchParams.get('providers') !== 'cbk') {
+        return json(400, { error: 'unexpected request' });
+      }
+      const quotes = (url.searchParams.get('quotes') ?? '').split(',').filter(Boolean);
+      const rows = quotes
+        .filter((quote) => quote in kesPerUnit)
+        .map((quote) => ({
+          date: fxDate,
+          base: 'KES',
+          quote,
+          // Frankfurter publishes quote-per-KES; keep full precision so 1/rate round-trips to the exact KES rate.
+          rate: 1 / kesPerUnit[quote]!
+        }));
+      return json(200, rows);
+    }
+    if (req.method === 'GET' && (url.pathname === '/price/XAU' || url.pathname === '/price/XAG')) {
+      requests += 1;
+      const gold = url.pathname === '/price/XAU';
+      if (gold && flags.failGold) return json(503, { error: 'feed down' });
+      if (!gold && flags.failSilver) return json(503, { error: 'feed down' });
+      return json(200, {
+        currency: 'USD',
+        name: gold ? 'Gold' : 'Silver',
+        price: gold ? flags.xau : flags.xag,
+        symbol: gold ? 'XAU' : 'XAG',
+        updatedAt: '2026-12-20T06:40:00.000Z'
+      });
+    }
+    return json(404, { error: 'not found' });
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  return {
+    port: (server.address() as AddressInfo).port,
+    server,
+    flags,
+    kesPerUnit,
+    requests: () => requests,
+    setFxDate: (value: string) => {
+      fxDate = value;
+    }
+  };
+}
+
+type FakeMarket = Awaited<ReturnType<typeof startFakeMarket>>;
+
 let fakeStripe: FakeStripe;
 let fakeDaraja: FakeDaraja;
+let fakeMarket: FakeMarket;
 
 before(async () => {
   process.env.NODE_ENV = 'test';
@@ -444,6 +522,10 @@ before(async () => {
   // signature check and Daraja HTTP calls are exercised without any network.
   fakeStripe = await startFakeStripe();
   fakeDaraja = await startFakeDaraja();
+  fakeMarket = await startFakeMarket();
+  process.env.MARKET_PRICES_AUTO = 'false';
+  process.env.MARKET_FX_API_BASE = `http://127.0.0.1:${fakeMarket.port}`;
+  process.env.MARKET_METALS_API_BASE = `http://127.0.0.1:${fakeMarket.port}`;
   process.env.STRIPE_SECRET_KEY = 'sk_test_fake_for_suite';
   process.env.STRIPE_WEBHOOK_SECRET = 'whsec_fake_for_suite';
   process.env.STRIPE_API_BASE = `http://127.0.0.1:${fakeStripe.port}`;
@@ -464,6 +546,11 @@ before(async () => {
 
   prisma = new PrismaClient({ datasources: { db: { url: TEST_DATABASE_URL } } });
   await prisma.auditLog.deleteMany();
+  await prisma.marketPriceOverride.deleteMany();
+  await prisma.marketPriceSnapshot.deleteMany();
+  await prisma.roleMotionVote.deleteMany();
+  await prisma.roleMotion.deleteMany();
+  await prisma.roleChangeRequest.deleteMany();
   await prisma.notification.deleteMany();
   await prisma.message.deleteMany();
   await prisma.conversationParticipant.deleteMany();
@@ -524,6 +611,7 @@ after(async () => {
   await prisma?.$disconnect();
   fakeStripe?.server.close();
   fakeDaraja?.server.close();
+  fakeMarket?.server.close();
 });
 
 test('invite-only membership lifecycle', async (t) => {
@@ -630,6 +718,7 @@ test('invite-only membership lifecycle', async (t) => {
     const lookup = await request(server()).get(`/api/auth/invitations/${res.body.inviteToken}`).expect(200);
     assert.equal(lookup.body.fullName, 'Amina Abdalla');
     assert.equal(lookup.body.branch, 'Mombasa');
+    assert.equal(lookup.body.role, 'MEMBER');
     assert.equal(lookup.body.status, 'PENDING');
     assert.equal(lookup.body.expired, false);
     assert.ok(!lookup.body.phoneMasked.includes('12345678'));
@@ -743,7 +832,7 @@ test('invite-only membership lifecycle', async (t) => {
     const auditRow = await prisma.auditLog.findFirst({ where: { action: 'member.approved', targetId: aminaId } });
     assert.ok(auditRow);
     assert.equal(auditRow.actorId, adminId);
-    assert.deepEqual(auditRow.metadata, { role: 'MEMBER' });
+    assert.deepEqual(auditRow.metadata, { role: 'MEMBER', invitedById: adminId });
 
     const member = request.agent(server());
     const login = await member.post('/api/auth/login').send({ phone: MEMBER_PHONE, password: MEMBER_PASSWORD }).expect(200);
@@ -781,7 +870,7 @@ test('invite-only membership lifecycle', async (t) => {
     await member.get('/api/auth/me').expect(200);
   });
 
-  await t.test('committee can approve members but cannot mint elevated roles, change roles or read audit', async () => {
+  await t.test('committee members invite every role except super admin; elevated invitations need a second approver', async () => {
     const invited = await inviteAndRegister(admin, {
       phone: '+254722000002',
       fullName: 'Yusuf Baloch',
@@ -789,6 +878,13 @@ test('invite-only membership lifecycle', async (t) => {
       password: 'Committee-pass-2026'
     });
     committeeId = invited.user.id;
+
+    // Bootstrap: when the inviter is the only active governor, they may approve the invitation.
+    const bootstrapPending = await admin.get('/api/admin/approvals').expect(200);
+    assert.equal(
+      bootstrapPending.body.find((row: { id: string }) => row.id === committeeId).canDecide,
+      true
+    );
     await admin.post(`/api/admin/approvals/${committeeId}/approve`).expect(200);
 
     committeeAgent = request.agent(server());
@@ -797,28 +893,81 @@ test('invite-only membership lifecycle', async (t) => {
       .send({ phone: '+254722000002', password: 'Committee-pass-2026' })
       .expect(200);
 
-    for (const role of [Role.COMMITTEE, Role.TREASURER, Role.SUPER_ADMIN]) {
-      await committeeAgent
-        .post('/api/admin/invitations')
-        .send({ phone: '+254799999997', fullName: 'Elevated Ask', role })
-        .expect(403);
-    }
-
     await committeeAgent.get('/api/admin/audit').expect(403);
-    await committeeAgent.patch(`/api/admin/users/${aminaId}/role`).send({ role: Role.COMMITTEE }).expect(403);
+    await committeeAgent
+      .patch(`/api/admin/users/${aminaId}/role`)
+      .send({ role: Role.COMMITTEE, reason: 'No permission for this' })
+      .expect(403);
 
+    // Committee members may invite for MEMBER, COMMITTEE and TREASURER, but never SUPER_ADMIN.
+    const allowedInvites: Array<[Role, string]> = [
+      [Role.MEMBER, '+254711000091'],
+      [Role.COMMITTEE, '+254711000092'],
+      [Role.TREASURER, '+254711000093']
+    ];
+    for (const [role, phone] of allowedInvites) {
+      const createdInvite = await committeeAgent
+        .post('/api/admin/invitations')
+        .send({ phone, fullName: `Invite ${role}`, role })
+        .expect(201);
+      assert.equal(createdInvite.body.role, role);
+      await committeeAgent.post(`/api/admin/invitations/${createdInvite.body.id}/revoke`).expect(200);
+    }
+    await committeeAgent
+      .post('/api/admin/invitations')
+      .send({ phone: '+254711000094', fullName: 'Super Ask', role: Role.SUPER_ADMIN })
+      .expect(403);
+
+    // Committee invites Halima as TREASURER. The inviter cannot decide their own elevated invitation; admin can.
     const halima = await inviteAndRegister(committeeAgent, {
       phone: '+254733000003',
       fullName: 'Halima Salim',
+      role: Role.TREASURER,
       password: 'Halima-pass-2026'
     });
     halimaId = halima.user.id;
+    assert.equal(halima.lookup.role, 'TREASURER');
     assert.equal(halima.user.status, 'PENDING_APPROVAL');
+    assert.equal(halima.user.role, 'TREASURER');
 
-    const approved = await committeeAgent.post(`/api/admin/approvals/${halimaId}/approve`).expect(200);
-    assert.equal(approved.body.status, 'ACTIVE');
-    const approvalAudit = await prisma.auditLog.findFirst({ where: { action: 'member.approved', targetId: halimaId } });
-    assert.equal(approvalAudit?.actorId, committeeId);
+    const committeePending = await committeeAgent.get('/api/admin/approvals').expect(200);
+    const selfSent = committeePending.body.find((row: { id: string }) => row.id === halimaId);
+    assert.equal(selfSent.canDecide, false);
+    assert.match(selfSent.decisionHint, /different committee member or super admin/i);
+    await committeeAgent.post(`/api/admin/approvals/${halimaId}/approve`).expect(403);
+    await committeeAgent.post(`/api/admin/approvals/${halimaId}/reject`).expect(403);
+
+    const approvedByAdmin = await admin.post(`/api/admin/approvals/${halimaId}/approve`).expect(200);
+    assert.equal(approvedByAdmin.body.status, 'ACTIVE');
+    assert.equal(approvedByAdmin.body.role, 'TREASURER');
+    const treasurerAudit = await prisma.auditLog.findFirst({
+      where: { action: 'member.approved', targetId: halimaId },
+      orderBy: { createdAt: 'desc' }
+    });
+    assert.equal(treasurerAudit?.actorId, adminId);
+    assert.equal((treasurerAudit?.metadata as { role?: string }).role, 'TREASURER');
+
+    // A treasurer cannot use the member or roles desk.
+    const halimaTreasurer = await cookieClient(halimaId);
+    await halimaTreasurer.get('/api/admin/approvals').expect(403);
+    await halimaTreasurer.get('/api/admin/members').expect(403);
+    await halimaTreasurer.get('/api/admin/role-motions').expect(403);
+
+    // Ordinary member invitations can be decided by the committee member who sent them.
+    const noor = await inviteAndRegister(committeeAgent, {
+      phone: '+254745000015',
+      fullName: 'Noor Member',
+      password: 'Noor-pass-2026'
+    });
+    noorId = noor.user.id;
+    assert.equal(noor.user.role, 'MEMBER');
+    const approvedMember = await committeeAgent.post(`/api/admin/approvals/${noorId}/approve`).expect(200);
+    assert.equal(approvedMember.body.status, 'ACTIVE');
+    assert.equal(approvedMember.body.role, 'MEMBER');
+    assert.equal(
+      (await prisma.auditLog.findFirst({ where: { action: 'member.approved', targetId: noorId } }))?.actorId,
+      committeeId
+    );
 
     const said = await inviteAndRegister(committeeAgent, {
       phone: '+254744000004',
@@ -839,7 +988,7 @@ test('invite-only membership lifecycle', async (t) => {
     assert.equal(rejectionAudit?.actorId, committeeId);
   });
 
-  await t.test('super admin changes roles; changes apply on the next request and self-change is blocked', async () => {
+  await t.test('super admin changes roles with a reason; self-change, invalid roles and missing reasons are blocked', async () => {
     const halimaAgent = request.agent(server());
     await halimaAgent
       .post('/api/auth/login')
@@ -847,31 +996,276 @@ test('invite-only membership lifecycle', async (t) => {
       .expect(200);
     await halimaAgent.get('/api/admin/approvals').expect(403);
 
-    const treasurer = await admin
+    // The reason is required and validated before anything changes.
+    await admin.patch(`/api/admin/users/${halimaId}/role`).send({ role: Role.COMMITTEE }).expect(400);
+    await admin
       .patch(`/api/admin/users/${halimaId}/role`)
-      .send({ role: Role.TREASURER })
-      .expect(200);
-    assert.equal(treasurer.body.role, 'TREASURER');
-    // Treasurers own the ledger, not member approvals.
-    await halimaAgent.get('/api/admin/approvals').expect(403);
-
-    const committee = await admin
+      .send({ role: Role.COMMITTEE, reason: '   ' })
+      .expect(400);
+    await admin
       .patch(`/api/admin/users/${halimaId}/role`)
-      .send({ role: Role.COMMITTEE })
-      .expect(200);
-    assert.equal(committee.body.role, 'COMMITTEE');
-    await halimaAgent.get('/api/admin/approvals').expect(200);
+      .send({ role: 'OWNER', reason: 'Not a real role' })
+      .expect(400);
 
     // Repeating the same role is a quiet no-op and leaves no audit row.
     const beforeNoop = await prisma.auditLog.count({ where: { action: 'member.role_changed' } });
-    await admin.patch(`/api/admin/users/${halimaId}/role`).send({ role: Role.COMMITTEE }).expect(200);
-    const afterNoop = await prisma.auditLog.count({ where: { action: 'member.role_changed' } });
-    assert.equal(afterNoop, beforeNoop);
-    assert.equal(afterNoop, 2);
+    const noop = await admin
+      .patch(`/api/admin/users/${halimaId}/role`)
+      .send({ role: Role.TREASURER, reason: 'Confirming the current role' })
+      .expect(200);
+    assert.equal(noop.body.applied, true);
+    assert.equal(noop.body.profile.role, 'TREASURER');
+    assert.equal(noop.body.request, null);
+    assert.equal(await prisma.auditLog.count({ where: { action: 'member.role_changed' } }), beforeNoop);
 
-    await admin.patch(`/api/admin/users/${adminId}/role`).send({ role: Role.MEMBER }).expect(400);
-    await admin.patch(`/api/admin/users/${halimaId}/role`).send({ role: 'OWNER' }).expect(400);
-    await admin.patch('/api/admin/users/missing-user/role').send({ role: Role.MEMBER }).expect(404);
+    const committee = await admin
+      .patch(`/api/admin/users/${halimaId}/role`)
+      .send({ role: Role.COMMITTEE, reason: 'Elected to the committee at the AGM.' })
+      .expect(200);
+    assert.equal(committee.body.applied, true);
+    assert.equal(committee.body.profile.role, 'COMMITTEE');
+    assert.equal(committee.body.request, null);
+    const changed = await prisma.auditLog.findFirst({
+      where: { action: 'member.role_changed', targetId: halimaId },
+      orderBy: { createdAt: 'desc' }
+    });
+    assert.equal(changed?.actorId, adminId);
+    assert.equal((changed?.metadata as { from?: string }).from, 'TREASURER');
+    assert.equal((changed?.metadata as { to?: string }).to, 'COMMITTEE');
+    assert.equal((changed?.metadata as { reason?: string }).reason, 'Elected to the committee at the AGM.');
+    assert.equal((changed?.metadata as { via?: string }).via, 'super_admin');
+    assert.ok(await prisma.notification.findFirst({ where: { userId: halimaId, title: 'Your role in JBJ changed' } }));
+
+    await halimaAgent.get('/api/admin/approvals').expect(200);
+
+    await admin
+      .patch(`/api/admin/users/${adminId}/role`)
+      .send({ role: Role.MEMBER, reason: 'Trying to step down alone' })
+      .expect(400);
+    await admin
+      .patch('/api/admin/users/missing-user/role')
+      .send({ role: Role.MEMBER, reason: 'Nobody is here' })
+      .expect(404);
+  });
+
+  await t.test('demoting a super admin needs another super admin when three exist, otherwise explicit confirmation', async () => {
+    const makeActiveMember = async (phone: string, fullName: string, password: string) => {
+      const record = await inviteAndRegister(admin, { phone, fullName, role: Role.MEMBER, password });
+      const id = record.user.id as string;
+      await admin.post(`/api/admin/approvals/${id}/approve`).expect(200);
+      return id;
+    };
+
+    // With admin as the only active super admin, admin's own super-admin invitation is decidable.
+    const second = await inviteAndRegister(admin, {
+      phone: '+254746000021',
+      fullName: 'Second Super',
+      role: Role.SUPER_ADMIN,
+      password: 'Second-super-2026'
+    });
+    const secondId = second.user.id as string;
+    assert.equal(second.lookup.role, 'SUPER_ADMIN');
+    const superPending = await admin.get('/api/admin/approvals').expect(200);
+    assert.equal(superPending.body.find((row: { id: string }) => row.id === secondId).canDecide, true);
+    await admin.post(`/api/admin/approvals/${secondId}/approve`).expect(200);
+
+    // Two active super admins: demoting the other requires explicit confirmation, then applies directly.
+    await admin
+      .patch(`/api/admin/users/${secondId}/role`)
+      .send({ role: Role.MEMBER, reason: 'Rotation ended' })
+      .expect(400);
+    const direct = await admin
+      .patch(`/api/admin/users/${secondId}/role`)
+      .send({ role: Role.MEMBER, reason: 'Rotation ended', confirmSuperAdmin: true })
+      .expect(200);
+    assert.equal(direct.body.applied, true);
+    assert.equal(direct.body.profile.role, 'MEMBER');
+
+    // Promote two more members: now admin + third + fourth are active super admins.
+    const thirdId = await makeActiveMember('+254746000022', 'Third Super', 'Third-super-2026');
+    const fourthId = await makeActiveMember('+254746000023', 'Fourth Super', 'Fourth-super-2026');
+    for (const id of [thirdId, fourthId]) {
+      const promoted = await admin
+        .patch(`/api/admin/users/${id}/role`)
+        .send({ role: Role.SUPER_ADMIN, reason: 'Added to the super admin team.' })
+        .expect(200);
+      assert.equal(promoted.body.applied, true);
+      assert.equal(promoted.body.profile.role, 'SUPER_ADMIN');
+    }
+
+    // Three active super admins: demoting third waits for fourth; the requester cannot confirm it.
+    const requested = await admin
+      .patch(`/api/admin/users/${thirdId}/role`)
+      .send({ role: Role.MEMBER, reason: 'Team rotation' })
+      .expect(200);
+    assert.equal(requested.body.applied, false);
+    assert.equal(requested.body.profile, null);
+    assert.ok(requested.body.request?.id);
+    assert.equal(requested.body.request.canDecide, false);
+    const requestId = requested.body.request.id as string;
+    await admin.post(`/api/admin/role-change-requests/${requestId}/confirm`).expect(403);
+
+    const fourthAgent = await cookieClient(fourthId);
+    const requests = await fourthAgent.get('/api/admin/role-change-requests').expect(200);
+    assert.ok(requests.body.some((row: { id: string; canDecide: boolean }) => row.id === requestId && row.canDecide));
+    const confirmed = await fourthAgent.post(`/api/admin/role-change-requests/${requestId}/confirm`).expect(200);
+    assert.equal(confirmed.body.applied, true);
+    assert.equal(confirmed.body.profile.role, 'MEMBER');
+    const confirmedAudit = await prisma.auditLog.findFirst({
+      where: { action: 'member.role_changed', targetId: thirdId },
+      orderBy: { createdAt: 'desc' }
+    });
+    assert.equal((confirmedAudit?.metadata as { via?: string }).via, 'super_admin_confirmed');
+    assert.equal((confirmedAudit?.metadata as { requestedById?: string }).requestedById, adminId);
+
+    // A second request that fourth declines leaves the member's role unchanged.
+    await admin
+      .patch(`/api/admin/users/${thirdId}/role`)
+      .send({ role: Role.SUPER_ADMIN, reason: 'Returning to the team.' })
+      .expect(200);
+    const again = await admin
+      .patch(`/api/admin/users/${thirdId}/role`)
+      .send({ role: Role.MEMBER, reason: 'Second rotation' })
+      .expect(200);
+    assert.equal(again.body.applied, false);
+    const declined = await fourthAgent.post(`/api/admin/role-change-requests/${again.body.request.id}/decline`).expect(200);
+    assert.equal(declined.body.applied, false);
+    assert.equal(declined.body.profile.role, 'SUPER_ADMIN');
+    assert.ok(await prisma.auditLog.findFirst({ where: { action: 'member.role_change_declined', targetId: thirdId } }));
+
+    // Clean up the extra test governors so later tests see the original sole super admin.
+    await prisma.user.deleteMany({ where: { id: { in: [secondId, thirdId, fourthId] } } });
+  });
+
+  await t.test('committee motions appoint by simple majority and demote by two-thirds excluding the subject', async () => {
+    // A third committee member (committee1 + Halima are already active).
+    const secondCommittee = await inviteAndRegister(committeeAgent, {
+      phone: '+254746000031',
+      fullName: 'Umar Committee',
+      role: Role.COMMITTEE,
+      password: 'Umar-committee-2026'
+    });
+    const secondCommitteeId = secondCommittee.user.id as string;
+    await committeeAgent.post(`/api/admin/approvals/${secondCommitteeId}/approve`).expect(403);
+    await admin.post(`/api/admin/approvals/${secondCommitteeId}/approve`).expect(200);
+    const secondCommitteeAgent = await cookieClient(secondCommitteeId);
+
+    // Only committee members open motions; a super admin changes roles directly.
+    await admin
+      .post('/api/admin/role-motions')
+      .send({ type: 'APPOINT_COMMITTEE', userId: noorId, reason: 'Admin cannot open motions' })
+      .expect(403);
+
+    // Appoint Noor (MEMBER): three active committee members, simple majority = 2.
+    const appoint = await committeeAgent
+      .post('/api/admin/role-motions')
+      .send({ type: 'APPOINT_COMMITTEE', userId: noorId, reason: 'Noor coordinates the youth programme every week.' })
+      .expect(201);
+    const appointId = appoint.body.id as string;
+    assert.equal(appoint.body.type, 'APPOINT_COMMITTEE');
+    assert.equal(appoint.body.status, 'OPEN');
+    assert.equal(appoint.body.eligibleVoters, 3);
+    assert.equal(appoint.body.required, 2);
+    assert.equal(appoint.body.target.id, noorId);
+    assert.equal(appoint.body.openedBy.id, committeeId);
+    assert.equal(appoint.body.canVote, true);
+
+    // Duplicate open motion about the same member is refused.
+    await secondCommitteeAgent
+      .post('/api/admin/role-motions')
+      .send({ type: 'APPOINT_COMMITTEE', userId: noorId, reason: 'A duplicate motion' })
+      .expect(409);
+
+    const firstVote = await committeeAgent
+      .post(`/api/admin/role-motions/${appointId}/votes`)
+      .send({ choice: 'APPROVE' })
+      .expect(200);
+    assert.equal(firstVote.body.status, 'OPEN');
+    assert.equal(firstVote.body.approve, 1);
+    assert.equal(firstVote.body.myVote, 'APPROVE');
+    assert.equal((await prisma.user.findUniqueOrThrow({ where: { id: noorId } })).role, 'MEMBER');
+
+    const secondVote = await secondCommitteeAgent
+      .post(`/api/admin/role-motions/${appointId}/votes`)
+      .send({ choice: 'APPROVE' })
+      .expect(200);
+    assert.equal(secondVote.body.status, 'APPLIED');
+    assert.equal(secondVote.body.approve, 2);
+    assert.equal(secondVote.body.target.role, 'COMMITTEE');
+    assert.ok(secondVote.body.decidedAt);
+    const appointed = await prisma.user.findUniqueOrThrow({ where: { id: noorId } });
+    assert.equal(appointed.role, Role.COMMITTEE);
+    const appointedAudit = await prisma.auditLog.findFirst({
+      where: { action: 'member.role_changed', targetId: noorId },
+      orderBy: { createdAt: 'desc' }
+    });
+    assert.equal((appointedAudit?.metadata as { via?: string }).via, 'committee_motion');
+    assert.equal((appointedAudit?.metadata as { motionId?: string }).motionId, appointId);
+    assert.ok(await prisma.notification.findFirst({ where: { userId: noorId, title: 'Your role in JBJ changed' } }));
+    await prisma.roleMotionVote.deleteMany({ where: { motionId: appointId } });
+
+    // Noor is a committee member now: the committee has four active members.
+    // A demotion of Noor is decided by the other three; two-thirds of 3 = 2, and Noor cannot vote.
+    const noorAgent = request.agent(server());
+    await noorAgent.post('/api/auth/login').send({ phone: '+254745000015', password: 'Noor-pass-2026' }).expect(200);
+    await noorAgent
+      .post('/api/admin/role-motions')
+      .send({ type: 'DEMOTE_COMMITTEE', userId: noorId, reason: 'Trying to open my own demotion' })
+      .expect(400);
+
+    const demote = await committeeAgent
+      .post('/api/admin/role-motions')
+      .send({ type: 'DEMOTE_COMMITTEE', userId: noorId, reason: 'Missed three consecutive monthly meetings without notice.' })
+      .expect(201);
+    assert.equal(demote.body.eligibleVoters, 3);
+    assert.equal(demote.body.required, 2);
+    assert.equal(demote.body.canVote, true);
+    await noorAgent
+      .post(`/api/admin/role-motions/${demote.body.id}/votes`)
+      .send({ choice: 'APPROVE' })
+      .expect(403);
+    const demotionPending = await noorAgent.get('/api/admin/role-motions').expect(200);
+    const viewedDemotion = demotionPending.body.motions.find((row: { id: string }) => row.id === demote.body.id);
+    assert.equal(viewedDemotion.canVote, false);
+
+    await committeeAgent.post(`/api/admin/role-motions/${demote.body.id}/votes`).send({ choice: 'APPROVE' }).expect(200);
+    const halimaAgent = await cookieClient(halimaId);
+    const demoted = await halimaAgent
+      .post(`/api/admin/role-motions/${demote.body.id}/votes`)
+      .send({ choice: 'APPROVE' })
+      .expect(200);
+    assert.equal(demoted.body.status, 'APPLIED');
+    assert.equal(demoted.body.target.role, 'MEMBER');
+    assert.equal((await prisma.user.findUniqueOrThrow({ where: { id: noorId } })).role, Role.MEMBER);
+    await noorAgent.get('/api/admin/approvals').expect(403);
+    await prisma.roleMotionVote.deleteMany({ where: { motionId: demote.body.id } });
+
+    // Demoting Halima with three active committee members: other two are eligible, two-thirds = 2.
+    // One rejection makes two approvals impossible, so the motion closes as REJECTED at once.
+    const halimaDemotion = await committeeAgent
+      .post('/api/admin/role-motions')
+      .send({ type: 'DEMOTE_COMMITTEE', userId: halimaId, reason: 'A motion that will not find enough support.' })
+      .expect(201);
+    assert.equal(halimaDemotion.body.eligibleVoters, 2);
+    assert.equal(halimaDemotion.body.required, 2);
+    const rejected = await secondCommitteeAgent
+      .post(`/api/admin/role-motions/${halimaDemotion.body.id}/votes`)
+      .send({ choice: 'REJECT' })
+      .expect(200);
+    assert.equal(rejected.body.status, 'REJECTED');
+    assert.equal((await prisma.user.findUniqueOrThrow({ where: { id: halimaId } })).role, Role.COMMITTEE);
+    assert.ok(await prisma.auditLog.findFirst({ where: { action: 'role_motion.rejected', targetId: halimaDemotion.body.id } }));
+    await prisma.roleMotionVote.deleteMany({ where: { motionId: halimaDemotion.body.id } });
+
+    // The list is readable by committee members with their own voting flags.
+    const list = await committeeAgent.get('/api/admin/role-motions').expect(200);
+    assert.ok(list.body.motions.length >= 3);
+    assert.equal(list.body.canOpen, true);
+    assert.equal(list.body.motionDays, 3);
+    await halimaAgent.get('/api/admin/approvals').expect(200);
+
+    // Remove the two extra test members so later directory counts stay at the original four.
+    await prisma.user.deleteMany({ where: { id: { in: [noorId, secondCommitteeId] } } });
   });
 
   await t.test('a pending invitation can be withdrawn and then cannot be used', async () => {
@@ -910,7 +1304,10 @@ test('invite-only membership lifecycle', async (t) => {
       'invitation.revoked',
       'member.approved',
       'member.rejected',
-      'member.role_changed'
+      'member.role_changed',
+      'role_motion.opened',
+      'role_motion.vote_cast',
+      'role_motion.applied'
     ]) {
       assert.ok(actions.has(action), `missing audit action ${action}`);
     }
@@ -934,9 +1331,14 @@ test('invite-only membership lifecycle', async (t) => {
     assert.ok(byCommittee.body.every((entry: { actor: { id: string } }) => entry.actor.id === committeeId));
 
     const roleChanges = await admin.get('/api/admin/audit?action=member.role_changed').expect(200);
-    assert.equal(roleChanges.body.length, 2);
-    assert.deepEqual(roleChanges.body[0].metadata, { from: 'TREASURER', to: 'COMMITTEE' });
-    assert.deepEqual(roleChanges.body[1].metadata, { from: 'MEMBER', to: 'TREASURER' });
+    const changes = roleChanges.body.map((entry: { metadata: Record<string, unknown> }) => entry.metadata);
+    assert.ok(
+      changes.some((meta: Record<string, unknown>) => meta.from === 'TREASURER' && meta.to === 'COMMITTEE' && meta.via === 'super_admin'),
+      'expected the treasurer-to-committee change with a reason'
+    );
+    assert.ok(changes.some((meta: Record<string, unknown>) => meta.via === 'committee_motion'));
+    assert.ok(changes.some((meta: Record<string, unknown>) => meta.via === 'super_admin_confirmed'));
+    assert.ok(changes.every((meta: Record<string, unknown>) => typeof meta.reason === 'string' && meta.reason.length >= 3));
 
     await admin.get('/api/admin/audit?limit=500').expect(400);
     await committeeAgent.get('/api/admin/audit').expect(403);
@@ -1520,7 +1922,8 @@ test('projects, events, giving, messages and notifications', async (t) => {
       password: 'Treasurer-pass-2026'
     });
     const otherId = other.user.id as string;
-    await admin.post(`/api/admin/approvals/${otherId}/approve`).expect(200);
+    // Admin sent this treasurer invitation; a different governor approves it.
+    await committeeAgent.post(`/api/admin/approvals/${otherId}/approve`).expect(200);
     const otherAgent = await cookieClient(otherId);
 
     const attending1 = await aminaPost(`/api/events/${eventId}/rsvp`, { status: 'ATTENDING' }).expect(200);
@@ -1706,7 +2109,9 @@ test('projects, events, giving, messages and notifications', async (t) => {
       password: 'Treasurer-pass-2026'
     });
     treasurerId = invitedTreasurer.user.id as string;
-    await admin.post(`/api/admin/approvals/${treasurerId}/approve`).expect(200);
+    // Admin sent this treasurer invitation, so a different governor (the committee member) approves it.
+    await admin.post(`/api/admin/approvals/${treasurerId}/approve`).expect(403);
+    await committeeAgent.post(`/api/admin/approvals/${treasurerId}/approve`).expect(200);
     treasurer = await cookieClient(treasurerId);
 
     const emptyQueue = await treasurer.get('/api/giving/queue').expect(200);
@@ -2398,37 +2803,145 @@ test('projects, events, giving, messages and notifications', async (t) => {
     assert.equal(fakeDaraja.tokenRequests(), 1);
   });
 
-  await t.test('currencies: member lens, treasurer rates and multi-currency card gifts', async () => {
-    // Before any rates exist, KES is the only currency on offer.
+  await t.test('market prices: daily snapshots, treasurer override and safe fallbacks', async () => {
+    // Before any snapshot, members see no prices and only KES is offered.
+    const empty = await aminaGet('/api/market-prices').expect(200);
+    assert.equal(empty.body.base, 'KES');
+    assert.equal(empty.body.gold.available, false);
+    assert.equal(empty.body.gold.value, null);
+    assert.equal(empty.body.silver.available, false);
+    assert.equal(empty.body.fx.length, 11);
+    assert.ok(empty.body.fx.every((quote: { available: boolean; value: unknown; source: string }) => quote.available === false && quote.value === null && quote.source === 'NONE'));
+    await request(server()).get('/api/market-prices').expect(401);
+    const noCurrencies = await aminaGet('/api/giving/currencies').expect(200);
+    assert.deepEqual(noCurrencies.body, { base: 'KES', preferred: 'KES', supported: ['KES'], rates: {} });
+
+    // Only the treasurer may refresh, override or read the feed history.
+    await aminaPost('/api/market-prices/refresh').expect(403);
+    await committeeAgent.post('/api/market-prices/refresh').expect(403);
+    await admin.post('/api/market-prices/refresh').expect(403);
+    await aminaPut('/api/market-prices/overrides/GBP', { value: 190 }).expect(403);
+    await aminaGet('/api/market-prices/history').expect(403);
+    await committeeAgent.get('/api/market-prices/history').expect(403);
+    await admin.get('/api/market-prices/history').expect(403);
+
+    // The treasurer refreshes: FX once for all 11 currencies, metals twice.
+    const requestsBefore = fakeMarket.requests();
+    const refreshed = await treasurer.post('/api/market-prices/refresh').expect(200);
+    assert.deepEqual(refreshed.body.warnings, []);
+    const prices = refreshed.body.prices;
+    assert.equal(prices.gold.available, true);
+    assert.equal(prices.gold.source, 'FEED');
+    assert.equal(prices.gold.unit, 'KES_PER_GRAM');
+    assert.equal(prices.gold.provider, 'gold-api.com (international spot, 24k equivalent)');
+    // Gold and silver: USD per troy ounce → KES per gram using the effective USD/KES rate (145 in the fake feed).
+    const expectedGold = Math.round((3657.75 / 31.1034768) * 145 * 1e6) / 1e6;
+    const expectedSilver = Math.round((42.906502 / 31.1034768) * 145 * 1e6) / 1e6;
+    assert.ok(Math.abs(prices.gold.value - expectedGold) < 0.001);
+    assert.ok(Math.abs(prices.silver.value - expectedSilver) < 0.001);
+    assert.ok(Number.isFinite(new Date(prices.gold.sourceDate).getTime()));
+    assert.equal(prices.fx.length, 11);
+    const usd = prices.fx.find((quote: { asset: string }) => quote.asset === 'USD');
+    assert.equal(usd.value, 145);
+    assert.equal(usd.source, 'FEED');
+    assert.equal(usd.unit, 'KES_PER_UNIT');
+    const gbp = prices.fx.find((quote: { asset: string }) => quote.asset === 'GBP');
+    assert.equal(gbp.value, 188.6);
+    assert.ok(fakeMarket.requests() >= requestsBefore + 3);
+    assert.ok((await prisma.marketPriceSnapshot.count()) >= 13);
+    assert.ok(await prisma.auditLog.findFirst({ where: { action: 'market_prices.refreshed', actorId: treasurerId } }));
+
+    const history = await treasurer.get('/api/market-prices/history?asset=GOLD&limit=5').expect(200);
+    assert.equal(history.body.length, 1);
+    assert.equal(history.body[0].asset, 'GOLD');
+    await treasurer.get('/api/market-prices/history?asset=NOPE').expect(400);
+
+    // Member currencies now come from the feed: KES plus what the fake Stripe account can present.
+    const offered = await aminaGet('/api/giving/currencies').expect(200);
+    assert.deepEqual(offered.body.supported, ['KES', 'GBP', 'USD', 'EUR', 'AED', 'SAR', 'CAD', 'AUD', 'ZAR']);
+    assert.equal(offered.body.rates.GBP, 188.6);
+    assert.equal(offered.body.rates.USD, 145);
+
+    // Retired currencies cannot be chosen, and a legacy rate row cannot sneak them back into the selector.
+    await aminaPatch('/api/me', { preferredCurrency: 'QAR' }).expect(400);
+    await aminaPatch('/api/me', { preferredCurrency: 'PKR' }).expect(400);
+    await aminaPatch('/api/me', { preferredCurrency: 'NGN' }).expect(400);
+    await prisma.exchangeRate.create({ data: { currency: 'QAR', kesPerUnit: 35.5 } });
+    const stale = await aminaGet('/api/giving/currencies').expect(200);
+    assert.ok(!stale.body.supported.includes('QAR'));
+    assert.equal(stale.body.rates.QAR, undefined);
+    assert.equal(stale.body.supported.includes('PKR'), false);
+    assert.equal(stale.body.supported.includes('NGN'), false);
+    await prisma.exchangeRate.deleteMany({ where: { currency: 'QAR' } });
+
+    // Treasurer override validation and precedence.
+    for (const bad of [
+      { value: '188.6' },
+      { value: -3 },
+      { value: 0 },
+      { value: 10_000_001 },
+      { value: 188.6123456 },
+      { value: 190, note: 'x'.repeat(201) }
+    ]) {
+      await treasurer.put('/api/market-prices/overrides/GBP').send(bad).expect(400);
+    }
+    await treasurer.put('/api/market-prices/overrides/QAR').send({ value: 35 }).expect(400);
+    await treasurer.put('/api/market-prices/overrides/KES').send({ value: 1 }).expect(400);
+    await treasurer.delete('/api/market-prices/overrides/GBP').expect(404);
+
+    const overridden = await treasurer.put('/api/market-prices/overrides/GBP').send({ value: 190, note: '  Local dealer quote  ' }).expect(200);
+    const overriddenGbp = overridden.body.fx.find((quote: { asset: string }) => quote.asset === 'GBP');
+    assert.equal(overriddenGbp.value, 190);
+    assert.equal(overriddenGbp.source, 'TREASURER');
+    assert.equal(overriddenGbp.isOverride, true);
+    assert.equal(overriddenGbp.note, 'Local dealer quote');
+    assert.equal(overriddenGbp.provider, 'Treasurer override');
+    assert.equal((await aminaGet('/api/giving/currencies').expect(200)).body.rates.GBP, 190);
+    const setAudit = await prisma.auditLog.findFirst({ where: { action: 'market_prices.override_set', targetId: 'GBP' } });
+    assert.equal(setAudit?.actorId, treasurerId);
+
+    const metalOverride = await treasurer.put('/api/market-prices/overrides/GOLD').send({ value: 16000, note: 'Local 24k dealer price' }).expect(200);
+    assert.equal(metalOverride.body.gold.value, 16000);
+    assert.equal(metalOverride.body.gold.source, 'TREASURER');
+    assert.equal(metalOverride.body.gold.isOverride, true);
+
+    const cleared = await treasurer.delete('/api/market-prices/overrides/GBP').expect(200);
+    assert.equal(cleared.body.fx.find((quote: { asset: string }) => quote.asset === 'GBP').value, 188.6);
+    assert.equal(cleared.body.fx.find((quote: { asset: string }) => quote.asset === 'GBP').isOverride, false);
+    assert.ok(await prisma.auditLog.findFirst({ where: { action: 'market_prices.override_cleared', targetId: 'GBP' } }));
+    const clearedGold = await treasurer.delete('/api/market-prices/overrides/GOLD').expect(200);
+    assert.ok(Math.abs(clearedGold.body.gold.value - expectedGold) < 0.001);
+
+    // Partial failure keeps the last snapshot and warns instead of wiping prices.
+    fakeMarket.flags.failGold = true;
+    const partial = await treasurer.post('/api/market-prices/refresh').expect(200);
+    assert.ok(partial.body.warnings.some((warning: string) => /Gold price could not be refreshed/.test(warning)));
+    assert.ok(Math.abs(partial.body.prices.gold.value - expectedGold) < 0.001);
+    assert.equal(partial.body.prices.silver.available, true);
+    fakeMarket.flags.failGold = false;
+
+    // A sudden 25% metal move is stored but flagged for the treasurer to check.
+    const priorXau = fakeMarket.flags.xau;
+    fakeMarket.flags.xau = priorXau * 1.25;
+    const jump = await treasurer.post('/api/market-prices/refresh').expect(200);
+    assert.ok(jump.body.warnings.some((warning: string) => /Gold is \+/.test(warning) && /previous snapshot/.test(warning)));
+    fakeMarket.flags.xau = priorXau;
+    const restored = await treasurer.post('/api/market-prices/refresh').expect(200);
+    assert.ok(Math.abs(restored.body.prices.gold.value - expectedGold) < 0.001);
+    assert.ok((await prisma.marketPriceSnapshot.count()) >= 17);
+  });
+
+  await t.test('currencies: member lens, effective rates and multi-currency card gifts', async () => {
+    // Feed rates are already live from the market test; legacy rows never override a feed snapshot.
+    await prisma.exchangeRate.create({ data: { currency: 'GBP', kesPerUnit: 999 } });
     const initial = await aminaGet('/api/giving/currencies').expect(200);
-    assert.deepEqual(initial.body, { base: 'KES', preferred: 'KES', supported: ['KES'], rates: {} });
-    await request(server()).get('/api/giving/currencies').expect(401);
+    assert.equal(initial.body.preferred, 'KES');
+    assert.equal(initial.body.rates.GBP, 188.6);
+    await prisma.exchangeRate.deleteMany();
 
-    // Only the treasurer publishes rates.
-    await aminaPut('/api/giving/rates', { rates: { GBP: 188.6 } }).expect(403);
-    await committeeAgent.put('/api/giving/rates').set('Origin', ALLOWED_ORIGIN).send({ rates: { GBP: 188.6 } }).expect(403);
-    await admin.put('/api/giving/rates').set('Origin', ALLOWED_ORIGIN).send({ rates: { GBP: 188.6 } }).expect(403);
-    // Validation: codes, values and shape.
-    await treasurer.put('/api/giving/rates').send({ rates: { KES: 1 } }).expect(400);
-    await treasurer.put('/api/giving/rates').send({ rates: { XYZ: 10 } }).expect(400);
-    await treasurer.put('/api/giving/rates').send({ rates: { GBP: -3 } }).expect(400);
-    await treasurer.put('/api/giving/rates').send({ rates: { GBP: 188.6123456 } }).expect(400);
-    await treasurer.put('/api/giving/rates').send({ rates: { GBP: '188.6' } }).expect(400);
-    await treasurer.put('/api/giving/rates').send({ rates: ['GBP'] }).expect(400);
-    await treasurer.put('/api/giving/rates').send({ other: true }).expect(400);
-    // A member cannot choose a currency before the treasurer has priced it.
-    await aminaPatch('/api/me', { preferredCurrency: 'GBP' }).expect(400);
-
-    // The treasurer publishes GBP, USD, EUR and INR — Stripe's list for this account cannot present INR, so it is not offered.
-    const saved = await treasurer.put('/api/giving/rates').send({ rates: { GBP: 188.6, USD: 145, EUR: 158.25, INR: 1.75 } }).expect(200);
-    assert.deepEqual(saved.body.supported, ['KES', 'GBP', 'USD', 'EUR']);
-    assert.deepEqual(saved.body.rates, { GBP: 188.6, USD: 145, EUR: 158.25 });
-    const ratesAudit = await prisma.auditLog.findFirst({ where: { action: 'giving.rates_updated' } });
-    assert.equal(ratesAudit?.actorId, treasurerId);
-    assert.deepEqual(ratesAudit?.metadata, { currencies: ['EUR', 'GBP', 'INR', 'USD'] });
-
-    // A currency with no published rate cannot be chosen; one Stripe cannot present is stored but falls back to KES.
+    // A currency with no effective rate cannot be chosen.
     await aminaPatch('/api/me', { preferredCurrency: 'JPY' }).expect(400);
+    // A feed currency Stripe cannot present in this test account may be saved, but the effective view falls back to KES.
     await aminaPatch('/api/me', { preferredCurrency: 'INR' }).expect(200);
     const inrView = await aminaGet('/api/giving/currencies').expect(200);
     assert.equal(inrView.body.preferred, 'KES');
@@ -2443,8 +2956,8 @@ test('projects, events, giving, messages and notifications', async (t) => {
     assert.deepEqual(view.body, {
       base: 'KES',
       preferred: 'GBP',
-      supported: ['KES', 'GBP', 'USD', 'EUR'],
-      rates: { GBP: 188.6, USD: 145, EUR: 158.25 }
+      supported: ['KES', 'GBP', 'USD', 'EUR', 'AED', 'SAR', 'CAD', 'AUD', 'ZAR'],
+      rates: { GBP: 188.6, USD: 145, EUR: 158.25, AED: 40.5, SAR: 39.5, CAD: 105, AUD: 90, ZAR: 7.5 }
     });
 
     // M-Pesa and bank claims stay in shillings; a foreign currency is for card gifts only.
@@ -2452,6 +2965,7 @@ test('projects, events, giving, messages and notifications', async (t) => {
     await aminaPost('/api/giving/contributions', { fundKind: 'ZAKAT', amountMinor: 5000, method: 'BANK', currency: 'USD' }).expect(400);
     // Card in a currency not offered is refused; per-currency minimums apply (100 cents foreign, KES 100 home).
     await aminaPost('/api/giving/contributions', { fundKind: 'ZAKAT', amountMinor: 5000, method: 'CARD', currency: 'JPY' }).expect(400);
+    await aminaPost('/api/giving/contributions', { fundKind: 'ZAKAT', amountMinor: 5000, method: 'CARD', currency: 'QAR' }).expect(400);
     await aminaPost('/api/giving/contributions', { fundKind: 'ZAKAT', amountMinor: 50, method: 'CARD', currency: 'GBP' }).expect(400);
     await aminaPost('/api/giving/contributions', { fundKind: 'ZAKAT', amountMinor: 9999, method: 'CARD', currency: 'KES' }).expect(400);
 
@@ -2471,7 +2985,7 @@ test('projects, events, giving, messages and notifications', async (t) => {
     const gbpSessionId = (gbpStart.body.redirectUrl as string).split('/').pop() as string;
     assert.equal(fakeStripe.sessions.get(gbpSessionId)!.amount_total, 4500);
     assert.equal(fakeStripe.sessions.get(gbpSessionId)!.currency, 'gbp');
-    // The attempt remembers the treasurer's rate as a fallback.
+    // The attempt remembers the effective rate (feed snapshot) as a fallback.
     const gbpPayment = await prisma.payment.findFirstOrThrow({ where: { channel: 'STRIPE', providerTxnId: gbpSessionId } });
     assert.equal(Number(gbpPayment.baseRateSnapshot), 188.6);
 
@@ -2501,8 +3015,8 @@ test('projects, events, giving, messages and notifications', async (t) => {
     });
     assert.match(gbpNotice!.body, /£45\.00 for Clean Water for Mtwapa Households is confirmed/);
 
-    // Where Stripe settles in the charge currency (no KES conversion), the books use the treasurer
-    // rate captured when the attempt started — even if a new rate is published before the webhook lands.
+    // Where Stripe settles in the charge currency (no KES conversion), the books use the effective
+    // rate captured when the attempt started — even if the treasurer sets an override before the webhook lands.
     const gbpGift2 = await aminaPost('/api/giving/contributions', {
       fundKind: 'PROJECT',
       projectId: 'prj-water',
@@ -2512,7 +3026,7 @@ test('projects, events, giving, messages and notifications', async (t) => {
     }).expect(201);
     const gbpStart2 = await aminaPost(`/api/giving/contributions/${gbpGift2.body.id}/payments`, { channel: 'STRIPE' }).expect(201);
     const gbpSessionId2 = (gbpStart2.body.redirectUrl as string).split('/').pop() as string;
-    await treasurer.put('/api/giving/rates').send({ rates: { GBP: 200, USD: 148, EUR: 160, INR: 1.75 } }).expect(200);
+    await treasurer.put('/api/market-prices/overrides/GBP').send({ value: 200, note: 'Temporary override' }).expect(200);
     fakeStripe.pay(gbpSessionId2, { settlement: { amount: 4500, currency: 'gbp', exchangeRate: null } });
     const gbpEvent2 = signedStripeWebhook(stripeEvent('checkout.session.completed', { id: gbpSessionId2 }));
     await request(server())
@@ -2528,7 +3042,7 @@ test('projects, events, giving, messages and notifications', async (t) => {
     assert.equal(gbpEntry2.originalAmountMinor, 4500);
     assert.equal(gbpEntry2.originalCurrency, 'GBP');
 
-    // Reconciliation on read works for a foreign-currency gift too (no webhook delivered).
+    // Reconciliation on read works for a foreign-currency gift too (no webhook delivered); Stripe settles in KES.
     const gbpGift3 = await aminaPost('/api/giving/contributions', {
       fundKind: 'SADAQAH',
       causeId: 'cause-welfare',
@@ -2545,18 +3059,23 @@ test('projects, events, giving, messages and notifications', async (t) => {
     assert.equal(gbpEntry3.amountMinor, 400_000);
     assert.equal(gbpEntry3.fxRateSource, 'stripe');
 
-    // Withdrawing a currency: members who chose it fall back to KES for display, new card gifts in it
-    // are refused, and a gift whose card attempt already started still settles at the captured rate.
+    // When a feed currency disappears with no override/legacy rate: it is withdrawn from the selector,
+    // members who chose it fall back to KES for display, new card attempts in it are refused, while
+    // an attempt that already started still settles at the rate captured when it began.
+    await treasurer.delete('/api/market-prices/overrides/GBP').expect(200);
+    await treasurer.put('/api/market-prices/overrides/USD').send({ value: 148, note: 'Temporary USD rate' }).expect(200);
     const gbp4 = await aminaPost('/api/giving/contributions', { fundKind: 'ZAKAT', amountMinor: 3000, method: 'CARD', currency: 'GBP' }).expect(201);
     const usdGift = await aminaPost('/api/giving/contributions', { fundKind: 'ZAKAT', amountMinor: 3000, method: 'CARD', currency: 'USD' }).expect(201);
     const usdStart = await aminaPost(`/api/giving/contributions/${usdGift.body.id}/payments`, { channel: 'STRIPE' }).expect(201);
     const usdSessionId = (usdStart.body.redirectUrl as string).split('/').pop() as string;
-    await treasurer.put('/api/giving/rates').send({ rates: { USD: 148 } }).expect(200);
+    await prisma.marketPriceSnapshot.deleteMany({ where: { asset: 'GBP', kind: 'FX' } });
     const afterWithdraw = await aminaGet('/api/giving/currencies').expect(200);
-    assert.deepEqual(afterWithdraw.body.supported, ['KES', 'USD']);
+    assert.ok(!afterWithdraw.body.supported.includes('GBP'));
     assert.equal(afterWithdraw.body.preferred, 'KES');
     await aminaPost(`/api/giving/contributions/${gbp4.body.id}/payments`, { channel: 'STRIPE' }).expect(400);
-    await treasurer.put('/api/giving/rates').send({ rates: { GBP: 190 } }).expect(200);
+    // Restore the feed from the fake provider; the USD override stays until cleared.
+    await treasurer.post('/api/market-prices/refresh').expect(200);
+    assert.ok((await aminaGet('/api/giving/currencies').expect(200)).body.supported.includes('GBP'));
     fakeStripe.pay(usdSessionId, { settlement: { amount: 3000, currency: 'usd', exchangeRate: null } });
     const usdEvent = signedStripeWebhook(stripeEvent('checkout.session.completed', { id: usdSessionId }));
     await request(server())
@@ -2569,6 +3088,9 @@ test('projects, events, giving, messages and notifications', async (t) => {
     assert.equal(usdEntry.amountMinor, Math.round(3000 * 148));
     assert.equal(Number(usdEntry.fxRate), 148);
     assert.equal(usdEntry.fxRateSource, 'treasurer_rate');
+    // Leave the member back on KES and the USD rate back on the automatic feed for later tests.
+    await treasurer.delete('/api/market-prices/overrides/USD').expect(200);
+    await aminaPatch('/api/me', { preferredCurrency: 'KES' }).expect(200);
   });
 
   await t.test('daily: verse and hadith of the day come from the local canon, same for everyone', async () => {

@@ -48,7 +48,7 @@ import { Avatar, Button, Card, CardHead, Chip, Eyebrow, Pill, cn } from '../comp
 import { api, unwrap } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { CURRENCIES_KEY, convertMinor, currencySymbol, displayKes, useCurrencies } from '../lib/currencies';
-import { formatDate, formatDateTime, formatMoney, formatMoneyExact, initialsOf } from '../lib/format';
+import { NAIROBI_TZ, formatDate, formatDateTime, formatMoney, formatMoneyExact, initialsOf } from '../lib/format';
 import type {
   Cause,
   Contribution,
@@ -56,6 +56,9 @@ import type {
   Currencies,
   GivingChannels,
   GivingReview,
+  MarketPriceQuote,
+  MarketPrices,
+  MarketRefreshResult,
   PaymentInstructions,
   PaymentSummary,
   ProjectSummary,
@@ -76,10 +79,18 @@ const FUND_BY_TAB: Record<FundTab, FundKind> = {
   project: 'PROJECT'
 };
 
+const MARKET_PRICES_KEY = ['market', 'prices'] as const;
+
+const marketPricesQuery = {
+  queryKey: MARKET_PRICES_KEY,
+  queryFn: async (): Promise<MarketPrices> => unwrap(await api.GET('/api/market-prices')),
+  staleTime: 60_000
+};
+
 /**
- * The Zakat calculator starts empty on purpose: no sample wealth, no guessed
- * metal prices, and no pre-filled gift amount. The member enters what they own
- * and today's gold/silver price per gram; the arithmetic lives in @jbj/shared.
+ * The Zakat calculator starts empty on purpose: no sample wealth and no
+ * pre-filled gift amount. Gold and silver prices come from the server's daily
+ * market snapshot; the member only enters what they own.
  */
 const EMPTY_ZAKAT_FIGURES: ZakatFigureStrings = {
   cash: '',
@@ -107,13 +118,13 @@ const ZAKAT_INPUTS: {
   {
     key: 'goldGrams',
     label: 'Gold (grams)',
-    hint: 'Total grams you own; valued at today’s gold price above. Hanafi: jewelry is included.',
+    hint: 'Total fine grams you own (24k equivalent); valued at the daily gold price above. Hanafi: jewelry is included.',
     unit: 'grams'
   },
   {
     key: 'silverGrams',
     label: 'Silver (grams)',
-    hint: 'Total grams you own; valued at today’s silver price above. Hanafi: jewelry is included.',
+    hint: 'Total fine grams you own; valued at the daily silver price above. Hanafi: jewelry is included.',
     unit: 'grams'
   },
   {
@@ -939,196 +950,289 @@ function SheetBody({
   );
 }
 
-/* ------------------------------ treasurer: rates ------------------------------ */
+/* ----------------------------- treasurer: prices ----------------------------- */
 
-function RatesPanel() {
+function formatSourceDay(value: string | Date | null | undefined) {
+  if (!value) return '';
+  const date = typeof value === 'string' ? new Date(value) : value;
+  if (Number.isNaN(date.getTime())) return '';
+  return new Intl.DateTimeFormat('en-GB', { timeZone: NAIROBI_TZ, day: 'numeric', month: 'short', year: 'numeric' }).format(date);
+}
+
+function formatSourceMoment(value: string | Date | null | undefined) {
+  if (!value) return '';
+  const date = typeof value === 'string' ? new Date(value) : value;
+  if (Number.isNaN(date.getTime())) return '';
+  const text = new Intl.DateTimeFormat('en-GB', {
+    timeZone: NAIROBI_TZ,
+    day: 'numeric',
+    month: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23'
+  }).format(date);
+  return `${text} EAT`;
+}
+
+function quoteLine(quote: MarketPriceQuote) {
+  if (!quote.available) {
+    return quote.kind === 'METAL' ? 'Waiting for the daily snapshot' : 'Not offered right now';
+  }
+  if (quote.source === 'TREASURER') {
+    return `Treasurer indicative price${quote.note ? ` · ${quote.note}` : ''} · ${formatSourceDay(quote.fetchedAt)}`;
+  }
+  if (quote.source === 'LEGACY') return `Treasurer-published rate · ${formatSourceDay(quote.fetchedAt)}`;
+  if (quote.kind === 'FX') {
+    return `CBK indicative${quote.stale ? ' · last known' : ''} · ${formatSourceDay(quote.sourceDate)}`;
+  }
+  return `International spot, 24k equivalent${quote.stale ? ' · last known' : ''} · ${formatSourceMoment(quote.sourceDate)}`;
+}
+
+function formatPerGram(value: number) {
+  return new Intl.NumberFormat('en-KE', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(value);
+}
+
+function formatPerUnit(value: number) {
+  const decimals = value < 10 ? 4 : 2;
+  return new Intl.NumberFormat('en-KE', { minimumFractionDigits: decimals, maximumFractionDigits: decimals }).format(value);
+}
+
+function MarketPricesPanel() {
   const queryClient = useQueryClient();
-  const currenciesQuery = useCurrencies();
-  const published = currenciesQuery.data?.rates ?? {};
-  const publishedKey = JSON.stringify(published);
-  const [draft, setDraft] = useState<Record<string, string>>({});
-  const [seededKey, setSeededKey] = useState('');
-  const [adding, setAdding] = useState('');
-  const [addValue, setAddValue] = useState('');
+  const prices = useQuery(marketPricesQuery);
+  const [editing, setEditing] = useState<string | null>(null);
+  const [value, setValue] = useState('');
+  const [note, setNote] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [warnings, setWarnings] = useState<string[]>([]);
 
-  const publishedRef = useRef(published);
-  publishedRef.current = published;
+  const applyPrices = (data: MarketPrices) => {
+    queryClient.setQueryData(MARKET_PRICES_KEY, data);
+    void queryClient.invalidateQueries({ queryKey: MARKET_PRICES_KEY });
+    void queryClient.invalidateQueries({ queryKey: CURRENCIES_KEY });
+  };
 
-  // The editor shows what is published; when the server's list changes (save, another tab), it re-seeds.
-  useEffect(() => {
-    if (seededKey === publishedKey) return;
-    const next: Record<string, string> = {};
-    for (const [code, value] of Object.entries(publishedRef.current)) next[code] = String(value);
-    setDraft(next);
-    setSeededKey(publishedKey);
-  }, [publishedKey, seededKey]);
-
-  const save = useMutation({
-    mutationFn: async (rates: Record<string, number>): Promise<Currencies> =>
-      unwrap(await api.PUT('/api/giving/rates', { body: { rates } })),
+  const refresh = useMutation({
+    mutationFn: async (): Promise<MarketRefreshResult> => unwrap(await api.POST('/api/market-prices/refresh')),
     onSuccess: (data) => {
-      queryClient.setQueryData(CURRENCIES_KEY, data);
-      void queryClient.invalidateQueries({ queryKey: CURRENCIES_KEY });
-      setNotice('Rates published. Members can now choose the currencies priced here.');
+      applyPrices(data.prices);
+      setWarnings(data.warnings);
       setError(null);
+      setNotice(data.warnings.length === 0 ? 'Prices refreshed from the daily sources.' : null);
+    },
+    onError: (err) => {
+      setWarnings([]);
+      setNotice(null);
+      setError(apiErrorMessage(err, 'Could not refresh prices. Try again in a moment.'));
+    }
+  });
+
+  const saveOverride = useMutation({
+    mutationFn: async (input: { asset: string; amount: number; why?: string }): Promise<MarketPrices> =>
+      unwrap(
+        await api.PUT('/api/market-prices/overrides/{asset}', {
+          params: { path: { asset: input.asset } },
+          body: { value: input.amount, note: input.why }
+        })
+      ),
+    onSuccess: (data, input) => {
+      applyPrices(data);
+      setEditing(null);
+      setWarnings([]);
+      setError(null);
+      setNotice(`Indicative price saved for ${input.asset}. It applies until cleared.`);
     },
     onError: (err) => {
       setNotice(null);
-      setError(apiErrorMessage(err, 'We could not save the rates. Check the values and try again.'));
+      setError(apiErrorMessage(err, 'Could not save that indicative price. Check the value and try again.'));
     }
   });
 
-  const rows = Object.keys(draft).sort((a, b) => {
-    const ia = (CURRENCY_CHOICES as readonly string[]).indexOf(a);
-    const ib = (CURRENCY_CHOICES as readonly string[]).indexOf(b);
-    return (ia === -1 ? 999 : ia) - (ib === -1 ? 999 : ib);
-  });
-  const candidates = (CURRENCY_CHOICES as readonly string[]).filter((code) => code !== GIVING_CURRENCY && !(code in draft));
-
-  const edit = (code: string, value: string) => {
-    setDraft((d) => ({ ...d, [code]: value.replace(/[^0-9.]/g, '') }));
-    setNotice(null);
-    setError(null);
-  };
-
-  const add = () => {
-    if (!adding) return;
-    const value = addValue.replace(/[^0-9.]/g, '');
-    setDraft((d) => ({ ...d, [adding]: value }));
-    setAdding('');
-    setAddValue('');
-    setNotice(null);
-    setError(null);
-  };
-
-  const remove = (code: string) => {
-    setDraft((d) => {
-      const next = { ...d };
-      delete next[code];
-      return next;
-    });
-    setNotice(null);
-    setError(null);
-  };
-
-  const submit = () => {
-    setNotice(null);
-    setError(null);
-    const parsed: Record<string, number> = {};
-    for (const [code, raw] of Object.entries(draft)) {
-      const text = String(raw).trim();
-      const n = Number(text);
-      if (text === '' || !Number.isFinite(n) || n <= 0) {
-        setError(`Enter a positive shilling value for ${code}.`);
-        return;
-      }
-      parsed[code] = n;
+  const clearOverride = useMutation({
+    mutationFn: async (asset: string): Promise<MarketPrices> =>
+      unwrap(await api.DELETE('/api/market-prices/overrides/{asset}', { params: { path: { asset } } })),
+    onSuccess: (data, asset) => {
+      applyPrices(data);
+      setWarnings([]);
+      setError(null);
+      setNotice(`Override cleared for ${asset}. Automatic prices apply again.`);
+    },
+    onError: (err) => {
+      setNotice(null);
+      setError(apiErrorMessage(err, 'Could not clear that override. Try again in a moment.'));
     }
-    save.mutate(parsed);
+  });
+
+  const data = prices.data;
+  const assets = data ? [data.gold, data.silver, ...data.fx] : [];
+  const busy = saveOverride.isPending || clearOverride.isPending;
+
+  const startEdit = (quote: MarketPriceQuote) => {
+    setEditing(quote.asset);
+    setValue(quote.value == null ? '' : String(quote.value));
+    setNote(quote.isOverride ? quote.note ?? '' : '');
+    setError(null);
+    setNotice(null);
+  };
+
+  const submitOverride = (quote: MarketPriceQuote) => {
+    const amount = Number(value);
+    if (!Number.isFinite(amount) || amount <= 0) {
+      setError('Enter a positive price.');
+      return;
+    }
+    saveOverride.mutate({ asset: quote.asset, amount, why: note.trim() || undefined });
   };
 
   return (
     <Card className="mb-3.5 p-4">
       <CardHead
-        title="Exchange rates"
+        title="Market prices"
         action={
-          <span className="text-[11.5px] text-jbj-muted">
-            {rows.length} {rows.length === 1 ? 'currency' : 'currencies'} published
-          </span>
+          <div className="flex items-center gap-2">
+            <span className="hidden text-[11.5px] text-jbj-muted sm:inline">
+              {data ? `Checked ${formatSourceMoment(data.computedAt)}` : ''}
+            </span>
+            <Button variant="secondary" size="sm" onClick={() => refresh.mutate()} disabled={refresh.isPending}>
+              {refresh.isPending ? <Spinner /> : <RefreshCw className="h-3 w-3" strokeWidth={1.9} />}
+              Refresh now
+            </Button>
+          </div>
         }
       />
       <p className="text-[12px] leading-relaxed text-jbj-muted">
-        KES per one unit of each currency. Published rates let members see projects and give in their own currency; the books stay in KES.
-        Card gifts record Stripe’s own captured rate when Stripe converts into KES, otherwise the rate below at the moment the card page was
-        opened. Removing a currency resets members who chose it to KES for display.
+        Gold and silver spot prices refresh twice a day (about 08:00 and 15:30 EAT); CBK indicative exchange rates refresh once each
+        business day (about 09:00 EAT). Members never type a price. You can set an indicative price for anything here; it overrides
+        the automatic price until you clear it, and every change is audited.
       </p>
 
-      <div className="mt-3 grid gap-2">
-        {rows.length === 0 ? (
-          <p className="text-[12px] leading-relaxed text-jbj-muted">No currencies published yet — members see KES only.</p>
-        ) : (
-          rows.map((code) => (
-            <div key={code} className="flex items-center gap-2">
-              <span className="w-[104px] shrink-0 text-[12.5px] font-bold">
-                {CURRENCY_LABELS[code] ?? code} <span className="font-semibold text-jbj-muted">{code}</span>
-              </span>
-              <span className="flex min-w-0 flex-1 items-center gap-1.5 rounded-[10px] border border-jbj-charcoal/12 bg-jbj-soft px-2.5 py-1.5 focus-within:ring-2 focus-within:ring-jbj-gold/50">
-                <span className="shrink-0 text-[11.5px] font-bold text-jbj-muted">1 {code} = KSh</span>
-                <input
-                  value={draft[code] ?? ''}
-                  onChange={(e) => edit(code, e.target.value)}
-                  inputMode="decimal"
-                  aria-label={`KES per ${code}`}
-                  className="w-full min-w-0 bg-transparent text-[13px] font-bold tabular-nums outline-none"
-                />
-              </span>
-              <button
-                type="button"
-                onClick={() => remove(code)}
-                aria-label={`Remove ${code}`}
-                className="grid h-7 w-7 shrink-0 cursor-pointer place-items-center rounded-full border border-jbj-charcoal/10 text-[14px] leading-none text-jbj-muted transition hover:bg-jbj-soft hover:text-jbj-terracotta"
-              >
-                ×
-              </button>
+      {prices.isPending ? (
+        <div className="mt-3 flex items-center gap-2 text-[12px] font-semibold text-jbj-muted" role="status">
+          <Spinner className="text-jbj-emerald" /> Loading market prices?
+        </div>
+      ) : prices.isError && !data ? (
+        <div className="mt-3 grid gap-2">
+          <FormAlert>{apiErrorMessage(prices.error, 'We could not load market prices. Try again shortly.')}</FormAlert>
+          <div>
+            <Button variant="secondary" size="sm" onClick={() => void prices.refetch()}>
+              Try again
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <>
+          {error ? (
+            <div className="mt-2.5">
+              <FormAlert>{error}</FormAlert>
             </div>
-          ))
-        )}
-      </div>
-
-      {candidates.length > 0 ? (
-        <div className="mt-2.5 flex flex-wrap items-center gap-2">
-          <select
-            value={adding}
-            onChange={(e) => setAdding(e.target.value)}
-            aria-label="Add a currency"
-            className="h-8 cursor-pointer rounded-[10px] border border-jbj-charcoal/12 bg-jbj-soft px-2 text-[12px] font-bold outline-none focus-visible:ring-2 focus-visible:ring-jbj-gold"
-          >
-            <option value="">Add a currency…</option>
-            {candidates.map((code) => (
-              <option key={code} value={code}>
-                {code} — {CURRENCY_LABELS[code] ?? code}
-              </option>
-            ))}
-          </select>
-          {adding ? (
-            <>
-              <input
-                value={addValue}
-                onChange={(e) => setAddValue(e.target.value.replace(/[^0-9.]/g, ''))}
-                inputMode="decimal"
-                placeholder={`KES per 1 ${adding}`}
-                aria-label={`KES per ${adding}`}
-                className="h-8 w-[120px] rounded-[10px] border border-jbj-charcoal/12 bg-jbj-soft px-2 text-[12px] font-bold outline-none focus-visible:ring-2 focus-visible:ring-jbj-gold"
-              />
-              <Button variant="secondary" size="sm" onClick={add} disabled={!addValue.trim()}>
-                Add
-              </Button>
-            </>
           ) : null}
-        </div>
-      ) : null}
+          {notice ? (
+            <div className="mt-2.5">
+              <FormAlert tone="success">{notice}</FormAlert>
+            </div>
+          ) : null}
+          {warnings.length > 0 ? (
+            <div className="mt-2.5 rounded-xl border border-jbj-gold/35 bg-jbj-gold/10 px-3 py-2 text-[11.5px] leading-relaxed text-[#6b5a3f]">
+              {warnings.map((warning) => (
+                <div key={warning} className="flex gap-1.5">
+                  <span aria-hidden>•</span>
+                  <span>{warning}</span>
+                </div>
+              ))}
+            </div>
+          ) : null}
 
-      {error ? (
-        <div className="mt-2.5">
-          <FormAlert>{error}</FormAlert>
-        </div>
-      ) : null}
-      {notice ? (
-        <div className="mt-2.5">
-          <FormAlert tone="success">{notice}</FormAlert>
-        </div>
-      ) : null}
-
-      <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-        <span className="text-[11px] leading-relaxed text-jbj-muted">
-          Rates are used for display, the Zakat nisab, and gifts paid in another currency.
-        </span>
-        <Button variant="primary" size="sm" onClick={submit} disabled={save.isPending}>
-          {save.isPending ? <Spinner /> : <Check className="h-3 w-3" strokeWidth={2.2} />} Save rates
-        </Button>
-      </div>
+          <div className="mt-2">
+            {assets.map((quote) => {
+              const meta = quote.kind === 'METAL' ? 'Metal' : quote.asset;
+              const unit = quote.kind === 'METAL' ? 'KES per gram' : `KES per 1 ${quote.asset}`;
+              const shown =
+                quote.value == null
+                  ? '—'
+                  : quote.kind === 'METAL'
+                    ? `KSh ${formatPerGram(quote.value)} / g`
+                    : `KSh ${formatPerUnit(quote.value)}`;
+              return (
+                <div key={quote.asset} className="border-b border-jbj-charcoal/8 py-2.5 last:border-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="min-w-[160px] flex-1">
+                      <div className="flex flex-wrap items-center gap-1.5 text-[12.5px] font-bold">
+                        {quote.label}
+                        <span className="font-semibold text-jbj-muted">{quote.kind === 'METAL' ? 'Spot' : meta}</span>
+                        {quote.isOverride ? <Pill tone="gold">Override</Pill> : null}
+                        {!quote.isOverride && quote.stale ? <Pill tone="terracotta">Last known</Pill> : null}
+                      </div>
+                      <div className="mt-0.5 text-[11px] leading-snug text-jbj-muted">{quoteLine(quote)}</div>
+                    </div>
+                    <div className="text-right text-[12.5px] font-bold tabular-nums whitespace-nowrap">
+                      {shown}
+                      <span className="block text-[10.5px] font-semibold text-jbj-muted">{unit}</span>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1">
+                      {quote.isOverride ? (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          disabled={busy}
+                          onClick={() => clearOverride.mutate(quote.asset)}
+                        >
+                          {clearOverride.isPending && clearOverride.variables === quote.asset ? <Spinner /> : null}
+                          Use automatic
+                        </Button>
+                      ) : null}
+                      <Button variant="ghost" size="sm" disabled={busy} onClick={() => startEdit(quote)}>
+                        {quote.isOverride ? 'Edit' : 'Set indicative'}
+                      </Button>
+                    </div>
+                  </div>
+                  {editing === quote.asset ? (
+                    <div className="mt-2 flex flex-wrap items-end gap-2 rounded-xl border border-jbj-charcoal/10 bg-jbj-soft/70 p-2.5">
+                      <label className="min-w-[130px] flex-1">
+                        <span className="mb-1 block text-[11px] font-bold text-jbj-charcoal">
+                          {quote.kind === 'METAL' ? `${quote.label} in KES per gram` : `1 ${quote.asset} in KES`}
+                        </span>
+                        <input
+                          value={value}
+                          onChange={(event) => setValue(event.target.value.replace(/[^0-9.]/g, ''))}
+                          inputMode="decimal"
+                          aria-label={quote.kind === 'METAL' ? `${quote.label} indicative price in KES per gram` : `Indicative price for 1 ${quote.asset} in KES`}
+                          className="h-9 w-full rounded-[10px] border border-jbj-charcoal/12 bg-jbj-surface px-2.5 text-[13px] font-bold tabular-nums outline-none focus-visible:ring-2 focus-visible:ring-jbj-gold"
+                        />
+                      </label>
+                      <label className="min-w-[170px] flex-[2]">
+                        <span className="mb-1 block text-[11px] font-bold text-jbj-charcoal">Note (optional)</span>
+                        <input
+                          value={note}
+                          onChange={(event) => setNote(event.target.value)}
+                          maxLength={200}
+                          placeholder="e.g. Local 22k dealer price, 20 Dec"
+                          aria-label={`Note for the ${quote.label} indicative price`}
+                          className="h-9 w-full rounded-[10px] border border-jbj-charcoal/12 bg-jbj-surface px-2.5 text-[12px] outline-none focus-visible:ring-2 focus-visible:ring-jbj-gold"
+                        />
+                      </label>
+                      <div className="flex gap-1.5">
+                        <Button variant="ghost" size="sm" disabled={busy} onClick={() => setEditing(null)}>
+                          Cancel
+                        </Button>
+                        <Button variant="primary" size="sm" disabled={busy} onClick={() => submitOverride(quote)}>
+                          {saveOverride.isPending ? <Spinner /> : <Check className="h-3 w-3" strokeWidth={2.2} />}
+                          Save override
+                        </Button>
+                      </div>
+                    </div>
+                  ) : null}
+                </div>
+              );
+            })}
+          </div>
+          <p className="mt-2.5 border-t border-jbj-charcoal/8 pt-2.5 text-[11px] leading-relaxed text-jbj-muted">
+            Gold and silver are international spot per troy ounce converted to KES per gram using the effective USD/KES rate — 24k
+            equivalent, not a local dealer or 21/22k jewellery price. CBK rates are daily indicative rates and may be dated the last
+            business day on weekends. Removing an override returns to the latest automatic snapshot.
+          </p>
+        </>
+      )}
     </Card>
   );
 }
@@ -1157,8 +1261,6 @@ export default function Give() {
   const [zakatMode, setZakatMode] = useState<ZakatMadhhab>('HANAFI');
   const [cashBasis, setCashBasis] = useState<ZakatCashBasis>('silver');
   const [figures, setFigures] = useState<ZakatFigureStrings>({ ...EMPTY_ZAKAT_FIGURES });
-  const [goldPrice, setGoldPrice] = useState('');
-  const [silverPrice, setSilverPrice] = useState('');
   const [hawlStart, setHawlStart] = useState('');
   const [amount, setAmount] = useState(initialAmount);
   const paramQueue = params.get('queue');
@@ -1217,11 +1319,19 @@ export default function Give() {
   });
 
   const currenciesQuery = useCurrencies();
+  const marketQuery = useQuery({
+    ...marketPricesQuery,
+    refetchInterval: (query) => {
+      const quote = query.state.data;
+      return quote && quote.gold.available && quote.silver.available ? false : 20_000;
+    }
+  });
   const currencies = currenciesQuery.data;
   const rates = currencies?.rates;
   const supportedCurrencies = currencies?.supported ?? [GIVING_CURRENCY];
   const effectivePreferred = currencies?.preferred ?? GIVING_CURRENCY;
   const pageCurrency = currency ?? effectivePreferred;
+  const market = marketQuery.data;
 
   const channels: GivingChannels = channelsQuery.data ?? { mpesa: 'off', card: 'off' };
   const mpesaAuto = channels.mpesa !== 'off';
@@ -1274,12 +1384,7 @@ export default function Give() {
       const out = convertMinor(toMinor(parseAmount(raw)), from, to, rates);
       return out === null ? raw : String(Math.round(out / 100));
     };
-    // Per-gram metal prices keep their decimals when the page currency changes.
-    const convertPrice = (raw: string) => {
-      if (!raw.trim()) return '';
-      const out = convertMinor(toMinor(parseAmount(raw)), from, to, rates);
-      return out === null ? raw : String(Number((out / 100).toFixed(4)));
-    };
+    // Currency conversion only touches what the member typed; daily metal prices come from the server in KES and are converted below.
     setFigures((v) => ({
       ...v,
       cash: convertField(v.cash),
@@ -1290,8 +1395,6 @@ export default function Give() {
       owed: convertField(v.owed),
       debtsDue: convertField(v.debtsDue)
     }));
-    setGoldPrice((value) => convertPrice(value));
-    setSilverPrice((value) => convertPrice(value));
     if (amount.trim()) {
       const out = convertMinor(toMinor(parseAmount(amount)), from, to, rates);
       if (out !== null) setAmount(String(Math.round(out) / 100));
@@ -1421,15 +1524,23 @@ export default function Give() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [detailQuery.data]);
 
+  // Daily metal prices arrive in KES per gram; show them in the member's page currency at the effective KES rate.
+  const pageRate = pageCurrency === GIVING_CURRENCY ? 1 : rates?.[pageCurrency];
+  const goldKes = market?.gold.value;
+  const silverKes = market?.silver.value;
+  const goldPerGram = market?.gold.available && goldKes != null && pageRate ? goldKes / pageRate : 0;
+  const silverPerGram = market?.silver.available && silverKes != null && pageRate ? silverKes / pageRate : 0;
+  const dailyPricesReady = Boolean(market?.gold.available && market?.silver.available);
+
   const zakat = useMemo(
     () =>
       calculateZakat({
         madhhab: zakatMode,
         cashBasis,
         figures: toZakatFigures(figures),
-        prices: { goldPerGram: parseAmount(goldPrice), silverPerGram: parseAmount(silverPrice) }
+        prices: { goldPerGram, silverPerGram }
       }),
-    [zakatMode, cashBasis, figures, goldPrice, silverPrice]
+    [zakatMode, cashBasis, figures, goldPerGram, silverPerGram]
   );
   const hawlEndsKey = hawlCompletionKey(hawlStart);
   const visibleZakatInputs = ZAKAT_INPUTS.filter((item) => !item.modes || item.modes.includes(zakatMode));
@@ -1974,7 +2085,7 @@ export default function Give() {
         </Card>
       ) : null}
 
-      {isTreasurer ? <RatesPanel /> : null}
+      {isTreasurer ? <MarketPricesPanel /> : null}
 
       <div className="grid items-start gap-3.5 min-[900px]:grid-cols-[1.45fr_0.75fr]">
         <div className="grid gap-3">
@@ -1988,7 +2099,7 @@ export default function Give() {
                       ? zakatMode === 'HANAFI'
                         ? 'Hanafi · lower nisab'
                         : 'Shafi‘i · separate nisab'
-                      : 'Add metal prices'}
+                      : 'Waiting for daily prices'}
                   </Pill>
                 }
               />
@@ -2028,45 +2139,58 @@ export default function Give() {
                   : 'Shafi‘i: gold, silver and cash or trade wealth are assessed separately; debts are not deducted (the relied-upon view); wealth must stay above nisab through the hawl. Customary jewelry worn regularly is exempt.'}
               </p>
 
-              <div className="mt-3">
-                <div className="mb-1 text-[10px] font-extrabold tracking-[0.13em] text-jbj-bronze uppercase">
-                  Today’s metal prices ({pageCurrency})
+              <div className="mt-3 rounded-xl border border-jbj-charcoal/10 bg-jbj-surface px-3 py-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-[10px] font-extrabold tracking-[0.13em] text-jbj-bronze uppercase">
+                    Daily metal prices ({pageCurrency})
+                  </div>
+                  <span className="text-[10.5px] text-jbj-muted">Set automatically · no need to type a price</span>
                 </div>
-                <div className="grid gap-x-3 gap-y-2.5 sm:grid-cols-2">
-                  <label className="block">
-                    <span className="mb-1 block text-[12px] font-bold text-jbj-charcoal">Gold price per gram</span>
-                    <span className="flex h-11 items-center gap-1.5 rounded-[10px] border border-jbj-charcoal/12 bg-jbj-soft px-3 focus-within:ring-2 focus-within:ring-jbj-gold/50">
-                      <span className="text-[12px] font-bold text-jbj-muted">{currencySymbol(pageCurrency)}</span>
-                      <input
-                        value={goldPrice}
-                        onChange={(e) => setGoldPrice(sanitizeDecimalInput(e.target.value, 4))}
-                        inputMode="decimal"
-                        placeholder="0"
-                        aria-label={`Gold price per gram in ${pageCurrency}`}
-                        className="w-full bg-transparent text-base font-semibold outline-none placeholder:text-jbj-muted"
-                      />
-                      <span className="text-[11px] font-semibold text-jbj-muted">/ g</span>
-                    </span>
-                  </label>
-                  <label className="block">
-                    <span className="mb-1 block text-[12px] font-bold text-jbj-charcoal">Silver price per gram</span>
-                    <span className="flex h-11 items-center gap-1.5 rounded-[10px] border border-jbj-charcoal/12 bg-jbj-soft px-3 focus-within:ring-2 focus-within:ring-jbj-gold/50">
-                      <span className="text-[12px] font-bold text-jbj-muted">{currencySymbol(pageCurrency)}</span>
-                      <input
-                        value={silverPrice}
-                        onChange={(e) => setSilverPrice(sanitizeDecimalInput(e.target.value, 4))}
-                        inputMode="decimal"
-                        placeholder="0"
-                        aria-label={`Silver price per gram in ${pageCurrency}`}
-                        className="w-full bg-transparent text-base font-semibold outline-none placeholder:text-jbj-muted"
-                      />
-                      <span className="text-[11px] font-semibold text-jbj-muted">/ g</span>
-                    </span>
-                  </label>
+                <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                  {([market?.gold, market?.silver] as Array<MarketPriceQuote | undefined>).map((quote, index) => {
+                    const label = index === 0 ? 'Gold' : 'Silver';
+                    const perGram = index === 0 ? goldPerGram : silverPerGram;
+                    const showPrice = quote?.available && perGram > 0;
+                    const display = showPrice
+                      ? new Intl.NumberFormat('en-KE', {
+                          style: 'currency',
+                          currency: pageCurrency,
+                          minimumFractionDigits: 2,
+                          maximumFractionDigits: 2
+                        }).format(perGram)
+                      : '—';
+                    return (
+                      <div key={label} className="rounded-[12px] border border-jbj-charcoal/8 bg-jbj-soft/70 px-3 py-2">
+                        <div className="flex items-baseline justify-between gap-2">
+                          <span className="text-[11.5px] font-bold text-jbj-charcoal">
+                            {label} <span className="font-semibold text-jbj-muted">per gram</span>
+                          </span>
+                          <b className="text-[15px] font-semibold tabular-nums text-jbj-emerald">{display}</b>
+                        </div>
+                        <div className="mt-1 text-[10.5px] leading-snug text-jbj-muted">
+                          {quote ? quoteLine(quote) : marketQuery.isPending ? 'Loading the daily price…' : 'Waiting for the daily snapshot'}
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
-                <p className="mt-1.5 text-[11px] leading-relaxed text-jbj-muted">
-                  The calculator never guesses or fetches prices. Enter today’s price in {pageCurrency} from the treasurer’s
-                  announcement or a local dealer — both prices are needed to work out nisab.
+                {!dailyPricesReady ? (
+                  <div className="mt-2 flex flex-wrap items-center gap-2">
+                    <span className="text-[11px] leading-relaxed text-jbj-muted">
+                      {marketQuery.isError
+                        ? 'We could not load the daily prices right now.'
+                        : 'The daily prices are on their way from the server. This only needs a moment.'}
+                    </span>
+                    <Button variant="ghost" size="sm" onClick={() => void marketQuery.refetch()} disabled={marketQuery.isFetching}>
+                      {marketQuery.isFetching ? <Spinner /> : null}
+                      Retry
+                    </Button>
+                  </div>
+                ) : null}
+                <p className="mt-2 text-[10.5px] leading-relaxed text-jbj-muted">
+                  Prices come from the Jammat’s scheduled daily snapshot (international spot, 24k equivalent) and are converted at
+                  the effective KES rate. The treasurer can replace a snapshot with a dated indicative price; ask the imam if your
+                  local dealer or jewellery price differs.
                 </p>
               </div>
 
@@ -2209,15 +2333,13 @@ export default function Give() {
                 <span className="max-w-[560px] text-[11px] leading-relaxed text-jbj-muted">
                   An estimate, not a fatwa: {Math.round(ZAKAT_RATE * 1000) / 10}% of zakatable wealth that reaches nisab. Not
                   covered here: pension schemes, crops and livestock, or the exact zakatable assets behind a company — ask the
-                  imam. Metal prices are only as current as what you enter today.
+                  imam. Gold and silver use the daily market snapshot shown above, not a live trading price.
                 </span>
                 <Button
                   variant="ghost"
                   size="sm"
                   onClick={() => {
                     setFigures({ ...EMPTY_ZAKAT_FIGURES });
-                    setGoldPrice('');
-                    setSilverPrice('');
                     setHawlStart('');
                   }}
                 >
@@ -2348,7 +2470,7 @@ export default function Give() {
               <p className="mt-1.5 max-w-[540px] text-[12.5px] leading-relaxed text-jbj-ivory/75">
                 {fund === 'zakat'
                   ? !zakat.ready
-                    ? (zakat.problems[0] ?? 'Add today’s gold and silver prices per gram to calculate nisab.')
+                    ? (zakat.problems[0] ?? 'Waiting for the daily gold and silver prices.')
                     : zakatMode === 'HANAFI'
                       ? zakat.reached
                         ? `2.5% of ${formatMoney(toMinor(zakat.net), pageCurrency)} net zakatable wealth · nisab ${formatMoney(toMinor(zakat.nisab), pageCurrency)}`

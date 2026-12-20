@@ -470,7 +470,7 @@
             "description": "No valid session"
           },
           "403": {
-            "description": "Signed in, but this role is not allowed to do that"
+            "description": "Only a super admin can invite a super admin"
           },
           "404": {
             "description": "Branch not found"
@@ -484,7 +484,7 @@
             "cookie": []
           }
         ],
-        "summary": "Create an invitation; the link token is returned once",
+        "summary": "Create an invitation with a role; the link token is returned once",
         "tags": [
           "admin"
         ]
@@ -550,7 +550,7 @@
                 "schema": {
                   "type": "array",
                   "items": {
-                    "$ref": "#/components/schemas/ProfileDto"
+                    "$ref": "#/components/schemas/PendingApprovalDto"
                   }
                 }
               }
@@ -568,7 +568,7 @@
             "cookie": []
           }
         ],
-        "summary": "Members waiting for committee approval, oldest first",
+        "summary": "Members waiting for committee approval, oldest first, with whether you may decide each",
         "tags": [
           "admin"
         ]
@@ -602,7 +602,7 @@
             "description": "No valid session"
           },
           "403": {
-            "description": "Signed in, but this role is not allowed to do that"
+            "description": "You cannot decide this invitation; a different approver is required"
           },
           "404": {
             "description": "Member not found"
@@ -616,7 +616,7 @@
             "cookie": []
           }
         ],
-        "summary": "Approve a pending member so they can sign in",
+        "summary": "Approve a pending member so they can sign in. Committee and treasurer invitations need a different approver from the inviter; super-admin invitations need a super admin (another one when one exists).",
         "tags": [
           "admin"
         ]
@@ -650,7 +650,7 @@
             "description": "No valid session"
           },
           "403": {
-            "description": "Signed in, but this role is not allowed to do that"
+            "description": "You cannot decide this invitation; a different approver is required"
           },
           "404": {
             "description": "Member not found"
@@ -664,7 +664,85 @@
             "cookie": []
           }
         ],
-        "summary": "Decline a pending member",
+        "summary": "Decline a pending member (same second-approver rule as approval)",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/admin/members": {
+      "get": {
+        "operationId": "AdminController_listMembers",
+        "parameters": [
+          {
+            "name": "q",
+            "required": false,
+            "in": "query",
+            "description": "Search by name, phone or email.",
+            "schema": {
+              "example": "Amina",
+              "type": "string"
+            }
+          },
+          {
+            "name": "role",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "MEMBER",
+                "COMMITTEE",
+                "TREASURER",
+                "SUPER_ADMIN"
+              ]
+            }
+          },
+          {
+            "name": "branchId",
+            "required": false,
+            "in": "query",
+            "description": "Branch id from GET /api/admin/branches.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "maximum": 200,
+              "default": 100,
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminMemberListDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid session"
+          },
+          "403": {
+            "description": "Signed in, but this role is not allowed to do that"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "Active members with their roles, for the Members & roles desk",
         "tags": [
           "admin"
         ]
@@ -699,25 +777,25 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ProfileDto"
+                  "$ref": "#/components/schemas/RoleChangeResultDto"
                 }
               }
             }
           },
           "400": {
-            "description": "Invalid role or attempted self-change"
+            "description": "Invalid role, missing reason, attempted self-change or missing super-admin confirmation"
           },
           "401": {
             "description": "No valid session"
           },
           "403": {
-            "description": "Signed in, but this role is not allowed to do that"
+            "description": "Only a super admin can change roles"
           },
           "404": {
             "description": "Member not found"
           },
           "409": {
-            "description": "Would leave no active super admin"
+            "description": "Only active members can be changed, a request is already pending, or the last super admin would be removed"
           }
         },
         "security": [
@@ -725,7 +803,289 @@
             "cookie": []
           }
         ],
-        "summary": "Change a member’s role (super admin only)",
+        "summary": "Change an active member’s role with a written reason (super admin only). Demoting another super admin needs confirmation — another super admin’s when a third exists, otherwise your explicit confirmSuperAdmin flag.",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/admin/role-change-requests": {
+      "get": {
+        "operationId": "AdminController_listRoleChangeRequests",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/RoleChangeRequestDto"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid session"
+          },
+          "403": {
+            "description": "Signed in, but this role is not allowed to do that"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "Recent super-admin demotion requests awaiting a second super admin’s confirmation",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/admin/role-change-requests/{id}/confirm": {
+      "post": {
+        "operationId": "AdminController_confirmRoleChange",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoleChangeResultDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid session"
+          },
+          "403": {
+            "description": "You cannot confirm this request"
+          },
+          "404": {
+            "description": "Request not found"
+          },
+          "409": {
+            "description": "Request is no longer pending or the member changed"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "Confirm a pending super-admin demotion as another active super admin",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/admin/role-change-requests/{id}/decline": {
+      "post": {
+        "operationId": "AdminController_declineRoleChange",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoleChangeResultDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid session"
+          },
+          "403": {
+            "description": "You cannot decline this request"
+          },
+          "404": {
+            "description": "Request not found"
+          },
+          "409": {
+            "description": "Request is no longer pending"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "Decline a pending super-admin demotion as another active super admin",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/admin/role-motions": {
+      "get": {
+        "operationId": "AdminController_listRoleMotions",
+        "parameters": [
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "maximum": 100,
+              "default": 50,
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoleMotionListDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid session"
+          },
+          "403": {
+            "description": "Signed in, but this role is not allowed to do that"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "Committee role motions with live vote counts and what you may do",
+        "tags": [
+          "admin"
+        ]
+      },
+      "post": {
+        "operationId": "AdminController_createRoleMotion",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateRoleMotionDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoleMotionDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Member not eligible for that motion"
+          },
+          "401": {
+            "description": "No valid session"
+          },
+          "403": {
+            "description": "Only committee members open motions"
+          },
+          "409": {
+            "description": "An open motion about this member already exists"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "Open a committee motion to appoint an active member to committee (simple majority) or demote a committee member (two-thirds excluding the subject); three-day window (committee members only)",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/admin/role-motions/{id}/votes": {
+      "post": {
+        "operationId": "AdminController_voteRoleMotion",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VoteRoleMotionDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoleMotionDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid session"
+          },
+          "403": {
+            "description": "Only eligible committee members may vote"
+          },
+          "404": {
+            "description": "Motion not found"
+          },
+          "409": {
+            "description": "Motion is closed, expired or no longer applicable"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "Cast or change a vote on an open motion. The role changes automatically when the threshold is reached; a demotion subject cannot vote on their own demotion.",
         "tags": [
           "admin"
         ]
@@ -1108,6 +1468,228 @@
         "summary": "Profile photo of an active member (or your own)",
         "tags": [
           "members"
+        ]
+      }
+    },
+    "/api/market-prices": {
+      "get": {
+        "operationId": "MarketPricesController_current",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarketPricesDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid session"
+          },
+          "403": {
+            "description": "Signed in, but this role is not allowed to do that"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "Latest daily gold/silver prices in KES per gram and offered FX rates in KES per unit, with source, date and override details",
+        "tags": [
+          "market-prices"
+        ]
+      }
+    },
+    "/api/market-prices/refresh": {
+      "post": {
+        "operationId": "MarketPricesController_refresh",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarketRefreshResultDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid session"
+          },
+          "403": {
+            "description": "Signed in, but this role is not allowed to do that"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "Fetch the FX and metal feeds now; existing snapshots stay in history (treasurer only)",
+        "tags": [
+          "market-prices"
+        ]
+      }
+    },
+    "/api/market-prices/overrides/{asset}": {
+      "put": {
+        "operationId": "MarketPricesController_setOverride",
+        "parameters": [
+          {
+            "name": "asset",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetMarketPriceOverrideDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarketPricesDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Unknown asset or invalid price"
+          },
+          "401": {
+            "description": "No valid session"
+          },
+          "403": {
+            "description": "Signed in, but this role is not allowed to do that"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "Set an indicative price for GOLD, SILVER or a currency code; it takes precedence until cleared (treasurer only)",
+        "tags": [
+          "market-prices"
+        ]
+      },
+      "delete": {
+        "operationId": "MarketPricesController_clearOverride",
+        "parameters": [
+          {
+            "name": "asset",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarketPricesDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid session"
+          },
+          "403": {
+            "description": "Signed in, but this role is not allowed to do that"
+          },
+          "404": {
+            "description": "No override set for that asset"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "Clear a treasurer-set indicative price so automatic prices apply again (treasurer only)",
+        "tags": [
+          "market-prices"
+        ]
+      }
+    },
+    "/api/market-prices/history": {
+      "get": {
+        "operationId": "MarketPricesController_history",
+        "parameters": [
+          {
+            "name": "asset",
+            "required": false,
+            "in": "query",
+            "description": "GOLD, SILVER or an ISO currency code.",
+            "schema": {
+              "example": "GOLD",
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20,
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/MarketPriceSnapshotDto"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid session"
+          },
+          "403": {
+            "description": "Signed in, but this role is not allowed to do that"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "Recent feed snapshots, newest first (treasurer only)",
+        "tags": [
+          "market-prices"
         ]
       }
     },
@@ -3293,50 +3875,7 @@
             "cookie": []
           }
         ],
-        "summary": "The books’ currency (KES), this member’s effective currency, the currencies they may choose and the treasurer’s published KES rates",
-        "tags": [
-          "giving"
-        ]
-      }
-    },
-    "/api/giving/rates": {
-      "put": {
-        "operationId": "GivingController_updateRates",
-        "parameters": [],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/UpdateRatesDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CurrenciesDto"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "No valid session"
-          },
-          "403": {
-            "description": "Only the treasurer publishes exchange rates"
-          }
-        },
-        "security": [
-          {
-            "cookie": []
-          }
-        ],
-        "summary": "Publish the complete set of KES rates (KES per one unit of each currency); currencies left out are withdrawn (treasurer only)",
+        "summary": "The books’ currency (KES), this member’s effective currency, the currencies they may choose and the effective KES rates (daily CBK snapshot unless the treasurer overrode it)",
         "tags": [
           "giving"
         ]
@@ -4161,6 +4700,16 @@
             "nullable": true,
             "example": "Mombasa"
           },
+          "role": {
+            "type": "string",
+            "enum": [
+              "MEMBER",
+              "COMMITTEE",
+              "TREASURER",
+              "SUPER_ADMIN"
+            ],
+            "description": "The role this invitation offers; it is applied when the committee approves the member."
+          },
           "status": {
             "type": "string",
             "enum": [
@@ -4180,6 +4729,7 @@
         "required": [
           "fullName",
           "phoneMasked",
+          "role",
           "status",
           "expired",
           "expiresAt"
@@ -4593,7 +5143,7 @@
               "SUPER_ADMIN"
             ],
             "default": "MEMBER",
-            "description": "Only a super admin can invite above MEMBER."
+            "description": "Committee and super admins may invite MEMBER, COMMITTEE or TREASURER; only a super admin may invite SUPER_ADMIN. Elevated roles need a different approver."
           },
           "branchId": {
             "type": "string",
@@ -4704,6 +5254,147 @@
           "inviteUrl"
         ]
       },
+      "PendingApprovalDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "fullName": {
+            "type": "string",
+            "example": "Amina Abdalla"
+          },
+          "initials": {
+            "type": "string",
+            "example": "AA"
+          },
+          "avatarUrl": {
+            "type": "string",
+            "nullable": true,
+            "description": "Same-origin URL of the profile photo, versioned so a new upload is fetched immediately",
+            "example": "/api/members/ckx123/avatar?v=1797600000000"
+          },
+          "phone": {
+            "type": "string",
+            "example": "+254712345678"
+          },
+          "email": {
+            "type": "string",
+            "nullable": true,
+            "example": "amina@example.com"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "MEMBER",
+              "COMMITTEE",
+              "TREASURER",
+              "SUPER_ADMIN"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "PENDING_APPROVAL",
+              "ACTIVE",
+              "SUSPENDED",
+              "REJECTED"
+            ]
+          },
+          "branch": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/BranchDto"
+              }
+            ]
+          },
+          "household": {
+            "type": "string",
+            "nullable": true
+          },
+          "bio": {
+            "type": "string",
+            "nullable": true
+          },
+          "location": {
+            "type": "string",
+            "nullable": true,
+            "example": "Mombasa"
+          },
+          "preferredCurrency": {
+            "type": "string",
+            "example": "KES",
+            "description": "The currency this member thinks and pays in. KES is the books’ currency; card gifts are charged in this currency."
+          },
+          "phoneVerified": {
+            "type": "boolean"
+          },
+          "joinedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "lastLoginAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "invitedById": {
+            "type": "string",
+            "nullable": true,
+            "description": "Who sent the invitation; null on legacy rows."
+          },
+          "canDecide": {
+            "type": "boolean",
+            "description": "True when you are allowed to approve or decline this request."
+          },
+          "decisionHint": {
+            "type": "string",
+            "nullable": true,
+            "description": "Why you cannot decide this request (for example, you sent an elevated invitation)."
+          }
+        },
+        "required": [
+          "id",
+          "fullName",
+          "initials",
+          "phone",
+          "role",
+          "status",
+          "preferredCurrency",
+          "phoneVerified",
+          "joinedAt",
+          "canDecide"
+        ]
+      },
+      "AdminMemberListDto": {
+        "type": "object",
+        "properties": {
+          "members": {
+            "description": "Active members, newest first.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProfileDto"
+            }
+          },
+          "activeCommittee": {
+            "type": "number",
+            "example": 3,
+            "description": "Active committee members right now."
+          },
+          "activeSuperAdmins": {
+            "type": "number",
+            "example": 2,
+            "description": "Active super admins right now."
+          }
+        },
+        "required": [
+          "members",
+          "activeCommittee",
+          "activeSuperAdmins"
+        ]
+      },
       "ChangeRoleDto": {
         "type": "object",
         "properties": {
@@ -4715,10 +5406,350 @@
               "TREASURER",
               "SUPER_ADMIN"
             ]
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 280,
+            "example": "Taking over as treasurer after the AGM."
+          },
+          "confirmSuperAdmin": {
+            "type": "boolean",
+            "description": "Required when demoting another super admin while only the acting super admin would remain. With three or more active super admins the change waits for another super admin to confirm instead."
           }
         },
         "required": [
+          "role",
+          "reason"
+        ]
+      },
+      "RolePersonDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "fullName": {
+            "type": "string"
+          },
+          "initials": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "MEMBER",
+              "COMMITTEE",
+              "TREASURER",
+              "SUPER_ADMIN"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "fullName",
+          "initials",
           "role"
+        ]
+      },
+      "RoleChangeRequestDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "target": {
+            "$ref": "#/components/schemas/RolePersonDto"
+          },
+          "requestedBy": {
+            "$ref": "#/components/schemas/RolePersonDto"
+          },
+          "fromRole": {
+            "type": "string",
+            "enum": [
+              "MEMBER",
+              "COMMITTEE",
+              "TREASURER",
+              "SUPER_ADMIN"
+            ]
+          },
+          "toRole": {
+            "type": "string",
+            "enum": [
+              "MEMBER",
+              "COMMITTEE",
+              "TREASURER",
+              "SUPER_ADMIN"
+            ]
+          },
+          "reason": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "PENDING",
+              "APPLIED",
+              "DECLINED",
+              "CANCELLED"
+            ]
+          },
+          "confirmedBy": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/RolePersonDto"
+              }
+            ]
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "decidedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "canDecide": {
+            "type": "boolean",
+            "description": "True when you are an active super admin who may confirm or decline this request."
+          }
+        },
+        "required": [
+          "id",
+          "target",
+          "requestedBy",
+          "fromRole",
+          "toRole",
+          "reason",
+          "status",
+          "createdAt",
+          "canDecide"
+        ]
+      },
+      "RoleChangeResultDto": {
+        "type": "object",
+        "properties": {
+          "applied": {
+            "type": "boolean",
+            "description": "True when the role changed now; false when another super admin must confirm first."
+          },
+          "profile": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProfileDto"
+              }
+            ]
+          },
+          "request": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/RoleChangeRequestDto"
+              }
+            ]
+          },
+          "message": {
+            "type": "string",
+            "example": "Role updated."
+          }
+        },
+        "required": [
+          "applied",
+          "message"
+        ]
+      },
+      "RoleMotionVoteDto": {
+        "type": "object",
+        "properties": {
+          "user": {
+            "$ref": "#/components/schemas/RolePersonDto"
+          },
+          "choice": {
+            "type": "string",
+            "enum": [
+              "APPROVE",
+              "REJECT"
+            ]
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user",
+          "choice",
+          "createdAt"
+        ]
+      },
+      "RoleMotionDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "APPOINT_COMMITTEE",
+              "DEMOTE_COMMITTEE"
+            ]
+          },
+          "target": {
+            "$ref": "#/components/schemas/RolePersonDto"
+          },
+          "openedBy": {
+            "$ref": "#/components/schemas/RolePersonDto"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "OPEN",
+              "APPLIED",
+              "REJECTED",
+              "EXPIRED"
+            ]
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "expiresAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "decidedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "eligibleVoters": {
+            "type": "number",
+            "description": "Active committee members who may vote on this motion (the subject is excluded on a demotion)."
+          },
+          "required": {
+            "type": "number",
+            "description": "Approvals needed to apply the motion."
+          },
+          "approve": {
+            "type": "number"
+          },
+          "reject": {
+            "type": "number"
+          },
+          "votes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RoleMotionVoteDto"
+            }
+          },
+          "myVote": {
+            "type": "string",
+            "enum": [
+              "APPROVE",
+              "REJECT"
+            ],
+            "nullable": true
+          },
+          "canVote": {
+            "type": "boolean",
+            "description": "True when you are an eligible committee member and the motion is still open."
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "target",
+          "openedBy",
+          "reason",
+          "status",
+          "createdAt",
+          "expiresAt",
+          "eligibleVoters",
+          "required",
+          "approve",
+          "reject",
+          "votes",
+          "canVote"
+        ]
+      },
+      "RoleMotionListDto": {
+        "type": "object",
+        "properties": {
+          "motions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RoleMotionDto"
+            }
+          },
+          "activeCommittee": {
+            "type": "number",
+            "description": "Active committee members right now."
+          },
+          "canOpen": {
+            "type": "boolean",
+            "description": "True when you are a committee member (only committee members open motions)."
+          },
+          "motionDays": {
+            "type": "number",
+            "example": 3,
+            "description": "Days a motion stays open."
+          }
+        },
+        "required": [
+          "motions",
+          "activeCommittee",
+          "canOpen",
+          "motionDays"
+        ]
+      },
+      "CreateRoleMotionDto": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "APPOINT_COMMITTEE",
+              "DEMOTE_COMMITTEE"
+            ]
+          },
+          "userId": {
+            "type": "string",
+            "description": "The active member the motion is about."
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 500,
+            "description": "Why the committee should vote on this."
+          }
+        },
+        "required": [
+          "type",
+          "userId",
+          "reason"
+        ]
+      },
+      "VoteRoleMotionDto": {
+        "type": "object",
+        "properties": {
+          "choice": {
+            "type": "string",
+            "enum": [
+              "APPROVE",
+              "REJECT"
+            ]
+          }
+        },
+        "required": [
+          "choice"
         ]
       },
       "AuditEntryDto": {
@@ -4945,6 +5976,221 @@
           "members",
           "total",
           "truncated"
+        ]
+      },
+      "MarketPriceQuoteDto": {
+        "type": "object",
+        "properties": {
+          "asset": {
+            "type": "string",
+            "example": "GOLD"
+          },
+          "label": {
+            "type": "string",
+            "example": "Gold"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "METAL",
+              "FX"
+            ]
+          },
+          "value": {
+            "type": "number",
+            "nullable": true,
+            "example": 15345.8,
+            "description": "KES per gram for metals, KES per one unit for currencies. Null when no price exists yet."
+          },
+          "unit": {
+            "type": "string",
+            "enum": [
+              "KES_PER_GRAM",
+              "KES_PER_UNIT"
+            ]
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "FEED",
+              "TREASURER",
+              "LEGACY",
+              "NONE"
+            ]
+          },
+          "available": {
+            "type": "boolean"
+          },
+          "isOverride": {
+            "type": "boolean"
+          },
+          "provider": {
+            "type": "string",
+            "nullable": true,
+            "example": "gold-api.com"
+          },
+          "note": {
+            "type": "string",
+            "nullable": true
+          },
+          "sourceDate": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true,
+            "description": "The provider’s own date/time for the quote."
+          },
+          "fetchedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true,
+            "description": "When JBJ stored (or set) the price."
+          },
+          "stale": {
+            "type": "boolean",
+            "description": "True when a feed/legacy price is older than its freshness window."
+          },
+          "staleAfterHours": {
+            "type": "number",
+            "example": 36,
+            "description": "Hours after which a feed price is labelled last known."
+          },
+          "previousValue": {
+            "type": "number",
+            "nullable": true,
+            "description": "The previous feed snapshot, for a sanity check."
+          },
+          "changePct": {
+            "type": "number",
+            "nullable": true,
+            "description": "Percent change from the previous feed snapshot."
+          }
+        },
+        "required": [
+          "asset",
+          "label",
+          "kind",
+          "unit",
+          "source",
+          "available",
+          "isOverride",
+          "stale",
+          "staleAfterHours"
+        ]
+      },
+      "MarketPricesDto": {
+        "type": "object",
+        "properties": {
+          "base": {
+            "type": "string",
+            "example": "KES"
+          },
+          "gold": {
+            "$ref": "#/components/schemas/MarketPriceQuoteDto"
+          },
+          "silver": {
+            "$ref": "#/components/schemas/MarketPriceQuoteDto"
+          },
+          "fx": {
+            "description": "Every offered foreign currency, in selector order.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MarketPriceQuoteDto"
+            }
+          },
+          "computedAt": {
+            "format": "date-time",
+            "type": "string",
+            "description": "When this view was assembled."
+          }
+        },
+        "required": [
+          "base",
+          "gold",
+          "silver",
+          "fx",
+          "computedAt"
+        ]
+      },
+      "MarketRefreshResultDto": {
+        "type": "object",
+        "properties": {
+          "prices": {
+            "$ref": "#/components/schemas/MarketPricesDto"
+          },
+          "warnings": {
+            "description": "Anything that failed or looks unusual; empty when all feeds were clean.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "prices",
+          "warnings"
+        ]
+      },
+      "SetMarketPriceOverrideDto": {
+        "type": "object",
+        "properties": {
+          "value": {
+            "type": "number",
+            "example": 15345.8,
+            "minimum": 0.000001,
+            "maximum": 10000000,
+            "description": "KES per gram for GOLD/SILVER, or KES per one unit for a currency code (USD, GBP, …). At most six decimal places."
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "Why the treasurer is overriding the automatic price."
+          }
+        },
+        "required": [
+          "value"
+        ]
+      },
+      "MarketPriceSnapshotDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "asset": {
+            "type": "string",
+            "example": "GOLD"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "METAL",
+              "FX"
+            ]
+          },
+          "value": {
+            "type": "number"
+          },
+          "provider": {
+            "type": "string",
+            "example": "gold-api.com"
+          },
+          "sourceDate": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "fetchedAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "asset",
+          "kind",
+          "value",
+          "provider",
+          "sourceDate",
+          "fetchedAt"
         ]
       },
       "PostAuthorDto": {
@@ -6890,25 +8136,6 @@
           "base",
           "preferred",
           "supported",
-          "rates"
-        ]
-      },
-      "UpdateRatesDto": {
-        "type": "object",
-        "properties": {
-          "rates": {
-            "type": "object",
-            "additionalProperties": {
-              "type": "number"
-            },
-            "example": {
-              "GBP": 188.6,
-              "USD": 145
-            },
-            "description": "The complete set of published rates as KES per one unit of each currency (two-decimal currencies only, never KES). Currencies left out are withdrawn."
-          }
-        },
-        "required": [
           "rates"
         ]
       },

@@ -48,7 +48,7 @@ async function main() {
 
   console.log('Clearing the showcase database…');
   await prisma.$executeRawUnsafe(
-    `TRUNCATE TABLE "Branch","Invitation","UserPhoto","User","Session","OtpChallenge","AuditLog","Post","PostAcknowledgement","Poll","PollOption","PollBallot","PollSelection","Comment","Reaction","PostReport","ProjectProposalOverrideVote","ProjectProposalVote","ProjectProposalBudgetItem","ProjectProposal","Project","ProjectBudgetItem","ProjectUpdate","Event","EventRsvp","Cause","Contribution","LedgerEntry","Payment","ExchangeRate","WebhookEvent","Conversation","ConversationParticipant","Message","Notification" RESTART IDENTITY CASCADE`
+    `TRUNCATE TABLE "Branch","Invitation","UserPhoto","User","Session","OtpChallenge","AuditLog","Post","PostAcknowledgement","Poll","PollOption","PollBallot","PollSelection","Comment","Reaction","PostReport","ProjectProposalOverrideVote","ProjectProposalVote","ProjectProposalBudgetItem","ProjectProposal","Project","ProjectBudgetItem","ProjectUpdate","Event","EventRsvp","Cause","Contribution","LedgerEntry","Payment","ExchangeRate","MarketPriceSnapshot","MarketPriceOverride","RoleMotionVote","RoleMotion","RoleChangeRequest","WebhookEvent","Conversation","ConversationParticipant","Message","Notification" RESTART IDENTITY CASCADE`
   );
 
   /* ------------------------------- branches ------------------------------- */
@@ -214,15 +214,46 @@ async function main() {
     ]
   });
 
-  /* ----------------------------- exchange rates -------------------------- */
-  await prisma.exchangeRate.createMany({
+  /* ----------------------------- market prices --------------------------- */
+  // Seeded snapshots mirror the daily CBK indicative rates (dated 18 Dec 2026,
+  // the last business day) and the international metal spot on 20 Dec 2026.
+  const cbkDate = new Date('2026-12-18T00:00:00.000Z');
+  const cbkRates: Array<[string, number]> = [
+    ['AED', 35.520193],
+    ['AUD', 83.731056],
+    ['CAD', 90.236419],
+    ['EUR', 139.610208],
+    ['GBP', 166.129515],
+    ['INR', 1.41],
+    ['SAR', 34.780189],
+    ['TZS', 0.047037],
+    ['UGX', 0.029994],
+    ['USD', 130.490383],
+    ['ZAR', 7.350239]
+  ];
+  await prisma.marketPriceSnapshot.createMany({
     data: [
-      { currency: 'GBP', kesPerUnit: new Prisma.Decimal(190), updatedById: treasurerId, createdAt: daysAgo(20), updatedAt: daysAgo(2) },
-      { currency: 'USD', kesPerUnit: new Prisma.Decimal(148), updatedById: treasurerId, createdAt: daysAgo(20), updatedAt: daysAgo(2) },
-      { currency: 'EUR', kesPerUnit: new Prisma.Decimal(172), updatedById: treasurerId, createdAt: daysAgo(20), updatedAt: daysAgo(2) },
-      { currency: 'AED', kesPerUnit: new Prisma.Decimal(40.5), updatedById: treasurerId, createdAt: daysAgo(20), updatedAt: daysAgo(2) },
-      { currency: 'SAR', kesPerUnit: new Prisma.Decimal(39.5), updatedById: treasurerId, createdAt: daysAgo(20), updatedAt: daysAgo(2) },
-      { currency: 'CAD', kesPerUnit: new Prisma.Decimal(105), updatedById: treasurerId, createdAt: daysAgo(20), updatedAt: daysAgo(2) }
+      ...cbkRates.map(([asset, value]) => ({
+        asset,
+        kind: 'FX' as const,
+        value: new Prisma.Decimal(value),
+        provider: 'CBK indicative via Frankfurter',
+        sourceDate: cbkDate
+      })),
+      {
+        asset: 'GOLD',
+        kind: 'METAL' as const,
+        value: new Prisma.Decimal(15345.544827),
+        provider: 'gold-api.com (international spot, 24k equivalent)',
+        sourceDate: new Date('2026-12-20T06:40:00.000Z')
+      },
+      {
+        asset: 'SILVER',
+        kind: 'METAL' as const,
+        value: new Prisma.Decimal(180.007833),
+        provider: 'gold-api.com (international spot, 24k equivalent)',
+        sourceDate: new Date('2026-12-20T06:40:00.000Z')
+      }
     ]
   });
 
@@ -1525,7 +1556,7 @@ async function main() {
     data: [
       { actorId: adminId, action: 'member.approved', targetType: 'user', targetId: users.fatma.id, metadata: { role: 'MEMBER' }, createdAt: daysAgo(95) },
       { actorId: adminId, action: 'member.approved', targetType: 'user', targetId: users.ibrahim.id, metadata: { role: 'MEMBER' }, createdAt: daysAgo(90) },
-      { actorId: treasurerId, action: 'giving.rates_updated', targetType: 'exchange_rate', metadata: { currencies: ['AED', 'CAD', 'EUR', 'GBP', 'SAR', 'USD'] }, createdAt: daysAgo(2) },
+      { actorId: treasurerId, action: 'market_prices.refreshed', targetType: 'market_prices', metadata: { fx: true, metals: true, refreshedFx: true, refreshedMetals: true, warnings: [] }, createdAt: daysAgo(0, 2) },
       { actorId: treasurerId, action: 'giving.contribution_confirmed', targetType: 'contribution', targetId: amiraZakat.id, metadata: { channel: 'STRIPE' }, createdAt: daysAgo(4, 2) },
       { actorId: committeeId, action: 'project.update_posted', targetType: 'project', targetId: 'prj-water', metadata: { kind: 'Milestone' }, createdAt: daysAgo(1) },
       { actorId: committeeId, action: 'event.published', targetType: 'event', targetId: yearEnd.id, metadata: { title: 'Year-end family gathering' }, createdAt: daysAgo(2) },

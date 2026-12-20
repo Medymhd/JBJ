@@ -30,6 +30,7 @@ import { DarajaError, DarajaGateway, mpesaResultMessage } from '../payments/dara
 import { StripeGateway, StripeSignatureError, type VerifiedStripeSession } from '../payments/stripe.gateway';
 import { NotificationsService } from '../notifications/notifications.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { MarketPricesService } from '../market/market-prices.service';
 import type {
   CauseListDto,
   ContributionDetailDto,
@@ -46,8 +47,7 @@ import type {
   PaymentSummaryDto,
   StartPaymentDto,
   StartedPaymentDto,
-  TreasurerContributionDto,
-  UpdateRatesDto
+  TreasurerContributionDto
 } from './dto/giving.dto';
 
 const contributionInclude = {
@@ -194,9 +194,8 @@ interface SettleInput {
   meta?: { ip?: string; userAgent?: string };
 }
 
-const MAX_RATE = 1_000_000;
-const RATE_DECIMALS = 6;
-const RATE_CODES = new Set<string>(CURRENCY_CHOICES);
+/** Only the currencies the app offers are ever priced or shown, even if a stale row remains. */
+const OFFERED_CODES = new Set<string>(CURRENCY_CHOICES.filter((code) => code !== GIVING_CURRENCY));
 
 interface StripeDispatchResult {
   status: 'PROCESSED' | 'IGNORED' | 'NEEDS_REVIEW';
@@ -215,7 +214,8 @@ export class GivingService {
     private readonly audit: AuditService,
     private readonly notifications: NotificationsService,
     private readonly stripe: StripeGateway,
-    private readonly daraja: DarajaGateway
+    private readonly daraja: DarajaGateway,
+    private readonly marketPrices: MarketPricesService
   ) {}
 
   /** The showroom never moves real money, even if provider keys are present by mistake. */
@@ -231,10 +231,18 @@ export class GivingService {
 
   /* ------------------------------ currencies and rates ------------------------------ */
 
-  /** Treasurer-published rates: KES per one unit of each currency. KES itself is implicit. */
+  /**
+   * Effective rates: KES per one unit of each offered currency. A treasurer
+   * override wins, then the latest daily market snapshot, then a legacy
+   * published rate. Currencies left out are not available right now.
+   */
   private async publishedRates(): Promise<Map<string, number>> {
-    const rows = await this.prisma.exchangeRate.findMany({ select: { currency: true, kesPerUnit: true } });
-    return new Map(rows.map((row) => [row.currency, Number(row.kesPerUnit)]));
+    const rates = await this.marketPrices.effectiveFxRates();
+    const offered = new Map<string, number>();
+    for (const [code, value] of rates) {
+      if (OFFERED_CODES.has(code)) offered.set(code, value);
+    }
+    return offered;
   }
 
   /**
@@ -245,7 +253,9 @@ export class GivingService {
    */
   private async supportedCurrencies(rates?: Map<string, number>): Promise<string[]> {
     const published = rates ?? (await this.publishedRates());
-    const candidates = [GIVING_CURRENCY, ...published.keys()].filter((code, index, all) => all.indexOf(code) === index);
+    const candidates = [GIVING_CURRENCY, ...published.keys()].filter(
+      (code, index, all) => (code === GIVING_CURRENCY || OFFERED_CODES.has(code)) && all.indexOf(code) === index
+    );
     const stripeList = this.stripe.enabled && !this.showcaseMode ? await this.stripe.supportedPresentmentCurrencies() : null;
     const allowed = stripeList ? candidates.filter((code) => code === GIVING_CURRENCY || stripeList.includes(code)) : candidates;
     const order = CURRENCY_CHOICES as readonly string[];
@@ -272,59 +282,10 @@ export class GivingService {
   }
 
   /**
-   * Treasurer only: publish the complete set of KES rates (KES per one unit).
-   * Currencies left out are withdrawn; members who chose one fall back to KES
-   * for display, and new foreign-currency card gifts are refused for it.
-   */
-  async updateRates(actor: AuthUser, dto: UpdateRatesDto, req: Request): Promise<CurrenciesDto> {
-    const raw = dto.rates;
-    if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
-      throw new BadRequestException('Send the rates as an object of currency codes to KES values.');
-    }
-    const entries: [string, number][] = [];
-    for (const [rawCode, rawValue] of Object.entries(raw)) {
-      const code = rawCode.trim().toUpperCase();
-      if (code === GIVING_CURRENCY) throw new BadRequestException('KES is the base currency; it does not need a rate.');
-      if (!RATE_CODES.has(code)) throw new BadRequestException(`${rawCode} is not a currency you can publish a rate for.`);
-      if (typeof rawValue !== 'number' || !Number.isFinite(rawValue) || rawValue <= 0) {
-        throw new BadRequestException(`Enter a positive shilling value for ${code}.`);
-      }
-      if (rawValue > MAX_RATE) throw new BadRequestException(`The rate for ${code} looks too high. Check the value.`);
-      if (Math.round(rawValue * 10 ** RATE_DECIMALS) / 10 ** RATE_DECIMALS !== rawValue) {
-        throw new BadRequestException(`Use at most ${RATE_DECIMALS} decimal places for ${code}.`);
-      }
-      if (entries.some(([existing]) => existing === code)) throw new BadRequestException(`${code} is listed twice.`);
-      entries.push([code, rawValue]);
-    }
-
-    await this.prisma.$transaction(async (tx) => {
-      await tx.exchangeRate.deleteMany({ where: { currency: { notIn: entries.map(([code]) => code) } } });
-      for (const [currency, kesPerUnit] of entries) {
-        await tx.exchangeRate.upsert({
-          where: { currency },
-          create: { currency, kesPerUnit, updatedById: actor.id },
-          update: { kesPerUnit, updatedById: actor.id }
-        });
-      }
-      await this.audit.record(
-        {
-          actorId: actor.id,
-          action: 'giving.rates_updated',
-          targetType: 'exchange_rates',
-          metadata: { currencies: entries.map(([code]) => code).sort() },
-          ...requestMeta(req)
-        },
-        tx
-      );
-    });
-    return this.currencies(actor);
-  }
-
-  /**
    * Turns a foreign-currency payment into the books' KES. Preference order:
    * Stripe's own conversion into KES when it settled in KES; otherwise the
-   * treasurer-published rate captured when the card attempt started. Returns
-   * null when no rate exists at all.
+   * effective KES rate captured when the card attempt started. Returns null
+   * when no rate exists at all.
    */
   private async conversionFor(payment: Payment, settlement: VerifiedStripeSession['settlement']): Promise<FxConversion | null> {
     if (payment.currency === GIVING_CURRENCY) {

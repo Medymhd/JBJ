@@ -4,7 +4,14 @@ import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import type { z } from 'zod';
 import { Check, Copy, MailPlus, UserPlus, X } from 'lucide-react';
-import { ROLE_LABELS, ROLES, apiErrorMessage, createInvitationSchema } from '@jbj/shared';
+import {
+  ROLE_LABELS,
+  ROLES,
+  apiErrorMessage,
+  canInviteRole,
+  createInvitationSchema,
+  invitationNeedsDifferentApprover
+} from '@jbj/shared';
 import {
   Button,
   Dialog,
@@ -19,7 +26,7 @@ import {
 } from '@jbj/ui';
 import { api, unwrap } from '../lib/api';
 import { formatDate } from '../lib/format';
-import type { Branch, CreatedInvitation } from '../lib/types';
+import type { Branch, CreatedInvitation, Role } from '../lib/types';
 
 type InviteFormInput = z.input<typeof createInvitationSchema>;
 type InviteFormOutput = z.output<typeof createInvitationSchema>;
@@ -27,23 +34,26 @@ type InviteFormOutput = z.output<typeof createInvitationSchema>;
 /**
  * The real invitation dialog, shared by the committee desk and the directory.
  * Only the committee and super admins are shown the trigger; the API enforces
- * the same rule and returns the one-time link once the invitation exists.
+ * the same rules and returns the one-time link once the invitation exists.
+ * Committee members can invite for any role except SUPER_ADMIN; invitations
+ * for committee, treasurer or super admin need a second approver.
  */
 export function InviteMemberDialog({
   branches,
-  canAssignRoles,
+  actorRole,
   onCreated,
-  triggerLabel = 'Invite a member',
+  triggerLabel = 'Invite someone',
   variant = 'primary'
 }: {
   branches: Branch[];
-  canAssignRoles: boolean;
+  actorRole: Role;
   onCreated: (invitation: CreatedInvitation) => void;
   triggerLabel?: string;
   variant?: 'primary' | 'secondary';
 }) {
   const [open, setOpen] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
+  const allowedRoles = ROLES.filter((role) => canInviteRole(actorRole, role));
 
   const form = useForm<InviteFormInput, unknown, InviteFormOutput>({
     resolver: zodResolver(createInvitationSchema),
@@ -80,6 +90,10 @@ export function InviteMemberDialog({
     }
   }
 
+  const selectedRole = form.watch('role');
+  const role = (selectedRole ?? 'MEMBER') as Role;
+  const needsSecondApprover = invitationNeedsDifferentApprover(role);
+
   return (
     <Dialog open={open} onOpenChange={handleOpen}>
       <DialogTrigger asChild>
@@ -87,7 +101,10 @@ export function InviteMemberDialog({
           <UserPlus className="h-3.5 w-3.5" strokeWidth={1.8} /> {triggerLabel}
         </Button>
       </DialogTrigger>
-      <DialogContent title="Invite a member" description="They receive a private link. Nobody can join JBJ without one.">
+      <DialogContent
+        title="Invite someone"
+        description="They receive a private link. Nobody can join JBJ without one, and the role you choose is offered to them on arrival."
+      >
         <form
           noValidate
           className="grid gap-3.5"
@@ -125,13 +142,17 @@ export function InviteMemberDialog({
             <Field
               label="Role"
               htmlFor="invite-role"
-              hint={canAssignRoles ? undefined : 'Only a super admin can invite for another role.'}
+              hint={
+                actorRole === 'COMMITTEE'
+                  ? 'You can invite for member, committee or treasurer. Only a super admin can invite a super admin.'
+                  : 'Choose the role this invitation offers.'
+              }
               error={form.formState.errors.role?.message}
             >
               <Select id="invite-role" {...form.register('role')}>
-                {(canAssignRoles ? ROLES : (['MEMBER'] as const)).map((role) => (
-                  <option key={role} value={role}>
-                    {ROLE_LABELS[role]}
+                {allowedRoles.map((item) => (
+                  <option key={item} value={item}>
+                    {ROLE_LABELS[item]}
                   </option>
                 ))}
               </Select>
@@ -147,6 +168,15 @@ export function InviteMemberDialog({
               </Select>
             </Field>
           </div>
+          {needsSecondApprover ? (
+            <p className="rounded-xl border border-jbj-gold/30 bg-jbj-gold/10 px-3 py-2 text-[11.5px] leading-relaxed text-[#6b5a3f]">
+              You cannot approve this invitation yourself once they register. A different committee member or super admin must
+              approve it
+              {role === 'SUPER_ADMIN'
+                ? '; for a super admin, another active super admin confirms it if one exists, otherwise you do.'
+                : '.'}
+            </p>
+          ) : null}
           {failure ? <FormAlert>{failure}</FormAlert> : null}
           <div className="mt-1 flex items-center justify-end gap-2">
             <DialogClose asChild>

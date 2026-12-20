@@ -8,6 +8,12 @@ export type Invitation = components['schemas']['InvitationDto'];
 export type CreatedInvitation = components['schemas']['InvitationCreatedDto'];
 export type InviteInfo = components['schemas']['InviteInfoDto'];
 export type AuditEntry = components['schemas']['AuditEntryDto'];
+export type PendingApproval = components['schemas']['PendingApprovalDto'];
+export type AdminMemberList = components['schemas']['AdminMemberListDto'];
+export type RoleChangeRequest = components['schemas']['RoleChangeRequestDto'];
+export type RoleChangeResult = components['schemas']['RoleChangeResultDto'];
+export type RoleMotion = components['schemas']['RoleMotionDto'];
+export type RoleMotionList = components['schemas']['RoleMotionListDto'];
 export type Role = Profile['role'];
 
 // Directory and community feed contracts, generated from the API document.
@@ -34,6 +40,10 @@ export type ContributionDetail = components['schemas']['ContributionDetailDto'];
 export type PaymentSummary = components['schemas']['PaymentSummaryDto'];
 export type StartedPayment = components['schemas']['StartedPaymentDto'];
 export type Currencies = components['schemas']['CurrenciesDto'];
+export type MarketPrices = components['schemas']['MarketPricesDto'];
+export type MarketPriceQuote = components['schemas']['MarketPriceQuoteDto'];
+export type MarketRefreshResult = components['schemas']['MarketRefreshResultDto'];
+export type MarketPriceSnapshot = components['schemas']['MarketPriceSnapshotDto'];
 export type Daily = components['schemas']['DailyDto'];
 export type GivingReview = components['schemas']['GivingReviewDto'];
 

@@ -153,6 +153,13 @@ model User {
   messagesSent    Message[]
   notifications   Notification[]
   exchangeRatesUpdated ExchangeRate[] @relation("ExchangeRatesUpdated")
+  marketPriceOverrides MarketPriceOverride[] @relation("MarketPriceOverridesSet")
+  roleMotionsOpened RoleMotion[] @relation("RoleMotionsOpened")
+  roleMotionsTargeted RoleMotion[] @relation("RoleMotionsTargeted")
+  roleMotionVotes RoleMotionVote[] @relation("RoleMotionVotes")
+  roleChangeRequestsMade RoleChangeRequest[] @relation("RoleChangeRequestsMade")
+  roleChangeRequestsTargeted RoleChangeRequest[] @relation("RoleChangeRequestsTargeted")
+  roleChangeRequestsConfirmed RoleChangeRequest[] @relation("RoleChangeRequestsConfirmed")
 
   @@index([status])
   @@index([branchId])
@@ -774,9 +781,47 @@ model Payment {
   @@index([status, createdAt])
 }
 
-// KES per one unit of another currency, published by the treasurer. Used for
-// display in a member's currency, the Zakat nisab, and the books' value of a
-// gift paid in another currency when Stripe did not convert to KES itself.
+// Daily/twice-daily feed snapshots for FX and precious-metal prices. Append-only:
+// a newer snapshot never rewrites an older one, and the effective price is the
+// treasurer override when one is set, otherwise the newest snapshot.
+enum MarketPriceKind {
+  METAL
+  FX
+}
+
+// value is KES per gram for METAL assets (GOLD, SILVER) and KES per one unit
+// for FX assets (ISO currency codes). sourceDate is the provider's own
+// date/time for the quote; fetchedAt is when our server stored it.
+model MarketPriceSnapshot {
+  id         String          @id @default(cuid())
+  asset      String
+  kind       MarketPriceKind
+  value      Decimal         @db.Decimal(18, 6)
+  provider   String
+  sourceDate DateTime
+  fetchedAt  DateTime        @default(now())
+  createdAt  DateTime        @default(now())
+
+  @@index([asset, fetchedAt])
+  @@index([kind, fetchedAt])
+}
+
+// A treasurer-set indicative price that takes precedence over the feed until
+// cleared. Setting or clearing one is audited; the feed snapshots are untouched.
+model MarketPriceOverride {
+  asset     String          @id
+  kind      MarketPriceKind
+  value     Decimal         @db.Decimal(18, 6)
+  note      String?
+  setById   String?
+  setBy     User?           @relation("MarketPriceOverridesSet", fields: [setById], references: [id], onDelete: SetNull)
+  setAt     DateTime        @default(now())
+  updatedAt DateTime        @updatedAt
+}
+
+// KES per one unit of another currency, published by the treasurer. Used as a
+// legacy fallback for display and the Zakat nisab until a market-price feed
+// snapshot (or override) exists for that currency.
 // KES is the base and has no row: its rate is always 1.
 model ExchangeRate {
   currency    String   @id
@@ -785,6 +830,90 @@ model ExchangeRate {
   updatedBy   User?    @relation("ExchangeRatesUpdated", fields: [updatedById], references: [id], onDelete: SetNull)
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
+}
+
+/* ---------------------------- Members & governance --------------------------- */
+
+// A committee motion to appoint a member to the committee (simple majority of
+// all active committee members) or demote a committee member to member
+// (two-thirds of active committee members excluding the subject). It applies
+// automatically when the threshold is reached, or closes at expiresAt.
+enum RoleMotionType {
+  APPOINT_COMMITTEE
+  DEMOTE_COMMITTEE
+}
+
+enum RoleMotionStatus {
+  OPEN
+  APPLIED
+  REJECTED
+  EXPIRED
+}
+
+enum MotionVoteChoice {
+  APPROVE
+  REJECT
+}
+
+model RoleMotion {
+  id         String           @id @default(cuid())
+  type       RoleMotionType
+  targetId   String
+  target     User             @relation("RoleMotionsTargeted", fields: [targetId], references: [id], onDelete: Cascade)
+  openedById String
+  openedBy   User             @relation("RoleMotionsOpened", fields: [openedById], references: [id], onDelete: Restrict)
+  reason     String
+  status     RoleMotionStatus @default(OPEN)
+  expiresAt  DateTime
+  decidedAt  DateTime?
+  createdAt  DateTime         @default(now())
+  votes      RoleMotionVote[]
+
+  @@index([status, expiresAt])
+  @@index([targetId, createdAt])
+}
+
+model RoleMotionVote {
+  motionId  String
+  motion    RoleMotion      @relation(fields: [motionId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User            @relation("RoleMotionVotes", fields: [userId], references: [id], onDelete: Cascade)
+  choice    MotionVoteChoice
+  createdAt DateTime        @default(now())
+  updatedAt DateTime        @updatedAt
+
+  @@id([motionId, userId])
+  @@index([userId])
+}
+
+// When a super admin wants to demote another super admin while a third active
+// super admin exists, the change waits for one of those others to confirm it.
+// With only two active super admins, the acting super admin's explicit
+// confirmation is enough and no request row is needed.
+enum RoleChangeRequestStatus {
+  PENDING
+  APPLIED
+  DECLINED
+  CANCELLED
+}
+
+model RoleChangeRequest {
+  id            String                  @id @default(cuid())
+  targetId      String
+  target        User                    @relation("RoleChangeRequestsTargeted", fields: [targetId], references: [id], onDelete: Cascade)
+  requestedById String
+  requestedBy   User                    @relation("RoleChangeRequestsMade", fields: [requestedById], references: [id], onDelete: Cascade)
+  fromRole      Role
+  toRole        Role
+  reason        String
+  status        RoleChangeRequestStatus @default(PENDING)
+  confirmedById String?
+  confirmedBy   User?                   @relation("RoleChangeRequestsConfirmed", fields: [confirmedById], references: [id], onDelete: SetNull)
+  decidedAt     DateTime?
+  createdAt     DateTime                @default(now())
+
+  @@index([status, createdAt])
+  @@index([targetId])
 }
 
 // Inbound provider callbacks, stored before they are acted on so a replayed

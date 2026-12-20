@@ -23,6 +23,7 @@ import { PrismaModule } from './prisma/prisma.module';
 import { ProjectsModule } from './projects/projects.module';
 import { EventsModule } from './events/events.module';
 import { GivingModule } from './giving/giving.module';
+import { MarketModule } from './market/market.module';
 import { SmsModule } from './sms/sms.module';
 
 @Module({
@@ -57,6 +58,7 @@ import { SmsModule } from './sms/sms.module';
     NotificationsModule,
     ProjectsModule,
     EventsModule,
+    MarketModule,
     GivingModule,
     MessagesModule,
     DailyModule

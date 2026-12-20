@@ -66,6 +66,12 @@ const envSchema = z
     // are present. `sk_test_` keys run in test mode and the Give sheet says so.
     STRIPE_SECRET_KEY: optionalText,
     STRIPE_WEBHOOK_SECRET: optionalText,
+    // Market prices: twice-daily metal spot and daily CBK indicative FX are
+    // fetched server-side and stored as snapshots. Auto-refresh can be turned
+    // off for tests; the base URLs are overridable only for local QA.
+    MARKET_PRICES_AUTO: booleanFlag('true'),
+    MARKET_FX_API_BASE: optionalUrl,
+    MARKET_METALS_API_BASE: optionalUrl,
     // Tests and local QA only: point the Stripe SDK at a local stand-in API.
     STRIPE_API_BASE: optionalUrl,
     // Daraja (M-Pesa STK push). Off until every value below is present.

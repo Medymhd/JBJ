@@ -1,7 +1,8 @@
 /**
  * Zakat arithmetic shared by the web calculator (and available to any future
- * client). It is deliberately an estimate: metal prices are entered by the
- * member for the day they calculate, and the madhhab is an explicit choice.
+ * client). It is deliberately an estimate: gold and silver prices come from
+ * the server's once/twice-daily market-price snapshot (never typed in by the
+ * member), and the madhhab is an explicit choice.
  *
  * Hanafi: 20 dinars = 7.5 tola = 87.48 g gold; 200 dirhams = 52.5 tola =
  * 612.36 g silver. Gold, silver (including jewelry), cash and trade wealth
@@ -80,9 +81,9 @@ export function emptyZakatFigures(): ZakatFigures {
 }
 
 export interface ZakatPrices {
-  /** Today's gold price per gram, in the member's currency. */
+  /** Latest daily gold price per gram, in the member's currency. */
   goldPerGram: number;
-  /** Today's silver price per gram, in the member's currency. */
+  /** Latest daily silver price per gram, in the member's currency. */
   silverPerGram: number;
 }
 
@@ -174,8 +175,8 @@ export function calculateZakat(input: {
   const silverPrice = money(input.prices.silverPerGram);
 
   const problems: string[] = [];
-  if (goldPrice <= 0) problems.push('Add today’s gold price per gram.');
-  if (silverPrice <= 0) problems.push('Add today’s silver price per gram.');
+  if (goldPrice <= 0) problems.push('The daily gold price is not available yet. Try again shortly.');
+  if (silverPrice <= 0) problems.push('The daily silver price is not available yet. Try again shortly.');
   if (madhhab === 'SHAFII' && figures.goldJewelryGrams > figures.goldGrams) {
     problems.push('Exempt gold jewelry cannot be more than the gold you entered.');
   }

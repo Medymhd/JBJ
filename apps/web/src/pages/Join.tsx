@@ -6,6 +6,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import type { z } from 'zod';
 import { ArrowLeft, ArrowRight, Check, RotateCcw } from 'lucide-react';
 import {
+  ROLE_LABELS,
   apiErrorMessage,
   completeRegistrationSchema,
   registerVerifySchema,
@@ -36,6 +37,7 @@ function InviteSummary({ invite }: { invite: InviteInfo }) {
   const rows: [string, string][] = [
     ['Name', invite.fullName],
     ['Phone', invite.phoneMasked],
+    ['Role', ROLE_LABELS[invite.role] ?? invite.role],
     ['Branch', invite.branch ?? 'To be assigned'],
     ['Link valid until', formatDate(invite.expiresAt)]
   ];
