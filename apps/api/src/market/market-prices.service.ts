@@ -27,7 +27,14 @@ const METAL_STALE_HOURS = 36;
 const METAL_VOLATILE_PCT = 20;
 
 const FX_PROVIDER = 'CBK indicative via Frankfurter';
-const METAL_PROVIDER = 'gold-api.com (international spot, 24k equivalent)';
+/**
+ * Primary metals feed: goldprice.dev (Cloudflare, keyless, 15-minute delayed
+ * spot, commercial use with a visible link to goldprice.dev). Fallback:
+ * gold-api.com, which was too slow to reach from Render's Frankfurt region
+ * when the primary was introduced.
+ */
+const METAL_PRIMARY_PROVIDER = 'goldprice.dev (spot, 24k equivalent, 15-min delayed)';
+const METAL_FALLBACK_PROVIDER = 'gold-api.com (international spot, 24k equivalent)';
 
 /**
  * The Central Bank of Kenya publishes indicative rates once per business day;
@@ -39,8 +46,10 @@ const FX_SLOT_EAT_MINUTES = 9 * 60;
 const METAL_SLOTS_EAT_MINUTES = [8 * 60, 15 * 60 + 30] as const;
 const EAT_OFFSET_MS = 3 * 60 * 60 * 1000;
 const TICK_MS = 5 * 60 * 1000;
-const RETRY_AFTER_FAILURE_MS = 15 * 60 * 1000;
+const RETRY_AFTER_FAILURE_MS = 60 * 1000;
 const FETCH_TIMEOUT_MS = 10_000;
+const PRIMARY_METAL_TIMEOUT_MS = 8_000;
+const FALLBACK_METAL_TIMEOUT_MS = 12_000;
 
 type QuoteSource = MarketPriceQuoteDto['source'];
 
@@ -446,16 +455,20 @@ export class MarketPricesService implements OnModuleInit, OnModuleDestroy {
     return (this.config.get<string>('MARKET_FX_API_BASE') ?? 'https://api.frankfurter.dev').replace(/\/+$/, '');
   }
 
-  private metalsBase(): string {
-    return (this.config.get<string>('MARKET_METALS_API_BASE') ?? 'https://api.gold-api.com').replace(/\/+$/, '');
+  private metalsPrimaryBase(): string {
+    return (this.config.get<string>('MARKET_METALS_API_BASE') ?? 'https://api.goldprice.dev').replace(/\/+$/, '');
   }
 
-  private async fetchJson(url: string): Promise<unknown> {
+  private metalsFallbackBase(): string {
+    return (this.config.get<string>('MARKET_METALS_FALLBACK_API_BASE') ?? 'https://api.gold-api.com').replace(/\/+$/, '');
+  }
+
+  private async fetchJson(url: string, timeoutMs: number = FETCH_TIMEOUT_MS): Promise<unknown> {
     let response: Response;
     try {
       response = await fetch(url, {
         headers: { accept: 'application/json', 'user-agent': 'JBJ-MarketPrices/1.0' },
-        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS)
+        signal: AbortSignal.timeout(timeoutMs)
       });
     } catch {
       throw new Error('the price service could not be reached');
@@ -520,61 +533,106 @@ export class MarketPricesService implements OnModuleInit, OnModuleDestroy {
     const usdKes = (await this.effectiveFxRates()).get('USD');
     if (!usdKes) throw new Error('the USD/KES rate is not available yet');
 
-    const results = await Promise.allSettled([
-      this.fetchJson(`${this.metalsBase()}/price/XAU`),
-      this.fetchJson(`${this.metalsBase()}/price/XAG`)
-    ]);
-    const symbols: Array<{ asset: MetalAsset; index: number }> = [
-      { asset: 'GOLD', index: 0 },
-      { asset: 'SILVER', index: 1 }
-    ];
-    const created: string[] = [];
+    type MetalQuote =
+      | { asset: MetalAsset; usdPerOunce: number; sourceDate: Date; provider: string; warning: string | null; error: null }
+      | { asset: MetalAsset; usdPerOunce: null; sourceDate: Date; provider: ''; warning: null; error: string };
 
-    for (const { asset, index } of symbols) {
-      const settled = results[index]!;
-      if (settled.status === 'rejected') {
-        warnings.push(`${asset === 'GOLD' ? 'Gold' : 'Silver'} price could not be refreshed: ${this.friendly(settled.reason)}.`);
+    const symbols: Array<{ asset: MetalAsset; slug: 'XAU' | 'XAG'; label: string }> = [
+      { asset: 'GOLD', slug: 'XAU', label: 'Gold' },
+      { asset: 'SILVER', slug: 'XAG', label: 'Silver' }
+    ];
+
+    const quotes = await Promise.all(
+      symbols.map(async ({ asset, slug, label }): Promise<MetalQuote> => {
+        // Primary: goldprice.dev keyless spot (Cloudflare, 15-minute delayed).
+        try {
+          const payload = (await this.fetchJson(
+            `${this.metalsPrimaryBase()}/v1/spot/${slug}-USD-SPOT`,
+            PRIMARY_METAL_TIMEOUT_MS
+          )) as { symbol?: unknown; quote_currency?: unknown; price?: unknown; computed_at?: unknown };
+          if (payload?.symbol !== slug || payload?.quote_currency !== 'USD') {
+            throw new Error('response did not match the requested metal');
+          }
+          const usdPerOunce = typeof payload.price === 'number' ? payload.price : Number(payload.price);
+          if (!Number.isFinite(usdPerOunce) || usdPerOunce <= 0) throw new Error('price was unreadable');
+          const parsedDate = typeof payload.computed_at === 'string' ? new Date(payload.computed_at) : null;
+          return {
+            asset,
+            usdPerOunce,
+            sourceDate: parsedDate && !Number.isNaN(parsedDate.getTime()) ? parsedDate : new Date(),
+            provider: METAL_PRIMARY_PROVIDER,
+            warning: null,
+            error: null
+          };
+        } catch (primaryError) {
+          // Fallback: gold-api.com, for when the primary feed is unreachable or slow.
+          try {
+            const payload = (await this.fetchJson(
+              `${this.metalsFallbackBase()}/price/${slug}`,
+              FALLBACK_METAL_TIMEOUT_MS
+            )) as { price?: unknown; updatedAt?: unknown };
+            const usdPerOunce = typeof payload?.price === 'number' ? payload.price : Number(payload?.price);
+            if (!Number.isFinite(usdPerOunce) || usdPerOunce <= 0) throw new Error('price was unreadable');
+            const parsedDate = typeof payload?.updatedAt === 'string' ? new Date(payload.updatedAt) : null;
+            return {
+              asset,
+              usdPerOunce,
+              sourceDate: parsedDate && !Number.isNaN(parsedDate.getTime()) ? parsedDate : new Date(),
+              provider: METAL_FALLBACK_PROVIDER,
+              warning: `${label} used the fallback feed (gold-api.com) because the primary feed was unavailable (${this.friendly(primaryError)}).`,
+              error: null
+            };
+          } catch (fallbackError) {
+            return {
+              asset,
+              usdPerOunce: null,
+              sourceDate: new Date(),
+              provider: '',
+              warning: null,
+              error: `${label} price could not be refreshed (primary: ${this.friendly(primaryError)}; fallback: ${this.friendly(fallbackError)}).`
+            };
+          }
+        }
+      })
+    );
+
+    const created: string[] = [];
+    for (const quote of quotes) {
+      const label = quote.asset === 'GOLD' ? 'Gold' : 'Silver';
+      if (quote.error !== null) {
+        warnings.push(quote.error);
         continue;
       }
-      const payload = settled.value as { price?: unknown; updatedAt?: unknown };
-      const usdPerOunce = typeof payload?.price === 'number' ? payload.price : Number(payload?.price);
-      if (!Number.isFinite(usdPerOunce) || usdPerOunce <= 0) {
-        warnings.push(`${asset === 'GOLD' ? 'Gold' : 'Silver'} price was unreadable; the previous snapshot stays in use.`);
-        continue;
-      }
-      const sourceDate =
-        typeof payload.updatedAt === 'string' && !Number.isNaN(new Date(payload.updatedAt).getTime())
-          ? new Date(payload.updatedAt)
-          : new Date();
-      const kesPerGram = round6((usdPerOunce / TROY_OUNCE_GRAMS) * usdKes);
+      if (quote.warning) warnings.push(quote.warning);
+      const kesPerGram = round6((quote.usdPerOunce / TROY_OUNCE_GRAMS) * usdKes);
       if (kesPerGram <= 0 || kesPerGram > 10_000_000) {
-        warnings.push(`${asset === 'GOLD' ? 'Gold' : 'Silver'} price looked implausible; the previous snapshot stays in use.`);
+        warnings.push(`${label} price looked implausible; the previous snapshot stays in use.`);
         continue;
       }
 
       const previous = await this.prisma.marketPriceSnapshot.findFirst({
-        where: { asset, kind: MarketPriceKind.METAL },
+        where: { asset: quote.asset, kind: MarketPriceKind.METAL },
         orderBy: [{ fetchedAt: 'desc' }, { createdAt: 'desc' }]
       });
       if (previous) {
         const change = pctChange(Number(previous.value), kesPerGram);
         if (change !== null && Math.abs(change) >= METAL_VOLATILE_PCT) {
           warnings.push(
-            `${asset === 'GOLD' ? 'Gold' : 'Silver'} is ${change > 0 ? '+' : ''}${change}% from the previous snapshot — check the source before relying on it.`
+            `${label} is ${change > 0 ? '+' : ''}${change}% from the previous snapshot — check the source before relying on it.`
           );
         }
       }
       await this.prisma.marketPriceSnapshot.create({
         data: {
-          asset,
+          asset: quote.asset,
           kind: MarketPriceKind.METAL,
           value: new Prisma.Decimal(kesPerGram),
-          provider: METAL_PROVIDER,
-          sourceDate,
+          provider: quote.provider,
+          sourceDate: quote.sourceDate,
           fetchedAt: new Date()
         }
       });
-      created.push(asset);
+      created.push(quote.asset);
     }
     return { stored: created.length, warnings };
   }

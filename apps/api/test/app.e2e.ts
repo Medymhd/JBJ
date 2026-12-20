@@ -442,7 +442,15 @@ async function startFakeMarket() {
     USD: 145,
     ZAR: 7.5
   };
-  const flags = { failFx: false, failGold: false, failSilver: false, xau: 3657.75, xag: 42.906502 };
+  const flags = {
+    failFx: false,
+    failSpotGold: false,
+    failSpotSilver: false,
+    failGold: false,
+    failSilver: false,
+    xau: 3657.75,
+    xag: 42.906502
+  };
   let requests = 0;
   let fxDate = '2026-12-20';
   const server = http.createServer((req, res) => {
@@ -469,11 +477,27 @@ async function startFakeMarket() {
         }));
       return json(200, rows);
     }
+    if (req.method === 'GET' && (url.pathname === '/v1/spot/XAU-USD-SPOT' || url.pathname === '/v1/spot/XAG-USD-SPOT')) {
+      requests += 1;
+      const gold = url.pathname.includes('XAU');
+      if (gold && flags.failSpotGold) return json(503, { error: 'primary feed down' });
+      if (!gold && flags.failSpotSilver) return json(503, { error: 'primary feed down' });
+      return json(200, {
+        symbol: gold ? 'XAU' : 'XAG',
+        quote_currency: 'USD',
+        unit: 'troy_ounce',
+        contract_type: 'spot',
+        price: String(gold ? flags.xau : flags.xag),
+        is_stale: false,
+        computed_at: '2026-12-20T06:40:00.000Z',
+        delayed_minutes: 15
+      });
+    }
     if (req.method === 'GET' && (url.pathname === '/price/XAU' || url.pathname === '/price/XAG')) {
       requests += 1;
       const gold = url.pathname === '/price/XAU';
-      if (gold && flags.failGold) return json(503, { error: 'feed down' });
-      if (!gold && flags.failSilver) return json(503, { error: 'feed down' });
+      if (gold && flags.failGold) return json(503, { error: 'fallback feed down' });
+      if (!gold && flags.failSilver) return json(503, { error: 'fallback feed down' });
       return json(200, {
         currency: 'USD',
         name: gold ? 'Gold' : 'Silver',
@@ -526,6 +550,7 @@ before(async () => {
   process.env.MARKET_PRICES_AUTO = 'false';
   process.env.MARKET_FX_API_BASE = `http://127.0.0.1:${fakeMarket.port}`;
   process.env.MARKET_METALS_API_BASE = `http://127.0.0.1:${fakeMarket.port}`;
+  process.env.MARKET_METALS_FALLBACK_API_BASE = `http://127.0.0.1:${fakeMarket.port}`;
   process.env.STRIPE_SECRET_KEY = 'sk_test_fake_for_suite';
   process.env.STRIPE_WEBHOOK_SECRET = 'whsec_fake_for_suite';
   process.env.STRIPE_API_BASE = `http://127.0.0.1:${fakeStripe.port}`;
@@ -2833,7 +2858,8 @@ test('projects, events, giving, messages and notifications', async (t) => {
     assert.equal(prices.gold.available, true);
     assert.equal(prices.gold.source, 'FEED');
     assert.equal(prices.gold.unit, 'KES_PER_GRAM');
-    assert.equal(prices.gold.provider, 'gold-api.com (international spot, 24k equivalent)');
+    assert.equal(prices.gold.provider, 'goldprice.dev (spot, 24k equivalent, 15-min delayed)');
+    assert.equal(prices.silver.provider, 'goldprice.dev (spot, 24k equivalent, 15-min delayed)');
     // Gold and silver: USD per troy ounce → KES per gram using the effective USD/KES rate (145 in the fake feed).
     const expectedGold = Math.round((3657.75 / 31.1034768) * 145 * 1e6) / 1e6;
     const expectedSilver = Math.round((42.906502 / 31.1034768) * 145 * 1e6) / 1e6;
@@ -2912,12 +2938,26 @@ test('projects, events, giving, messages and notifications', async (t) => {
     const clearedGold = await treasurer.delete('/api/market-prices/overrides/GOLD').expect(200);
     assert.ok(Math.abs(clearedGold.body.gold.value - expectedGold) < 0.001);
 
-    // Partial failure keeps the last snapshot and warns instead of wiping prices.
+    // A primary-feed outage falls back to gold-api.com for that metal and says so.
+    fakeMarket.flags.failSpotGold = true;
+    const fallback = await treasurer.post('/api/market-prices/refresh').expect(200);
+    assert.ok(fallback.body.warnings.some((warning: string) => /Gold used the fallback feed \(gold-api\.com\)/.test(warning)));
+    assert.equal(fallback.body.prices.gold.provider, 'gold-api.com (international spot, 24k equivalent)');
+    assert.ok(Math.abs(fallback.body.prices.gold.value - expectedGold) < 0.001);
+    assert.equal(fallback.body.prices.silver.provider, 'goldprice.dev (spot, 24k equivalent, 15-min delayed)');
+    fakeMarket.flags.failSpotGold = false;
+    const primaryAgain = await treasurer.post('/api/market-prices/refresh').expect(200);
+    assert.deepEqual(primaryAgain.body.warnings, []);
+    assert.equal(primaryAgain.body.prices.gold.provider, 'goldprice.dev (spot, 24k equivalent, 15-min delayed)');
+
+    // When both primary and fallback fail for a metal, the last snapshot stays and a warning is shown.
+    fakeMarket.flags.failSpotGold = true;
     fakeMarket.flags.failGold = true;
     const partial = await treasurer.post('/api/market-prices/refresh').expect(200);
-    assert.ok(partial.body.warnings.some((warning: string) => /Gold price could not be refreshed/.test(warning)));
+    assert.ok(partial.body.warnings.some((warning: string) => /Gold price could not be refreshed \(primary: .*fallback: /.test(warning)));
     assert.ok(Math.abs(partial.body.prices.gold.value - expectedGold) < 0.001);
     assert.equal(partial.body.prices.silver.available, true);
+    fakeMarket.flags.failSpotGold = false;
     fakeMarket.flags.failGold = false;
 
     // A sudden 25% metal move is stored but flagged for the treasurer to check.

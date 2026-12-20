@@ -71,7 +71,9 @@ const envSchema = z
     // off for tests; the base URLs are overridable only for local QA.
     MARKET_PRICES_AUTO: booleanFlag('true'),
     MARKET_FX_API_BASE: optionalUrl,
+    // Primary metals feed (goldprice.dev, Cloudflare, 15-min delayed spot) and fallback (gold-api.com).
     MARKET_METALS_API_BASE: optionalUrl,
+    MARKET_METALS_FALLBACK_API_BASE: optionalUrl,
     // Tests and local QA only: point the Stripe SDK at a local stand-in API.
     STRIPE_API_BASE: optionalUrl,
     // Daraja (M-Pesa STK push). Off until every value below is present.

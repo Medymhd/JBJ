@@ -216,7 +216,7 @@ async function main() {
 
   /* ----------------------------- market prices --------------------------- */
   // Seeded snapshots mirror the daily CBK indicative rates (dated 18 Dec 2026,
-  // the last business day) and the international metal spot on 20 Dec 2026.
+  // the last business day) and the goldprice.dev spot close of the same day.
   const cbkDate = new Date('2026-12-18T00:00:00.000Z');
   const cbkRates: Array<[string, number]> = [
     ['AED', 35.520193],
@@ -243,16 +243,16 @@ async function main() {
       {
         asset: 'GOLD',
         kind: 'METAL' as const,
-        value: new Prisma.Decimal(15345.544827),
-        provider: 'gold-api.com (international spot, 24k equivalent)',
-        sourceDate: new Date('2026-12-20T06:40:00.000Z')
+        value: new Prisma.Decimal(15346.135264),
+        provider: 'goldprice.dev (spot, 24k equivalent, 15-min delayed)',
+        sourceDate: new Date('2026-12-18T22:08:00.574Z')
       },
       {
         asset: 'SILVER',
         kind: 'METAL' as const,
-        value: new Prisma.Decimal(180.007833),
-        provider: 'gold-api.com (international spot, 24k equivalent)',
-        sourceDate: new Date('2026-12-20T06:40:00.000Z')
+        value: new Prisma.Decimal(179.981083),
+        provider: 'goldprice.dev (spot, 24k equivalent, 15-min delayed)',
+        sourceDate: new Date('2026-12-18T22:08:00.574Z')
       }
     ]
   });

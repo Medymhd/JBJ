@@ -1230,6 +1230,20 @@ function MarketPricesPanel() {
             Gold and silver are international spot per troy ounce converted to KES per gram using the effective USD/KES rate — 24k
             equivalent, not a local dealer or 21/22k jewellery price. CBK rates are daily indicative rates and may be dated the last
             business day on weekends. Removing an override returns to the latest automatic snapshot.
+            {[data?.gold, data?.silver].some((quote) => quote?.provider?.includes('goldprice.dev')) ? (
+              <>
+                {' '}Spot data from{' '}
+                <a
+                  href="https://goldprice.dev"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="font-semibold text-jbj-emerald underline decoration-jbj-bronze/40 underline-offset-2 hover:text-jbj-charcoal"
+                >
+                  goldprice.dev
+                </a>
+                .
+              </>
+            ) : null}
           </p>
         </>
       )}
@@ -1531,6 +1545,9 @@ export default function Give() {
   const goldPerGram = market?.gold.available && goldKes != null && pageRate ? goldKes / pageRate : 0;
   const silverPerGram = market?.silver.available && silverKes != null && pageRate ? silverKes / pageRate : 0;
   const dailyPricesReady = Boolean(market?.gold.available && market?.silver.available);
+  const usesGoldpriceDev = Boolean(
+    market?.gold.provider?.includes('goldprice.dev') || market?.silver.provider?.includes('goldprice.dev')
+  );
 
   const zakat = useMemo(
     () =>
@@ -2191,6 +2208,20 @@ export default function Give() {
                   Prices come from the Jammat’s scheduled daily snapshot (international spot, 24k equivalent) and are converted at
                   the effective KES rate. The treasurer can replace a snapshot with a dated indicative price; ask the imam if your
                   local dealer or jewellery price differs.
+                  {usesGoldpriceDev ? (
+                    <>
+                      {' '}Spot data by{' '}
+                      <a
+                        href="https://goldprice.dev"
+                        target="_blank"
+                        rel="noreferrer"
+                        className="font-semibold text-jbj-emerald underline decoration-jbj-bronze/40 underline-offset-2 hover:text-jbj-charcoal"
+                      >
+                        goldprice.dev
+                      </a>
+                      .
+                    </>
+                  ) : null}
                 </p>
               </div>
 
